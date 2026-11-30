@@ -329,20 +329,23 @@ def employee_month_days(storage: Storage, settings: Settings, employee: dict, pe
                            missing_punch_policy=missing_policy)
         if record and cls == "absent" and record.get("status") == orgtime.STATUS_PRESENT:
             status = orgtime.STATUS_ABSENT
+            status_label = "Absent (missing punch)"
         elif record and cls == "half_unpaid" and record.get("status") == orgtime.STATUS_PRESENT:
             status = orgtime.STATUS_HALF_DAY
+            status_label = "Half day (missing punch)"
         else:
             status = (record["status"] if record and cls != "not_employed"
                       else {"not_employed": orgtime.STATUS_NOT_EMPLOYED, "absent": orgtime.STATUS_ABSENT,
                             "week_off": orgtime.STATUS_WEEK_OFF, "holiday": orgtime.STATUS_HOLIDAY}
                       .get(cls, orgtime.STATUS_PENDING))
+            status_label = orgtime.STATUS_LABELS.get(status, status)
         days.append(
             {
                 "day": day,
                 "iso": iso,
                 "weekday": day.strftime("%a"),
                 "status": status,
-                "status_label": orgtime.STATUS_LABELS.get(status, status),
+                "status_label": status_label,
                 "check_in": orgtime.format_clock(record["check_in"]) if record else "—",
                 "check_out": orgtime.format_clock(record["check_out"]) if record else "—",
                 "worked": orgtime.format_minutes(record["worked_minutes"]) if record else "—",
@@ -1180,7 +1183,8 @@ def monthly_register(
                     has_fine=(fine_amount > 0),
                     missing_out=missing_out,
                     early_leave_approved=bool(record.get("early_leave_approved")),
-                    leave_type=record["leave_type"], note=record["note"], title=_cell_title(record),
+                    leave_type=record["leave_type"], note=record["note"],
+                    title=_cell_title(record, effective_status=_CLASS_STATUS[cls]),
                 )
                 if record["late_minutes"]:
                     totals["late"] += 1
@@ -1295,8 +1299,12 @@ def _cell_code(status: str) -> str:
     }.get(status, "?")
 
 
-def _cell_title(record: dict) -> str:
-    bits = [orgtime.STATUS_LABELS.get(record["status"], record["status"])]
+def _cell_title(record: dict, *, effective_status: str | None = None) -> str:
+    status_val = effective_status or record["status"]
+    label = orgtime.STATUS_LABELS.get(status_val, status_val)
+    if effective_status and effective_status != record["status"]:
+        label = f"{label} (missing punch)"
+    bits = [label]
     if record.get("check_in"):
         bits.append(f"in {orgtime.format_clock(record['check_in'])}")
     if record.get("check_out"):

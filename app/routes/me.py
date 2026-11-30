@@ -181,45 +181,7 @@ def my_attendance(
 ):
     employee = _me(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
-
-    start, end = orgtime.month_bounds(period)
-    rows = {
-        row["work_date"]: row
-        for row in storage.query(
-            "SELECT * FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ?",
-            (employee["id"], start.isoformat(), end.isoformat()),
-        )
-    }
-    today = orgtime.today(settings)
-    window = attendance_service.employment_window(storage, employee, start, end)
-    days = []
-    for day in orgtime.days_in_period(period):
-        iso = day.isoformat()
-        record = rows.get(iso)
-        cls = attendance_service.classify_day(record, orgtime.day_kind(storage, day), day, today, window)
-        status = (record["status"] if record and cls != "not_employed"
-                  else {"not_employed": orgtime.STATUS_NOT_EMPLOYED, "absent": orgtime.STATUS_ABSENT,
-                        "week_off": orgtime.STATUS_WEEK_OFF, "holiday": orgtime.STATUS_HOLIDAY}
-                  .get(cls, orgtime.STATUS_PENDING))
-        days.append(
-            {
-                "day": day,
-                "iso": iso,
-                "weekday": day.strftime("%a"),
-                "status": status,
-                "status_label": orgtime.STATUS_LABELS.get(status, status),
-                "check_in": orgtime.format_clock(record["check_in"]) if record else "—",
-                "check_out": orgtime.format_clock(record["check_out"]) if record else "—",
-                "worked": orgtime.format_minutes(record["worked_minutes"]) if record else "—",
-                "late_minutes": record["late_minutes"] if record else 0,
-                "late_fine": record.get("late_fine") if record else 0,
-                "leave_type": orgtime.LEAVE_LABELS.get(record["leave_type"], "") if record else "",
-                "note": orgtime.user_note(record) if record else None,
-                "source": orgtime.source_label(record) if record and cls != "not_employed" else None,
-                "is_today": day == today,
-                "is_future": day > today,
-            }
-        )
+    days = attendance_service.employee_month_days(storage, settings, employee, period)
 
     return render(
         request,
