@@ -586,24 +586,39 @@
     var b = cand.breakdown || {};
     var s = cand.stats || {};
 
-    var tableHtml = '<table class="data stack" style="font-size:0.85rem;margin-bottom:0.75rem;">' +
-      '<thead><tr><th>Dimension</th><th class="num">Score</th><th class="num">Max</th><th>Actual Performance Data</th></tr></thead>' +
-      '<tbody>' +
-        '<tr><td><strong>1. Attendance Reliability</strong></td><td class="num font-bold">' + b.attendance + '</td><td class="num muted">35</td><td>' + s.present_days + ' present / ' + s.working_days + ' working days</td></tr>' +
-        '<tr><td><strong>2. Punctuality & Early Arrivals</strong></td><td class="num font-bold">' + b.punctuality + '</td><td class="num muted">25</td><td>' + s.late_days + ' late day(s), ' + s.late_minutes + ' min late</td></tr>' +
-        '<tr><td><strong>3. Shift Hours & Diligence</strong></td><td class="num font-bold">' + b.hours + '</td><td class="num muted">20</td><td>' + s.total_hours + ' hours logged total</td></tr>' +
-        '<tr><td><strong>4. Leave Discipline & Zero LOP</strong></td><td class="num font-bold">' + b.discipline + '</td><td class="num muted">15</td><td>' + s.absent_days + ' unexcused absences</td></tr>' +
-        '<tr><td><strong>5. Biometric Authenticity</strong></td><td class="num font-bold">' + b.kiosk + '</td><td class="num muted">5</td><td>Face scans verified at kiosk</td></tr>' +
-        '<tr><td><strong>6. Regularization Deductions</strong></td><td class="num font-bold text-danger">-' + b.penalties + '</td><td class="num muted">—</td><td>' + s.regularizations + ' missed punch regularizations</td></tr>' +
-        '<tr style="background:var(--bg-hover, #f8fafc);border-top:2px solid var(--border-color, #e2e8f0);font-size:0.95rem;">' +
-          '<td><strong>Total Composite Performance Index</strong></td>' +
-          '<td class="num font-bold" style="color:var(--color-primary, #b91c1c);">⭐ ' + cand.score + '</td>' +
-          '<td class="num font-bold">100</td>' +
-          '<td><strong>' + window.escapeHtml(cand.chance_label || cand.badge_title) + '</strong></td>' +
-        '</tr>' +
-      '</tbody></table>';
+    var dims = [
+      ["1. Attendance Reliability", b.attendance, 35, s.present_days + " present / " + s.working_days + " working days"],
+      ["2. Punctuality & Early Arrivals", b.punctuality, 25, s.late_days + " late day(s), " + s.late_minutes + " min late"],
+      ["3. Shift Hours & Diligence", b.hours, 20, s.total_hours + " hours logged total"],
+      ["4. Leave Discipline & Zero LOP", b.discipline, 15, s.absent_days + " unexcused absences"],
+      ["5. Biometric Authenticity", b.kiosk, 5, "Face scans verified at kiosk"]
+    ];
+    var listHtml = '<div class="sc-list">';
+    dims.forEach(function(d) {
+      var val = Number(d[1] || 0), maxV = Number(d[2] || 1);
+      var pct = Math.max(0, Math.min(100, Math.round((val / maxV) * 100)));
+      var full = val >= maxV;
+      listHtml += '<div class="sc-item">' +
+        '<div class="sc-item-head">' +
+          '<div><div class="sc-title">' + d[0] + '</div><div class="sc-meta">' + window.escapeHtml(d[3]) + '</div></div>' +
+          '<span class="sc-score' + (full ? ' is-full' : '') + '">' + val + ' <small>/ ' + maxV + '</small></span>' +
+        '</div>' +
+        '<div class="sc-bar"><div class="sc-bar-fill' + (full ? ' is-full' : '') + '" style="width:' + pct + '%"></div></div>' +
+      '</div>';
+    });
+    var pen = Number(b.penalties || 0);
+    listHtml += '<div class="sc-item">' +
+      '<div class="sc-item-head">' +
+        '<div><div class="sc-title">6. Regularisation Deductions</div><div class="sc-meta">' + s.regularizations + ' missed punch regularisations</div></div>' +
+        '<span class="sc-score' + (pen > 0 ? ' is-neg' : '') + '">' + (pen > 0 ? '-' + pen : '0') + '</span>' +
+      '</div>' +
+    '</div>';
+    listHtml += '<div class="sc-total">' +
+      '<div><div class="sc-total-label">Total Composite Performance Index</div><div class="sc-total-badge">' + window.escapeHtml(cand.chance_label || cand.badge_title || '') + '</div></div>' +
+      '<div class="sc-total-score">⭐ ' + cand.score + ' <small style="font-weight:700;color:#92400e;">/ 100</small></div>' +
+    '</div></div>';
 
-    if (content) content.innerHTML = tableHtml;
+    if (content) content.innerHTML = listHtml;
     overlay.style.display = "flex";
   }
 
