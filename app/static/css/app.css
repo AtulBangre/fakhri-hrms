@@ -938,6 +938,57 @@ table.data tr.detail-row:hover { background: var(--subtle); }
 }
 .me-grid .kv > div:last-child { border-bottom: none; }
 
+/* Monthly Attendance Stat Tiles (/me Month Card) */
+.me-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .55rem;
+  margin-bottom: .9rem;
+}
+.me-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: .7rem .4rem;
+  border-radius: 12px;
+  background: var(--subtle, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  text-align: center;
+  gap: .18rem;
+}
+.me-stat strong {
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--ink, #0f172a);
+  font-variant-numeric: tabular-nums;
+}
+.me-stat span {
+  font-size: .72rem;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  line-height: 1.2;
+}
+.me-stat.ok {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.22);
+}
+.me-stat.ok strong { color: #059669; }
+.me-stat.danger {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.22);
+}
+.me-stat.danger strong { color: #dc2626; }
+.me-stat.warn {
+  background: rgba(245, 158, 11, 0.09);
+  border-color: rgba(245, 158, 11, 0.25);
+}
+.me-stat.warn strong { color: #d97706; }
+@media (max-width: 360px) {
+  .me-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Modern Desktop Responsive Adaptations */
 @media (min-width: 1024px) {
   .me-app-grid { grid-template-columns: repeat(8, 1fr); gap: 1rem .6rem; padding: 1.25rem 1rem; }
