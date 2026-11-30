@@ -27,9 +27,9 @@
   <div class="card flush">
     <div class="card-head"><h2>Goals in this cycle</h2><span class="spacer"></span><span class="small muted">launch to create one review per active employee</span></div>
     <div class="table-wrap">
-      <table class="data">
+      <table class="data stack">
         <thead><tr><th>Goal</th><th class="num">Weight</th></tr></thead>
-        <tbody>{% for title, weight in cycle.goals %}<tr><td>{{ title }}</td><td class="num">{{ weight | number }}</td></tr>{% endfor %}</tbody>
+        <tbody>{% for title, weight in cycle.goals %}<tr><td data-label="Goal">{{ title }}</td><td data-label="Weight" class="num">{{ weight | number }}</td></tr>{% endfor %}</tbody>
       </table>
     </div>
   </div>

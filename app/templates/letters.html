@@ -66,8 +66,8 @@
       <p class="muted">Generate your first offer, appointment, increment, or relieving letter above.</p>
     </div>
   {% else %}
-    <div class="table-responsive">
-      <table class="table">
+    <div class="table-wrap">
+      <table class="data stack">
         <thead>
           <tr>
             <th>Employee</th>
@@ -80,7 +80,7 @@
         <tbody>
           {% for row in history %}
             <tr>
-              <td>
+              <td data-label="Employee">
                 <strong>{{ row.employee_name }}</strong>
                 {% if not row.employee_id or row.employee_code == 'PROSPECT' %}
                   <span class="chip chip-warning small" style="margin-left: 0.35rem; font-size: 0.72rem; padding: 0.15rem 0.4rem;">Candidate</span>
@@ -88,12 +88,12 @@
                   <span class="mono muted small" style="margin-left: 0.25rem;">{{ row.employee_code }}</span>
                 {% endif %}
               </td>
-              <td>
+              <td data-label="Document Type">
                 <span class="chip chip-primary">{{ row.title }}</span>
               </td>
-              <td class="small muted">{{ row.created_at[:10] }}</td>
-              <td class="small">{{ row.created_by }}</td>
-              <td style="text-align: right;">
+              <td data-label="Generated On" class="small muted">{{ row.created_at[:10] }}</td>
+              <td data-label="Created By" class="small">{{ row.created_by }}</td>
+              <td data-label="Action" style="text-align: right;">
                 <div style="display: inline-flex; gap: 0.4rem; justify-content: flex-end;">
                   <a class="btn btn-sm" href="/letters/{{ row.id }}/pdf" title="Download Official PDF">
                     {{ icon('download') }} PDF

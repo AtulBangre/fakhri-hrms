@@ -141,6 +141,13 @@
               <td data-label="Days" class="num">{{ item.days | number }}</td>
               <td data-label="Status">
                 <span class="chip {{ 'chip-ok' if item.status == 'approved' else ('chip-warn' if item.status in ('pending', 'pending_manager') else 'chip-muted') }}">{{ item.status | leave_status }}</span>
+                {% if item.manager_status == 'approved' and item.manager_action_by %}
+                  <span class="chip chip-ok" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Recommended by Reporting Manager">Mgr Approved</span>
+                {% elif item.manager_status == 'bypassed_by_hr' %}
+                  <span class="chip chip-info" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Approved directly by HR">HR Direct</span>
+                {% elif item.status == 'pending_manager' or item.manager_status == 'pending' %}
+                  <span class="chip chip-warn" style="font-size:0.7rem;margin-top:2px;display:inline-block">Awaiting Mgr</span>
+                {% endif %}
                 {% if item.reason %}
                   <div class="sub muted" style="white-space:pre-wrap;font-size:0.8rem;margin-top:4px;max-width:280px">{{ item.reason }}</div>
                 {% endif %}

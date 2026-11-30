@@ -347,16 +347,16 @@
     <div class="card">
       <div class="card-head"><h3>Past runs</h3></div>
       <div class="table-wrap">
-        <table class="data">
+        <table class="data stack">
           <thead><tr><th>Month</th><th>Status</th><th class="num">Payslips</th><th class="num">Net</th><th></th></tr></thead>
           <tbody>
           {% for item in runs %}
             <tr>
-              <td>{{ item.label }}</td>
-              <td><span class="chip {{ 'chip-ok' if item.status != 'draft' else 'chip-warn' }}">{{ item.status | status_label }}</span></td>
-              <td class="num">{{ item.slip_count }}</td>
-              <td class="num">{{ item.total_net | money }}</td>
-              <td><a class="btn btn-sm" href="/payroll?period={{ item.period }}">Open</a></td>
+              <td data-label="Month"><strong>{{ item.label }}</strong></td>
+              <td data-label="Status"><span class="chip {{ 'chip-ok' if item.status != 'draft' else 'chip-warn' }}">{{ item.status | status_label }}</span></td>
+              <td data-label="Payslips" class="num">{{ item.slip_count }}</td>
+              <td data-label="Net" class="num">{{ item.total_net | money }}</td>
+              <td data-label="Action"><a class="btn btn-sm" href="/payroll?period={{ item.period }}">Open</a></td>
             </tr>
           {% else %}
             <tr><td colspan="5" class="empty-state">No payroll runs yet.</td></tr>
