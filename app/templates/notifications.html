@@ -82,7 +82,7 @@
             {% if row.error %}<span class="sub" style="color:var(--danger)">{{ row.error[:120] }}</span>{% endif %}
           </td>
           <td data-label="Status">
-            <span class="chip {{ 'chip-ok' if row.status == 'sent' else ('chip-danger' if row.status == 'failed' else 'chip-warn') }}">{{ row.status }}</span>
+            <span class="chip {{ 'chip-ok' if row.status == 'sent' else ('chip-danger' if row.status == 'failed' else 'chip-warn') }}">{{ row.status | status_label }}</span>
           </td>
           <td data-label="Tries" class="num">{{ row.attempts }}</td>
         </tr>

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import math
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Request, Response
 
 from .. import notify
 from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..pdf import fnf_document, render_fnf
 from ..services import employees as employees_service
 from ..services import exits, orgtime
 from ..services import records
+from .. import numfmt
 
 router = APIRouter(tags=["exits"])
 
@@ -116,11 +118,41 @@ def statement(
         return redirect("/exits", err=str(exc))
     if row["status"] not in ("approved", "settled"):
         return redirect(f"/exits/{exit_id}", err="Approve the exit first.")
+    fnf = _statement_fnf(storage, settings, row)
+    org_name = storage.get_setting("org_name", settings.org_name)
     return render(
         request, "fnf_statement.html", active="exits", user=user, row=row,
-        fnf=exits.compute_fnf(storage, settings, row), back_url=f"/exits/{exit_id}",
-        org_name=storage.get_setting("org_name", settings.org_name),
+        fnf=fnf, back_url=f"/exits/{exit_id}",
+        doc=fnf_document(fnf, org_name=org_name, ref=f"FNF-{row['id']}", status=row["status"],
+                         dated=row.get("settled_at") or fnf.get("computed_at")),
     )
+
+
+def _statement_fnf(storage, settings, row) -> dict:
+    """Settled exits return the frozen snapshot (what was paid); others are computed live."""
+    return exits.compute_fnf(storage, settings, row)
+
+
+@router.get("/exits/{exit_id}/statement.pdf")
+def statement_pdf(
+    exit_id: int,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+):
+    try:
+        row = exits.get(storage, exit_id)
+    except exits.ValidationError as exc:
+        return redirect("/exits", err=str(exc))
+    if row["status"] not in ("approved", "settled"):
+        return redirect(f"/exits/{exit_id}", err="Approve the exit first.")
+    fnf = _statement_fnf(storage, settings, row)
+    data = render_fnf(fnf, org_name=storage.get_setting("org_name", settings.org_name),
+                      ref=f"FNF-{row['id']}", status=row["status"],
+                      dated=row.get("settled_at") or fnf.get("computed_at"))
+    code = (fnf.get("employee") or {}).get("code") or exit_id
+    return Response(content=data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="full-and-final-{code}.pdf"'})
 
 
 @router.post("/exits/{exit_id}/approve")
@@ -180,7 +212,7 @@ def act(
             message = "Settlement updated."
         elif action == "settle":
             row = exits.settle(storage, settings, exit_id, actor=user.username)
-            message = f"F&F settled for net {row['fnf_net']:,.2f}. Employee marked inactive."
+            message = f"F&F settled for net {numfmt.group(row['fnf_net'], 2)}. Employee marked inactive."
         else:
             return redirect(back, err="Unknown action.")
     except exits.ValidationError as exc:

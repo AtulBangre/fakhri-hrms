@@ -28,11 +28,13 @@ confirmed in October is still fully recovered by March.
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 import re
 from typing import Any
 
 from ..config import Settings
 from ..db import Storage, utcnow_iso
+from .. import numfmt
 from . import attendance as attendance_service
 from . import employees as employees_service
 from . import orgtime
@@ -221,9 +223,10 @@ def approved_claims(storage: Storage, employee_id: int, period: str) -> list[dic
     )
 
 
-def _settle(earned: float, bonus: float, reimbursement: float, deductions: float) -> dict[str, float]:
+def _settle(earned: float, bonus: float, reimbursement: float, deductions: float,
+            arrears: float = 0.0) -> dict[str, float]:
     """Net pay rounded to the rupee, keeping the rounding so totals reconcile (PAY-09)."""
-    raw = earned + bonus + reimbursement - deductions
+    raw = earned + bonus + float(arrears or 0) + reimbursement - deductions
     net = float(round(raw))
     return {"net_pay": net, "rounding": round(net - raw, 2)}
 
@@ -251,7 +254,7 @@ def _blend_revisions(storage: Storage, employee_id: int, latest: dict[str, Any],
     for field in ("monthly_gross", "basic", "hra", "other_allowances", "pf", "esi"):
         blended[field] = sum(float(by_id[rid][field] or 0) * days for rid, days in weights.items()) / covered
     blended["split_note"] = ", ".join(
-        f"{orgtime.human_date(by_id[rid]['effective_from'])}: {days} day(s) at {float(by_id[rid]['monthly_gross']):,.0f}"
+        f"{orgtime.human_date(by_id[rid]['effective_from'])}: {days} day(s) at {numfmt.group(float(by_id[rid]['monthly_gross']))}"
         for rid, days in weights.items()
     )
     return blended
@@ -364,48 +367,157 @@ def compute_slip(storage: Storage, settings: Settings, employee: dict[str, Any],
     }
 
 
-def calculate_arrears_for_period(storage: Storage, settings: Settings, employee_id: int, current_period: str) -> tuple[float, list[str]]:
-    """Compute retroactive salary revision arrears from past finalized months (B6)."""
-    finalized_slips = storage.query(
+HISTORICAL_RUN_NOTE = "Historical payroll import"
+
+
+def calculate_arrears_for_period(
+    storage: Storage, settings: Settings, employee_id: int, current_period: str
+) -> tuple[float, list[dict[str, Any]]]:
+    """Back-dated raise differences still owed for finalised months before ``current_period``.
+
+    A month owes arrears only when a salary revision covering it was **saved after that
+    month's run was finalised** (a genuine back-dated raise). Historical-import runs are
+    never considered, and whatever earlier runs already paid for a month (the
+    ``salary_arrears_paid`` ledger) is subtracted, so the amount is the same however
+    often a draft is recalculated, and a second raise pays only the new difference.
+
+    Returns ``(total, [{"period", "amount", "label"}, ...])``.
+    """
+    slips = storage.query(
         """
-        SELECT p.period, p.earned_gross, p.basis_days, p.lop_days, p.monthly_gross, r.finalized_at
-        FROM payslips p
-        JOIN payroll_runs r ON r.id = p.run_id
+        SELECT p.period, p.earned_gross, p.basis_days, p.lop_days, p.monthly_gross,
+               COALESCE(r.finalized_at, r.paid_at, r.generated_at) AS closed_at
+        FROM payslips p JOIN payroll_runs r ON r.id = p.run_id
         WHERE p.employee_id = ? AND p.period < ? AND r.status IN ('finalized', 'paid')
+          AND COALESCE(r.note, '') != ?
         ORDER BY p.period ASC
         """,
-        (employee_id, current_period),
+        (employee_id, current_period, HISTORICAL_RUN_NOTE),
     )
-    total_arrears = 0.0
-    notes = []
-    for f_slip in finalized_slips:
-        f_period = f_slip["period"]
-        already_paid = storage.scalar(
-            "SELECT COUNT(*) FROM payslips p JOIN payroll_runs r ON r.id = p.run_id "
-            "WHERE p.employee_id = ? AND p.period > ? AND p.period < ? AND r.status IN ('finalized', 'paid') "
-            "AND (p.note LIKE ? OR p.bonus_note LIKE ?)",
-            (employee_id, f_period, current_period, f"%Arrears ({orgtime.month_label(f_period)})%", f"%Arrears ({orgtime.month_label(f_period)})%"),
+    total = 0.0
+    lines: list[dict[str, Any]] = []
+    for slip in slips:
+        period = slip["period"]
+        month_start, month_end = orgtime.month_bounds(period)
+        backdated = storage.query_one(
+            "SELECT 1 AS ok FROM salary_revisions WHERE employee_id = ? AND effective_from <= ? "
+            "AND created_at >= ? LIMIT 1",  # same-second saves count as "after" (timestamps are to the second)
+            (employee_id, month_end.isoformat(), slip["closed_at"] or ""),
         )
-        if already_paid:
+        if backdated is None:
             continue
-
-        current_sal = salary_for_period(storage, employee_id, f_period)
-        new_monthly = float(current_sal.get("monthly_gross") or 0)
-        old_monthly = float(f_slip.get("monthly_gross") or 0)
-        if new_monthly <= old_monthly:
+        salary = salary_for_period(storage, employee_id, period)
+        new_monthly = float(salary.get("monthly_gross") or 0)
+        if new_monthly <= float(slip["monthly_gross"] or 0):
             continue
-
-        basis_days = f_slip["basis_days"]
+        basis_days = slip["basis_days"] or basis_days_for(storage, period)
         per_day = new_monthly / basis_days if basis_days else 0.0
-        summary = attendance_service.employee_month_summary(storage, settings, employee_id, f_period)
-        month_days = orgtime.month_days(f_period)
+        summary = attendance_service.employee_month_summary(storage, settings, employee_id, period)
+        month_days = orgtime.month_days(period)
         employed_share = min(1.0, summary["employed_days"] / month_days) if month_days else 0.0
-        new_earned = max(0.0, new_monthly * employed_share - float(f_slip["lop_days"] or 0) * per_day)
-        diff = round(new_earned - float(f_slip["earned_gross"]), 2)
-        if diff > 0.0:
-            total_arrears += diff
-            notes.append(f"Arrears ({orgtime.month_label(f_period)}) ₹{diff:,.0f}")
-    return round(total_arrears, 2), notes
+        new_earned = max(0.0, new_monthly * employed_share - float(slip["lop_days"] or 0) * per_day)
+        already = float(storage.scalar(
+            "SELECT COALESCE(SUM(amount), 0) AS t FROM salary_arrears_paid WHERE employee_id = ? AND for_period = ?",
+            (employee_id, period), 0,
+        ) or 0)
+        due = round(new_earned - float(slip["earned_gross"] or 0) - already, 2)
+        if due >= 1.0:
+            total += due
+            lines.append({"period": period, "amount": due,
+                          "label": f"Arrears ({orgtime.month_label(period)}) ₹{numfmt.group(due)}"})
+    return round(total, 2), lines
+
+
+_LEGACY_ARREARS_LABEL = re.compile(r"Arrears \(([A-Za-z]+ \d{4})\) ₹([\d,]+)")
+
+
+def repair_legacy_arrears(storage: Storage) -> dict[str, int]:
+    """One-time, idempotent clean-up of arrears written by the release before the ledger.
+
+    That release added arrears into ``bonus`` and appended "Arrears (October 2026) ₹10,000"
+    to ``bonus_note`` on **every** recalculation, so one label stands for each addition.
+
+    * Draft runs: take exactly the labelled amounts back out of the bonus, drop the labels and
+      recompute net pay. The next recalculation then shows arrears on their own line, once.
+    * Finalised / paid runs: that money was really paid, so book it in
+      ``salary_arrears_paid``; otherwise the next payroll would pay it again.
+    """
+    from datetime import datetime as _dt
+
+    fixed = {"drafts": 0, "booked": 0}
+    rows = storage.query(
+        "SELECT p.*, r.status AS run_status FROM payslips p JOIN payroll_runs r ON r.id = p.run_id "
+        "WHERE p.bonus_note LIKE '%Arrears (%'"
+    )
+    for slip in rows:
+        labels = _LEGACY_ARREARS_LABEL.findall(slip["bonus_note"] or "")
+        if not labels:
+            continue
+        per_period: dict[str, float] = {}
+        for month_label, amount in labels:
+            try:
+                period = _dt.strptime(month_label, "%B %Y").strftime("%Y-%m")
+            except ValueError:
+                continue
+            per_period[period] = per_period.get(period, 0.0) + float(amount.replace(",", ""))
+        total = round(sum(per_period.values()), 2)
+        if slip["run_status"] == "draft":
+            def strip(text: str | None) -> str | None:
+                parts = [part for part in (text or "").split(" · ") if part and not _LEGACY_ARREARS_LABEL.fullmatch(part.strip())]
+                return " · ".join(parts) or None
+            bonus = max(0.0, round(float(slip["bonus"] or 0) - total, 2))
+            settled = _settle(float(slip["earned_gross"] or 0), bonus, float(slip.get("reimbursement") or 0),
+                              float(slip["total_deductions"] or 0), float(slip.get("arrears") or 0))
+            storage.execute(
+                "UPDATE payslips SET bonus = ?, bonus_note = ?, note = ?, net_pay = ?, rounding = ?, updated_at = ? "
+                "WHERE id = ?",
+                (bonus, strip(slip["bonus_note"]), strip(slip["note"]), settled["net_pay"], settled["rounding"],
+                 utcnow_iso(), slip["id"]),
+            )
+            _recompute_totals(storage, slip["run_id"])
+            fixed["drafts"] += 1
+        elif not storage.query_one("SELECT 1 AS ok FROM salary_arrears_paid WHERE paid_slip_id = ? LIMIT 1",
+                                   (slip["id"],)):
+            now = utcnow_iso()
+            for period, amount in per_period.items():
+                storage.execute(
+                    "INSERT INTO salary_arrears_paid (employee_id, for_period, amount, paid_run_id, paid_slip_id, "
+                    "created_at) VALUES (?,?,?,?,?,?)",
+                    (slip["employee_id"], period, amount, slip["run_id"], slip["id"], now),
+                )
+            fixed["booked"] += 1
+    if fixed["drafts"] or fixed["booked"]:
+        storage.audit(actor="system", action="repair_legacy_arrears", entity="payroll",
+                      detail=f"drafts cleaned={fixed['drafts']} finalised slips booked={fixed['booked']}")
+    return fixed
+
+
+def _record_arrears(storage: Storage, run_id: int, slip: dict[str, Any]) -> None:
+    """Book the arrears a finalised payslip pays, so later runs never pay them again."""
+    if not float(slip.get("arrears") or 0):
+        return
+    if storage.query_one("SELECT 1 AS ok FROM salary_arrears_paid WHERE paid_slip_id = ? LIMIT 1", (slip["id"],)):
+        return
+    try:
+        detail = json.loads(slip.get("arrears_detail") or "[]")
+    except ValueError:
+        detail = []
+    now = utcnow_iso()
+    for item in detail:
+        storage.execute(
+            "INSERT INTO salary_arrears_paid (employee_id, for_period, amount, paid_run_id, paid_slip_id, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (slip["employee_id"], item["period"], float(item["amount"]), run_id, slip["id"], now),
+        )
+
+
+def _reverse_arrears(storage: Storage, run_id: int, slip_id: int | None = None) -> None:
+    """Forget arrears a run (or one payslip) booked; joins the caller's transaction."""
+    if slip_id is None:
+        storage.execute_tx("DELETE FROM salary_arrears_paid WHERE paid_run_id = ?", (run_id,))
+    else:
+        storage.execute_tx("DELETE FROM salary_arrears_paid WHERE paid_run_id = ? AND paid_slip_id = ?",
+                           (run_id, slip_id))
 
 
 def generate_run(
@@ -463,8 +575,9 @@ def generate_run(
             holds = {row["employee_id"]: row for row in rows}
             if not reset_adjustments:
                 kept = {row["employee_id"]: row for row in rows}
-            # repayments recorded by an earlier finalisation point at these payslips
+            # repayments / arrears recorded by an earlier finalisation point at these payslips
             _reverse_loan_recoveries(storage, run["id"])
+            _reverse_arrears(storage, run["id"])
             storage.execute_tx("DELETE FROM payslips WHERE run_id = ?", (run["id"],))
             storage.execute_tx(
                 "UPDATE expense_claims SET payroll_run_id = NULL WHERE payroll_run_id = ? AND status = 'approved'",
@@ -501,18 +614,15 @@ def generate_run(
                 loan_id = active_loan["id"]
                 loan_emi = round(min(float(active_loan["monthly_emi"]), float(active_loan["remaining_balance"])), 2)
                 loan_note = (f"Loan #{active_loan['id']} ({active_loan['loan_type'].replace('_', ' ').title()}) "
-                             f"EMI: ₹{loan_emi:,.0f}")
+                             f"EMI: ₹{numfmt.group(loan_emi)}")
 
-            # B6: Calculate retroactive arrears
-            arrears_amt, arrears_notes = calculate_arrears_for_period(storage, settings, employee["id"], period)
-            if arrears_amt > 0:
-                cur_kept = dict(kept.get(employee["id"]) or {})
-                cur_bonus = float(cur_kept.get("bonus") or 0.0) + arrears_amt
-                cur_kept["bonus"] = cur_bonus
-                arr_label = " · ".join(arrears_notes)
-                cur_kept["bonus_note"] = f"{cur_kept['bonus_note']} · {arr_label}" if cur_kept.get("bonus_note") else arr_label
-                cur_kept["note"] = f"{cur_kept['note']} · {arr_label}" if cur_kept.get("note") else arr_label
-                kept[employee["id"]] = cur_kept
+            # Back-dated raises: their own line, recomputed fresh on every recalculation
+            arrears_amt, arrears_lines = calculate_arrears_for_period(storage, settings, employee["id"], period)
+            calc["arrears"] = arrears_amt
+            calc["arrears_note"] = " · ".join(line["label"] for line in arrears_lines) or None
+            calc["arrears_detail"] = json.dumps(
+                [{"period": line["period"], "amount": line["amount"]} for line in arrears_lines]
+            ) if arrears_lines else None
 
             _apply_adjustments(calc, kept.get(employee["id"]), loan_emi=loan_emi, loan_note=loan_note)
             emp_hold_row = holds.get(employee["id"]) or {}
@@ -527,8 +637,8 @@ def generate_run(
                                       bonus, advance, other_deduction, tds_override, note, reimbursement, rounding,
                                       late_fine, status, hold_reason, loan_id, loan_emi, advance_note, other_deduction_note,
                                       retention_amount, retention_month_num, other_override, advance_override,
-                                      bonus_note, tds_note)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                      bonus_note, tds_note, arrears, arrears_note, arrears_detail, employed_days)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     run["id"], employee["id"], period, calc["basis_days"], calc["present_days"],
@@ -541,6 +651,8 @@ def generate_run(
                     calc.get("retention_amount", 0.0), calc.get("retention_month_num", 0),
                     calc.get("other_override"), calc.get("advance_override"),
                     calc.get("bonus_note"), calc.get("tds_note"),
+                    calc.get("arrears", 0.0), calc.get("arrears_note"), calc.get("arrears_detail"),
+                    calc.get("employed_days"),
                 ),
             )
             if calc["claim_ids"]:
@@ -612,8 +724,9 @@ def _apply_adjustments(calc: dict[str, Any], kept: dict[str, Any] | None, *,
     note = kept.get("note")
     if note:
         note = note.replace(" · " + REDUCED_NOTE, "").replace(REDUCED_NOTE, "").strip() or None
+    arrears = float(calc.get("arrears") or 0)
     statutory = calc["pf"] + calc["esi"] + calc["professional_tax"] + tds + calc.get("late_fine", 0.0) + calc.get("retention_amount", 0.0)
-    available = calc["earned_gross"] + bonus + calc["reimbursement"] - statutory
+    available = calc["earned_gross"] + bonus + arrears + calc["reimbursement"] - statutory
     if advance + other > max(0.0, available) + 0.005:
         # attendance changed since HR typed these: recover only what this month can carry
         excess = advance + other - max(0.0, available)
@@ -628,7 +741,7 @@ def _apply_adjustments(calc: dict[str, Any], kept: dict[str, Any] | None, *,
         tds_override=override, note=note, total_deductions=round(total, 2),
         other_override=other_override, advance_override=advance_override,
         bonus_note=kept.get("bonus_note"), tds_note=kept.get("tds_note"),
-        **_settle(calc["earned_gross"], bonus, calc["reimbursement"], total),
+        **_settle(calc["earned_gross"], bonus, calc["reimbursement"], total, arrears),
     )
 
 
@@ -683,12 +796,13 @@ def update_slip(
     total_deductions = (slip["pf"] + slip["esi"] + slip["professional_tax"] + tds + advance + other_deduction
                         + float(slip.get("late_fine") or 0) + float(slip.get("retention_amount") or 0))
     reimbursement = float(slip.get("reimbursement") or 0)
-    shortfall = total_deductions - (slip["earned_gross"] + bonus + reimbursement)
+    arrears = float(slip.get("arrears") or 0)
+    shortfall = total_deductions - (slip["earned_gross"] + bonus + arrears + reimbursement)
     if shortfall > 0.005:
         raise employees_service.ValidationError(
-            f"Deductions exceed earnings by ₹{shortfall:,.2f} — reduce the advance recovery or other deduction."
+            f"Deductions exceed earnings by ₹{numfmt.group(shortfall, 2)} — reduce the advance recovery or other deduction."
         )
-    settled = _settle(slip["earned_gross"], bonus, reimbursement, total_deductions)
+    settled = _settle(slip["earned_gross"], bonus, reimbursement, total_deductions, arrears)
 
     # An amount equal to what the system would put there (ledger total / loan EMI) is not
     # an override; anything else is HR's figure and survives a recalculation.
@@ -812,6 +926,10 @@ def set_run_status(storage: Storage, period: str, status: str, *, actor: str | N
             "SELECT * FROM payslips WHERE run_id = ? AND loan_id IS NOT NULL AND status = 'finalized'", (run["id"],)
         ):
             _record_loan_recovery(storage, run["id"], slip, actor=actor)
+        for slip in storage.query(
+            "SELECT * FROM payslips WHERE run_id = ? AND arrears > 0 AND status = 'finalized'", (run["id"],)
+        ):
+            _record_arrears(storage, run["id"], slip)
     elif status == "paid":
         storage.execute(
             "UPDATE payslips SET status = 'paid' WHERE run_id = ? AND status = 'finalized'",
@@ -844,6 +962,7 @@ def reopen_run(storage: Storage, period: str, *, actor: str | None = None) -> di
         raise employees_service.ValidationError("A paid run cannot be reopened.")
     with storage.transaction():
         reversed_count = _reverse_loan_recoveries(storage, run["id"])
+        _reverse_arrears(storage, run["id"])
         storage.execute_tx(
             "UPDATE payroll_runs SET status = 'draft', finalized_at = NULL WHERE id = ?", (run["id"],)
         )
@@ -873,6 +992,7 @@ def delete_run(storage: Storage, period: str, *, actor: str | None = None) -> No
         )
     with storage.transaction():
         _reverse_loan_recoveries(storage, run["id"])  # leftovers from before reopen reversed them
+        _reverse_arrears(storage, run["id"])
         storage.execute_tx("DELETE FROM payslips WHERE run_id = ?", (run["id"],))
         storage.execute_tx("UPDATE expense_claims SET payroll_run_id = NULL WHERE payroll_run_id = ?", (run["id"],))
         storage.execute_tx("DELETE FROM payroll_runs WHERE id = ?", (run["id"],))
@@ -918,9 +1038,11 @@ def set_slip_status(
         if status == "finalized":
             refreshed_slip = storage.query_one("SELECT * FROM payslips WHERE id = ?", (slip_id,))
             _record_loan_recovery(storage, run["id"], refreshed_slip, actor=actor)
+            _record_arrears(storage, run["id"], refreshed_slip)
         else:
             with storage.transaction():
                 _reverse_loan_recoveries(storage, run["id"], slip_id)
+                _reverse_arrears(storage, run["id"], slip_id)
     storage.audit(
         actor=actor,
         action="payslip_status",
@@ -1090,8 +1212,10 @@ def export_payslips_zip(storage: Storage, settings: Settings, period: str) -> by
             pdf_bytes = pdf.render_payslip(
                 full_slip,
                 settings=settings,
-                org_name=settings.org_name,
+                org_name=storage.get_setting("org_name", settings.org_name),
                 period_label=orgtime.month_label(period),
+                storage=storage,
+                run_status=run["status"] if run else None,
             )
             filename = pdf.filename_for(full_slip)
             zf.writestr(filename, pdf_bytes)
@@ -1200,7 +1324,10 @@ def export_esic_return(storage: Storage, period: str) -> str:
         name = slip["name"].replace(",", " ")
         # B18: Days for which wages were paid: employed days minus LOP days (including paid weekly offs & holidays)
         lop_days = float(slip.get("lop_days") or 0)
-        employed_days = float(slip.get("employed_days") or month_days)
+        # older slips (before employed_days was stored) fall back to the employment window
+        employed_days = float(slip["employed_days"]) if slip.get("employed_days") is not None else float(
+            attendance_service.employee_month_summary(storage, storage.settings, slip["employee_id"], period)["employed_days"]
+        )
         worked_days = max(0, int(round(employed_days - lop_days)))
         gross = f"{float(slip.get('earned_gross') or 0):.2f}"
         

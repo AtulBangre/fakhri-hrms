@@ -110,7 +110,7 @@
               {% elif loan.status == 'rejected' %}
                 <span class="chip chip-danger">Rejected</span>
               {% else %}
-                <span class="chip chip-muted">{{ loan.status | capitalize }}</span>
+                <span class="chip chip-muted">{{ loan.status | status_label }}</span>
               {% endif %}
             </td>
             <td class="actions-cell">
@@ -132,7 +132,7 @@
                   <button class="btn btn-sm" type="submit" title="Mark loan as settled">Settle</button>
                 </form>
               {% else %}
-                <span class="small muted">{{ loan.status | capitalize }}</span>
+                <span class="small muted">{{ loan.status | status_label }}</span>
               {% endif %}
             </td>
           </tr>

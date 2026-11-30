@@ -14,6 +14,7 @@ from ..uploads import UploadError, human_size, path_for, read_capped
 from ..services import employees as employees_service
 from ..services import orgtime
 from ..services import records
+from .. import numfmt
 
 router = APIRouter(tags=["records"])
 
@@ -319,7 +320,7 @@ def decide_expense(
         if emp and emp.get("phone"):
             notify.queue_whatsapp(
                 storage, emp["phone"], "expense_update", settings=settings,
-                category=claim["category"], amount=f"{claim['amount']:,.2f}", status="paid",
+                category=claim["category"], amount=f"{numfmt.group(claim['amount'], 2)}", status="paid",
             )
         return redirect("/expenses", ok="Claim marked paid.")
     try:
@@ -336,7 +337,7 @@ def decide_expense(
     if emp and emp.get("phone"):
         notify.queue_whatsapp(
             storage, emp["phone"], "expense_update", settings=settings,
-            category=claim["category"], amount=f"{claim['amount']:,.2f}", status=claim["status"],
+            category=claim["category"], amount=f"{numfmt.group(claim['amount'], 2)}", status=claim["status"],
         )
     return redirect("/expenses", ok=f"Claim {decision}d.")
 

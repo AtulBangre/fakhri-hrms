@@ -130,6 +130,15 @@ def daily_rows(storage: Storage, settings: Settings, day: date | None = None) ->
             effective = orgtime.STATUS_NOT_EMPLOYED
         elif row["status"]:
             effective = row["status"]
+            if day < orgtime.today(settings) and row["status"] == orgtime.STATUS_PRESENT:
+                has_in = bool(row.get("check_in") and str(row.get("check_in")).strip())
+                has_out = bool(row.get("check_out") and str(row.get("check_out")).strip())
+                if has_in != has_out:
+                    policy = storage.get_setting("missing_punch_policy", "absent")
+                    if policy == "absent":
+                        effective = orgtime.STATUS_ABSENT
+                    elif policy == "half_day_lop":
+                        effective = orgtime.STATUS_HALF_DAY
         elif kind in (orgtime.STATUS_HOLIDAY, orgtime.STATUS_WEEK_OFF):
             effective = kind
         elif day < orgtime.today(settings):
@@ -198,18 +207,30 @@ def employment_window(storage: Storage, employee: dict, start: date, end: date) 
 
 
 def classify_day(record: dict | None, kind: str, day: date, today: date,
-                 window: tuple[date, date] | None) -> str:
+                 window: tuple[date, date] | None,
+                 missing_punch_policy: str = "none") -> str:
     """One of :data:`DAY_CLASSES` for an employee-day.
 
     * outside the employment window → ``not_employed`` (never paid, never absent)
     * a half day is paid when it carries a paid leave type, otherwise it costs 0.5 LOP
     * an unmarked working day is ``absent`` only once it has passed — today is ``pending``
+    * an incomplete punch (punched in but forgot to punch out, or vice versa) on a past day
+      follows missing_punch_policy
     """
     if window is None or day < window[0] or day > window[1]:
         return "not_employed"
     if record:
         status, leave_type = record["status"], record.get("leave_type")
         if status == orgtime.STATUS_PRESENT:
+            if day < today and missing_punch_policy != "none":
+                has_in = bool(record.get("check_in") and str(record.get("check_in")).strip())
+                has_out = bool(record.get("check_out") and str(record.get("check_out")).strip())
+                # Incomplete punch: employee punched in but forgot to punch out, or only punched out
+                if has_in != has_out:
+                    if missing_punch_policy == "absent":
+                        return "absent"
+                    if missing_punch_policy == "half_day_lop":
+                        return "half_unpaid"
             return "present"
         if status == orgtime.STATUS_HALF_DAY:
             return "half_paid" if leave_type in orgtime.PAID_LEAVE_TYPES else "half_unpaid"
@@ -257,6 +278,7 @@ def employee_range_summary(storage: Storage, employee_id: int, start: date, limi
                "worked_minutes": 0,
                "days": 0, "employed_days": (window[1] - window[0]).days + 1 if window else 0}
     counted_until = min(limit, today)
+    missing_policy = storage.get_setting("missing_punch_policy", "absent")
     rows = {
         row["work_date"]: row
         for row in storage.query(
@@ -267,7 +289,8 @@ def employee_range_summary(storage: Storage, employee_id: int, start: date, limi
     for day in (orgtime.each_day(start, counted_until) if counted_until >= start else []):
         summary["days"] += 1
         row = rows.get(day.isoformat())
-        cls = classify_day(row, orgtime.day_kind(storage, day), day, today, window)
+        cls = classify_day(row, orgtime.day_kind(storage, day), day, today, window,
+                           missing_punch_policy=missing_policy)
         tally[cls] += 1
         if row and cls != "not_employed":
             if row.get("late_minutes"):
@@ -297,15 +320,22 @@ def employee_month_days(storage: Storage, settings: Settings, employee: dict, pe
     }
     today = orgtime.today(settings)
     window = employment_window(storage, employee, start, end)
+    missing_policy = storage.get_setting("missing_punch_policy", "absent")
     days = []
     for day in orgtime.days_in_period(period):
         iso = day.isoformat()
         record = rows.get(iso)
-        cls = classify_day(record, orgtime.day_kind(storage, day), day, today, window)
-        status = (record["status"] if record and cls != "not_employed"
-                  else {"not_employed": orgtime.STATUS_NOT_EMPLOYED, "absent": orgtime.STATUS_ABSENT,
-                        "week_off": orgtime.STATUS_WEEK_OFF, "holiday": orgtime.STATUS_HOLIDAY}
-                  .get(cls, orgtime.STATUS_PENDING))
+        cls = classify_day(record, orgtime.day_kind(storage, day), day, today, window,
+                           missing_punch_policy=missing_policy)
+        if record and cls == "absent" and record.get("status") == orgtime.STATUS_PRESENT:
+            status = orgtime.STATUS_ABSENT
+        elif record and cls == "half_unpaid" and record.get("status") == orgtime.STATUS_PRESENT:
+            status = orgtime.STATUS_HALF_DAY
+        else:
+            status = (record["status"] if record and cls != "not_employed"
+                      else {"not_employed": orgtime.STATUS_NOT_EMPLOYED, "absent": orgtime.STATUS_ABSENT,
+                            "week_off": orgtime.STATUS_WEEK_OFF, "holiday": orgtime.STATUS_HOLIDAY}
+                      .get(cls, orgtime.STATUS_PENDING))
         days.append(
             {
                 "day": day,
@@ -469,19 +499,8 @@ def mark_by_face(
     day = moment.date()
     now_clock = orgtime.hhmmss(moment)
 
-    # B3: Night shift work-date resolver.
-    # If the employee is on a shift that crosses midnight (end_time < start_time),
-    # check if yesterday has an open attendance row with check_in and no check_out.
-    # If yesterday is open and current scan is in the morning (<= 14:00),
-    # close yesterday's shift rather than creating a new check-in for today.
-    shift = orgtime.shift_for(storage, employee)
-    s_start, s_end = shift["start_time"], shift["end_time"]
-    if s_end < s_start:  # e.g. "06:00" < "22:00"
-        yesterday = day - timedelta(days=1)
-        yesterday_row = get_row(storage, employee["id"], yesterday)
-        if yesterday_row and yesterday_row.get("check_in") and not yesterday_row.get("check_out"):
-            if now_clock <= "14:00:00":
-                day = yesterday
+    # Night shifts: a scan after midnight belongs to the shift that began the evening before (B3 / N5).
+    day = orgtime.work_date_for(storage, employee, moment)
 
     existing = get_row(storage, employee["id"], day)
 
@@ -712,15 +731,22 @@ def _correct_early_check_out(storage: Storage, settings: Settings, employee: dic
     or after shift end stays final (a third scan in the evening is still refused).
     """
     shift = orgtime.shift_for(storage, employee)
-    shift_end = str(shift.get("end_time") or "")[:5]
     old_out = str(existing.get("check_out") or "")
-    if not shift_end or not existing.get("check_in") or old_out[:5] >= shift_end or now_clock <= old_out:
+    end_m = orgtime.shift_minutes(shift.get("end_time"), shift)
+    out_m = orgtime.shift_minutes(old_out, shift)
+    now_m = orgtime.shift_minutes(now_clock, shift)
+    if orgtime.crosses_midnight(shift) and end_m is not None:
+        end_m += 1440  # the shift ends on the next calendar day
+    if (end_m is None or out_m is None or now_m is None or not existing.get("check_in")
+            or out_m >= end_m or now_m <= out_m):
         return None
     worked = orgtime.minutes_between(existing["check_in"], now_clock)
     status = existing["status"]
     shift_start = str(shift.get("start_time") or "")[:5]
+    shift_end = str(shift.get("end_time") or "")[:5]
     full_day_mins = orgtime.minutes_between(shift_start, shift_end) if shift_start and shift_end else None
-    is_full_day = (now_clock[:5] >= shift_end) or (full_day_mins is not None and worked is not None and worked >= full_day_mins)
+    # compared in shift-relative minutes so a night shift's 06:00 end is after its 22:00 start
+    is_full_day = now_m >= end_m or (full_day_mins is not None and worked is not None and worked >= full_day_mins)
     if status == orgtime.STATUS_HALF_DAY and not existing.get("leave_type") and is_full_day:
         # only undo a half day the early check-out caused, never one from a late arrival
         clock = orgtime.parse_clock(existing["check_in"])
@@ -1103,6 +1129,7 @@ def monthly_register(
 
     register_rows = []
     marks_per_half_lop = orgtime.late_marks_rule(storage)
+    missing_policy = storage.get_setting("missing_punch_policy", "absent")
     shifts = orgtime.shifts_by_id(storage)
     for person in staff:
         window = employment_window(storage, person, start, end)
@@ -1113,7 +1140,7 @@ def monthly_register(
             record = rows_by_key.get((person["id"], day["iso"]))
             kind = (orgtime.STATUS_HOLIDAY if day["is_holiday"]
                     else orgtime.STATUS_WEEK_OFF if day["is_week_off"] else "working")
-            cls = classify_day(record, kind, day_date, today_date, window)
+            cls = classify_day(record, kind, day_date, today_date, window, missing_punch_policy=missing_policy)
             tally[cls] += 1
             cell = {"status": _CLASS_STATUS[cls], "cls": cls, "code": _CLASS_CODE[cls], "css": _CLASS_CSS[cls]}
             if record and cls != "not_employed":

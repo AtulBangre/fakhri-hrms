@@ -631,7 +631,7 @@ def _notify_punch(storage, settings, employee: dict, outcome) -> None:
     # Decide whether to email: send on check-out, on normal punch-in (if enabled),
     # or on late punch-in (if either punch-in or late notifications are enabled).
     # When WhatsApp attendance notification is active and sent to employee,
-    # skip sending email as requested ("jab whatsapp me checkin checkout ka notification employee ko ja rha hai to iske liye email mat bhejo").
+    # skip the email: the employee already has the check-in / check-out message on WhatsApp.
     should_email = False
     if not whatsapp_sent:
         if is_in:

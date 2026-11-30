@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from ..auth import SessionUser, require_employee, verify_form_csrf
 from fastapi import Response
 from ..deps import get_settings_dep, get_storage, redirect, render
-from ..pdf import filename_for, render_payslip
+from ..pdf import filename_for, payslip_document, render_payslip
 from .. import notify
 from ..services import account as account_service
 from ..services import announcements as announcement_service
@@ -31,6 +31,7 @@ from ..services import employees as employees_service
 from ..services import leave as leave_service
 from ..services import loans as loans_service
 from ..services import orgtime, payroll, recognition as recognition_service, regularization
+from .. import numfmt
 
 router = APIRouter(prefix="/me", tags=["self-service"])
 
@@ -166,6 +167,7 @@ def dashboard(
         company_notice_footer=storage.get_setting("company_notice_footer", ""),
         is_manager=_is_manager(storage, employee["id"]),
         recognition=recognition,
+        show_leaderboard=storage.get_setting("recognition_show_leaderboard", "yes") != "no",
     )
 
 
@@ -346,6 +348,8 @@ def my_payslip(
             or not _is_final_slip(storage, slip)):
         return redirect("/me/payslips", err="That payslip was not found in your account.")
     run = payroll.get_run(storage, slip["period"])
+    label = orgtime.month_label(slip["period"])
+    org_name = storage.get_setting("org_name", settings.org_name)
     return render(
         request,
         "payslip.html",
@@ -353,11 +357,11 @@ def my_payslip(
         user=user,
         slip=slip,
         run=run,
-        label=orgtime.month_label(slip["period"]),
-        org_name=storage.get_setting("org_name", settings.org_name),
-        currency=storage.get_setting("currency_symbol", "₹"),
+        label=label,
         back_url="/me/payslips",
-        pdf_url=f"/me/payslips/{slip_id}.pdf",
+        pdf_url=f"/me/payslips/{slip['id']}.pdf",
+        doc=payslip_document(slip, org_name=org_name, period_label=label, storage=storage,
+                             run_status=run["status"] if run else None),
     )
 
 
@@ -759,7 +763,7 @@ def apply_loan_route(
 
     # Send multi-channel notifications
     loan_label = loan_type.replace("_", " ").title()
-    amt_str = f"{principal_amount:,.2f}"
+    amt_str = f"{numfmt.group(principal_amount, 2)}"
 
     # In-app push
     notify.push_employee(
@@ -805,7 +809,7 @@ def apply_loan_route(
                 name=employee["name"], loan_type=loan_label, amount=amt_str, reason=reason,
             )
 
-    return redirect("/me/loans", ok=f"Loan request #{loan_id} for ₹{principal_amount:,.2f} submitted. Awaiting HR approval.")
+    return redirect("/me/loans", ok=f"Loan request #{loan_id} for ₹{numfmt.group(principal_amount, 2)} submitted. Awaiting HR approval.")
 
 
 

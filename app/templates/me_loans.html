@@ -141,7 +141,7 @@
               {% elif l.status == 'rejected' %}
                 <span class="chip chip-danger">Rejected</span>
               {% else %}
-                <span class="chip">{{ l.status }}</span>
+                <span class="chip">{{ l.status | status_label }}</span>
               {% endif %}
             </td>
             <td data-label="Reason" class="muted small">{{ l.reason or '—' }}</td>

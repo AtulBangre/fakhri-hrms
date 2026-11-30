@@ -5,7 +5,7 @@
 <div class="page-head">
   <div class="titles">
     <h1>Document & Template Studio</h1>
-    <div class="sub">Customize formats, legal text, branding and variables for official HR letters and employee payslips</div>
+    <div class="sub">Customise formats, legal text, branding and variables for official HR letters and employee payslips</div>
   </div>
   <div class="actions">
     <a class="btn" href="/letters">&larr; Back to Letters</a>
@@ -137,42 +137,42 @@
     <div class="card" style="padding: 1.25rem; background: var(--surface-card, #ffffff); box-shadow: 0 4px 14px rgba(0,0,0,0.06); position: sticky; top: 1.5rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem;">
         <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: inline-flex; align-items: center; gap: 0.35rem;">
-          {{ icon('eye') }} Real-Time Letterhead Preview
+          {{ icon('eye') }} Letter preview (same layout as the PDF)
         </span>
         <span class="chip" style="font-size: 0.75rem; background: rgba(37,99,235,0.1); color: var(--brand-primary, #2563eb);">Live Render</span>
       </div>
 
       <!-- Letterhead Simulation Frame (A4 Aspect Ratio) -->
-      <div id="letterhead-preview-box" style="background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); padding: 2rem; font-family: 'Times New Roman', Times, serif; font-size: 0.95rem; line-height: 1.6; min-height: 520px; max-height: 620px; overflow-y: auto;">
+      <div id="letterhead-preview-box" style="background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); padding: 2rem; font-family: 'Doc Sans', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 10pt; line-height: 1.5; min-height: 520px; max-height: 620px; overflow-y: auto;">
         <!-- Top Brand Accent Bar -->
         <div style="height: 6px; background: #870808; margin: -2rem -2rem 1.5rem -2rem; border-radius: 6px 6px 0 0;"></div>
         
         <!-- Header -->
-        <div style="border-bottom: 2px solid #e2e8f0; padding-bottom: 0.75rem; margin-bottom: 1.25rem;">
-          <div style="font-size: 1.35rem; font-weight: bold; color: #870808; letter-spacing: 0.02em;">{{ org_name }}</div>
-          <div style="font-size: 0.8rem; color: #64748b; font-family: sans-serif;">Official Human Resources Communication</div>
+        <div style="border-bottom: 1px solid #d8d3d0; padding-bottom: 0.75rem; margin-bottom: 1.25rem;">
+          <div style="font-size: 18pt; font-weight: bold; color: #870808;">{{ org_name }}</div>
+          <div style="font-size: 9pt; color: #555555;">Official Human Resources Communication</div>
         </div>
 
         <!-- Meta Line -->
-        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: bold; color: #334155; margin-bottom: 1.25rem; font-family: sans-serif;">
+        <div style="display: flex; justify-content: space-between; font-size: 9pt; font-weight: bold; color: #141414; margin-bottom: 1.25rem;">
           <span>Ref: FITS/HR/{{ selected_template.slug|upper }}/2026/EMP-101</span>
-          <span id="prev-date">Date: 14 Nov 2026</span>
+          <span id="prev-date">Date: {{ today.strftime("%d %b %Y") if today else "" }}</span>
         </div>
 
         <!-- Subject -->
-        <div id="prev-subject" style="font-size: 1rem; font-weight: bold; color: #870808; margin-bottom: 1.25rem; text-decoration: underline; font-family: sans-serif;">
+        <div id="prev-subject" style="font-size: 11pt; font-weight: bold; color: #870808; margin-bottom: 1rem;">
           Subject: {{ selected_template.subject or '' }}
         </div>
 
         <!-- Body Rendered with Sample Tokens -->
-        <div id="prev-body" style="white-space: pre-wrap; color: #1e293b; font-size: 0.95rem; line-height: 1.65;">
+        <div id="prev-body" style="white-space: pre-wrap; color: #141414; font-size: 10pt; line-height: 1.55;">
           {{ selected_template.body_text }}
         </div>
 
         <!-- Footer -->
-        <div style="margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #e2e8f0; font-size: 0.75rem; color: #94a3b8; display: flex; justify-content: space-between; font-family: sans-serif;">
+        <div style="margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #d8d3d0; font-size: 8pt; color: #555555; display: flex; justify-content: space-between;">
           <span>{{ org_name }} - Strictly Private & Confidential</span>
-          <span>Page 1 of 1</span>
+          <span>Page 1</span>
         </div>
       </div>
     </div>
@@ -182,7 +182,7 @@
 </div>
 
 <!-- ========================================================================= -->
-<!-- TAB 2: PAYSLIP FORMAT & BRANDING CUSTOMIZER                                -->
+<!-- TAB 2: PAYSLIP FORMAT & BRANDING CUSTOMISER                                -->
 <!-- ========================================================================= -->
 <div id="tab-pane-payslip" style="display: {% if active_tab == 'payslip' %}block{% else %}none{% endif %};">
   <div style="display: grid; grid-template-columns: minmax(400px, 1fr) minmax(420px, 1.25fr); gap: 1.5rem; align-items: start;">
@@ -192,7 +192,7 @@
       <div class="card-head" style="margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem;">
         <div>
           <h2 style="margin: 0; font-size: 1.2rem;">Payslip Template & Layout</h2>
-          <div class="sub" style="margin-top: 0.2rem;">Customize header subtitles, brand color, columns and statutory disclaimers on employee payslips</div>
+          <div class="sub" style="margin-top: 0.2rem;">Customise header subtitles, brand colour, columns and statutory disclaimers on employee payslips</div>
         </div>
       </div>
 
@@ -203,13 +203,13 @@
           <label for="payslip_subtitle">Header Subtitle</label>
           <input id="payslip_subtitle" name="payslip_subtitle" type="text" 
                  value="{{ payslip_settings.subtitle }}" 
-                 placeholder="e.g. Salary slip - computer generated" 
+                 placeholder="Salary slip (computer-generated)" 
                  oninput="updatePayslipPreview()">
-          <span class="help">Printed right beneath your organization name on the top banner.</span>
+          <span class="help">Printed right beneath your organisation name on the top banner.</span>
         </div>
 
         <div class="field mb-3">
-          <label for="payslip_brand_color">Brand Accent Color (Header Banner & Sections)</label>
+          <label for="payslip_brand_color">Brand accent colour (header banner and sections)</label>
           <div style="display: flex; align-items: center; gap: 0.75rem;">
             <input id="payslip_brand_color_picker" type="color" value="{{ payslip_settings.brand_color }}" 
                    style="width: 48px; height: 38px; border: 1px solid var(--border); border-radius: 6px; padding: 2px; cursor: pointer;"
@@ -236,11 +236,12 @@
         </div>
 
         <div class="field mb-4">
-          <label for="payslip_footer_note">Footer Disclaimer & Authorization Note</label>
+          <label for="payslip_footer_note">Footer disclaimer and authorisation note</label>
           <textarea id="payslip_footer_note" name="payslip_footer_note" rows="4" 
                     style="font-size: 0.88rem; line-height: 1.5;"
+                    placeholder="This is a computer-generated payslip from {{ org_name }}. Errors and omissions excepted."
                     oninput="updatePayslipPreview()">{{ payslip_settings.footer_note }}</textarea>
-          <span class="help">Printed at the bottom of every payslip PDF above the signature line.</span>
+          <span class="help">Printed above the signature lines on every payslip (screen, print and PDF). Leave blank for the standard line shown.</span>
         </div>
 
         <button class="btn btn-primary" type="submit" style="padding: 0.65rem 1.6rem; font-size: 0.95rem;">
@@ -249,90 +250,17 @@
       </form>
     </div>
 
-    <!-- RIGHT: Live Payslip Visual Preview Mockup -->
-    <div class="card" style="padding: 1.25rem; background: var(--surface-card, #ffffff); box-shadow: 0 4px 14px rgba(0,0,0,0.06); position: sticky; top: 1.5rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem;">
+    <!-- RIGHT: the real payslip, drawn by the same code as the PDF and the printout -->
+    <div class="card" style="padding: 1.25rem; position: sticky; top: 1.5rem;">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem;">
         <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: inline-flex; align-items: center; gap: 0.35rem;">
-          {{ icon('eye') }} Real-Time Payslip PDF Preview
+          {{ icon('eye') }} Payslip preview (sample employee)
         </span>
-        <span class="chip" style="font-size: 0.75rem; background: rgba(16,185,129,0.1); color: #059669;">Live Output</span>
+        <a class="btn btn-sm" id="payslipPreviewPdf" href="/letters/templates/payslip/preview.pdf" target="_blank" rel="noopener">{{ icon('download') }} Preview PDF</a>
       </div>
-
-      <!-- Payslip Simulation Card -->
-      <div id="payslip-preview-container" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.04); font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 0.85rem; color: #1e293b;">
-        
-        <!-- Top Brand Bar -->
-        <div id="ps-preview-brand-bar" style="background: {{ payslip_settings.brand_color }}; color: #ffffff; padding: 1rem 1.25rem; transition: background 0.2s ease;">
-          <div style="font-size: 1.2rem; font-weight: bold; letter-spacing: 0.02em;">{{ org_name }}</div>
-          <div id="ps-preview-subtitle" style="font-size: 0.8rem; opacity: 0.9; margin-top: 2px;">{{ payslip_settings.subtitle }}</div>
-        </div>
-
-        <div style="padding: 1.25rem;">
-          <!-- Slip Period & ID -->
-          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.5rem; margin-bottom: 0.75rem;">
-            <span style="font-weight: bold; font-size: 1rem; color: #1e293b;">Payslip - November 2026</span>
-            <span style="color: #64748b; font-size: 0.8rem;">Slip #841</span>
-          </div>
-
-          <!-- Section: Employee -->
-          <div id="ps-preview-sec-emp" style="color: {{ payslip_settings.brand_color }}; font-weight: bold; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 0.5rem;">
-            Employee
-          </div>
-          
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem 1rem; font-size: 0.82rem; margin-bottom: 1rem;">
-            <div><span style="color: #64748b;">Name:</span> <strong>Rahul Sharma</strong></div>
-            <div><span style="color: #64748b;">Date of Joining:</span> 12 Jan 2024</div>
-            <div><span style="color: #64748b;">Employee Code:</span> <strong>EMP-104</strong></div>
-            <div id="ps-preview-attendance-row" style="display: {% if payslip_settings.show_attendance %}block{% else %}none{% endif %};">
-              <span style="color: #64748b;">Payable Days:</span> 26 present + 2 leave
-            </div>
-            <div><span style="color: #64748b;">Designation:</span> Software Engineer</div>
-            <div><span style="color: #64748b;">Per Day Rate:</span> Rs 2,307.69</div>
-            <div id="ps-preview-bank-row" style="grid-column: span 2; display: {% if payslip_settings.show_bank %}block{% else %}none{% endif %}; background: #f8fafc; padding: 3px 6px; border-radius: 4px;">
-              <span style="color: #64748b;">Bank A/C:</span> HDFC Bank - *******4821 (IFSC: HDFC0001234)
-            </div>
-          </div>
-
-          <!-- Section: Earnings & Deductions -->
-          <div id="ps-preview-sec-earn" style="color: {{ payslip_settings.brand_color }}; font-weight: bold; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin-bottom: 0.5rem;">
-            Earnings and Deductions
-          </div>
-
-          <table style="width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-bottom: 0.75rem;">
-            <thead>
-              <tr style="background: #f1f5f9; border-bottom: 1px solid #cbd5e1;">
-                <th style="text-align: left; padding: 4px 6px;">Description</th>
-                <th style="text-align: right; padding: 4px 6px;">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td style="padding: 4px 6px; border-bottom: 1px solid #f1f5f9;">Basic Salary</td><td style="text-align: right; padding: 4px 6px;">Rs 30,000.00</td></tr>
-              <tr><td style="padding: 4px 6px; border-bottom: 1px solid #f1f5f9;">House Rent Allowance (HRA)</td><td style="text-align: right; padding: 4px 6px;">Rs 15,000.00</td></tr>
-              <tr><td style="padding: 4px 6px; border-bottom: 1px solid #f1f5f9;">Special Allowance</td><td style="text-align: right; padding: 4px 6px;">Rs 15,000.00</td></tr>
-              <tr style="background: #fef2f2; color: #991b1b;"><td style="padding: 4px 6px;">Provident Fund (PF)</td><td style="text-align: right; padding: 4px 6px;">-Rs 1,800.00</td></tr>
-              <tr style="background: #fef2f2; color: #991b1b;"><td style="padding: 4px 6px;">Professional Tax (PT)</td><td style="text-align: right; padding: 4px 6px;">-Rs 200.00</td></tr>
-            </tbody>
-          </table>
-
-          <!-- Net Pay Box -->
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.6rem 0.9rem; display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-            <span style="font-weight: bold; font-size: 0.9rem; color: #334155;">NET TAKE-HOME PAY</span>
-            <span style="font-weight: 800; font-size: 1.15rem; color: #0f172a;">Rs 58,000.00</span>
-          </div>
-
-          <!-- Footer Disclaimer -->
-          <div id="ps-preview-footer-note" style="font-size: 0.72rem; color: #64748b; line-height: 1.4; border-top: 1px dashed #cbd5e1; padding-top: 0.5rem; margin-bottom: 1.5rem;">
-            {{ payslip_settings.footer_note }}
-          </div>
-
-          <!-- Signatures -->
-          <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: #475569; padding-top: 0.75rem; border-top: 1px solid #cbd5e1;">
-            <div style="text-align: center; width: 40%; border-top: 1px solid #94a3b8; padding-top: 3px;">Employee Signature</div>
-            <div style="text-align: center; width: 40%; border-top: 1px solid #94a3b8; padding-top: 3px;">For {{ org_name }}</div>
-          </div>
-
-        </div>
-      </div>
+      <iframe id="payslipPreviewFrame" title="Payslip preview" src="/letters/templates/payslip/preview"
+              style="width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 8px; background: #fff;"></iframe>
+      <div class="help" style="margin-top: .5rem;">Unsaved changes show here straight away. Payslips, printouts and PDFs use the saved settings.</div>
     </div>
 
   </div>
@@ -411,8 +339,8 @@ var SAMPLE_CONTEXT = {
   designation: "Senior Software Engineer",
   department: "Technology",
   joined_on: "12 Jan 2024",
-  monthly_gross: "Rs 65,000.00",
-  annual_ctc: "Rs 7,80,000.00",
+  monthly_gross: "65,000.00",
+  annual_ctc: "7,80,000.00",
   relieving_date: "14 Nov 2026",
   effective_date: "01 Dec 2026",
   today: "14 Nov 2026",
@@ -492,34 +420,28 @@ function syncColorPicker(val) {
   updatePayslipPreview();
 }
 
-function updatePayslipPreview() {
-  var color = document.getElementById("payslip_brand_color").value || "#870808";
-  var subtitle = document.getElementById("payslip_subtitle").value || "Salary slip - computer generated";
-  var footer = document.getElementById("payslip_footer_note").value || "";
-  
+var payslipPreviewTimer = null;
+function payslipPreviewQuery() {
   var chkBank = document.querySelector("input[name='payslip_show_bank']");
   var chkAtt = document.querySelector("input[name='payslip_show_attendance']");
-
-  var brandBar = document.getElementById("ps-preview-brand-bar");
-  if (brandBar) brandBar.style.background = color;
-
-  var subEl = document.getElementById("ps-preview-subtitle");
-  if (subEl) subEl.innerText = subtitle;
-
-  var secEmp = document.getElementById("ps-preview-sec-emp");
-  if (secEmp) secEmp.style.color = color;
-
-  var secEarn = document.getElementById("ps-preview-sec-earn");
-  if (secEarn) secEarn.style.color = color;
-
-  var rowBank = document.getElementById("ps-preview-bank-row");
-  if (rowBank && chkBank) rowBank.style.display = chkBank.checked ? "block" : "none";
-
-  var rowAtt = document.getElementById("ps-preview-attendance-row");
-  if (rowAtt && chkAtt) rowAtt.style.display = chkAtt.checked ? "block" : "none";
-
-  var footEl = document.getElementById("ps-preview-footer-note");
-  if (footEl) footEl.innerText = footer;
+  var params = new URLSearchParams({
+    subtitle: document.getElementById("payslip_subtitle").value,
+    brand_color: document.getElementById("payslip_brand_color").value,
+    footer_note: document.getElementById("payslip_footer_note").value,
+    show_bank: chkBank && chkBank.checked ? "1" : "0",
+    show_attendance: chkAtt && chkAtt.checked ? "1" : "0"
+  });
+  return params.toString();
+}
+function updatePayslipPreview() {
+  clearTimeout(payslipPreviewTimer);
+  payslipPreviewTimer = setTimeout(function () {
+    var query = payslipPreviewQuery();
+    var frame = document.getElementById("payslipPreviewFrame");
+    var link = document.getElementById("payslipPreviewPdf");
+    if (frame) frame.src = "/letters/templates/payslip/preview?" + query;
+    if (link) link.href = "/letters/templates/payslip/preview.pdf?" + query;
+  }, 350);
 }
 
 function toggleNewModal(show) {

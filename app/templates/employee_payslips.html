@@ -28,7 +28,7 @@
     </div>
     <div style="text-align:right;">
       <span class="muted small" style="display:block;">Total Accumulated:</span>
-      <strong style="font-size:1.25rem;color:var(--primary);">₹{{ '{:,.2f}'.format(total_retention) }}</strong>
+      <strong style="font-size:1.25rem;color:var(--primary);">{{ total_retention | money2 }}</strong>
     </div>
   </div>
 </div>
@@ -51,7 +51,7 @@
           <td data-label="Bonus" class="num">{{ slip.bonus | money }}</td>
           <td data-label="Deductions" class="num">{{ slip.total_deductions | money }}</td>
           <td data-label="Net pay" class="num"><strong>{{ slip.net_pay | money }}</strong></td>
-          <td data-label="Run"><span class="chip {{ 'chip-ok' if slip.run_status != 'draft' else 'chip-warn' }}">{{ slip.run_status }}</span></td>
+          <td data-label="Run"><span class="chip {{ 'chip-ok' if slip.run_status != 'draft' else 'chip-warn' }}">{{ slip.run_status | status_label }}</span></td>
           <td class="actions-cell"><a class="btn btn-sm" href="/payroll/slip/{{ slip.id }}">Open</a></td>
         </tr>
       {% else %}

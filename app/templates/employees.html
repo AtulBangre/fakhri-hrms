@@ -110,7 +110,7 @@
               {% endif %}
               <div class="who">
                 <a href="/employees/{{ person.id }}"><strong>{{ person.name }}</strong></a>
-                <span class="sub">{{ person.code }}{% if person.designation %} · {{ person.designation }}{% endif %}{% if person.remote_work_enabled %}<span class="chip chip-ok" style="font-size:0.68rem;padding:0.12rem 0.45rem;margin-left:0.35rem;background:#eef2ff;color:#4338ca;border-color:#c7d2fe;font-weight:600;">🏠 WFH</span>{% endif %}{% if person.status != 'active' %}<span class="m-only"> · {{ person.status }}</span>{% endif %}</span>
+                <span class="sub">{{ person.code }}{% if person.designation %} · {{ person.designation }}{% endif %}{% if person.remote_work_enabled %}<span class="chip chip-ok" style="font-size:0.68rem;padding:0.12rem 0.45rem;margin-left:0.35rem;background:#eef2ff;color:#4338ca;border-color:#c7d2fe;font-weight:600;">🏠 WFH</span>{% endif %}{% if person.status != 'active' %}<span class="m-only"> · {{ person.status | status_label }}</span>{% endif %}</span>
               </div>
             </div>
           </td>
@@ -131,7 +131,7 @@
             {% endif %}
           </td>
           <td data-label="Status" class="m-hide">
-            <span class="chip {{ 'chip-ok' if person.status == 'active' else 'chip-muted' }}">{{ person.status }}</span>
+            <span class="chip {{ 'chip-ok' if person.status == 'active' else 'chip-muted' }}">{{ person.status | status_label }}</span>
           </td>
           <td class="actions-cell m-hide">
             <a class="btn btn-sm " href="/employees/{{ person.id }}">

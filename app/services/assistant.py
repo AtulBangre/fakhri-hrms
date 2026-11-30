@@ -1,4 +1,4 @@
-"""Ask HR: answers questions from the app's own data, in English or Hinglish.
+"""Ask HR: answers questions from the app's own data (Indian English).
 
 * **Read only.** Nothing here writes, and nothing leaves the server.
 * **Role scoped.** An employee only ever gets their own data, and only finalised
@@ -18,6 +18,7 @@ from urllib.parse import quote
 from ..auth import SessionUser
 from ..config import Settings
 from ..db import Storage
+from .. import numfmt
 from . import announcements as announcement_service
 from . import attendance as attendance_service
 from . import employees as employees_service
@@ -31,34 +32,34 @@ EMPLOYEE_SUGGESTIONS = ["My leave balance", "Today's attendance", "This month's 
 HR_SUGGESTIONS = ["Today's attendance", "Who is late today?", "Pending approvals",
                   "Payroll status", "Employees missing face", "Upcoming holidays"]
 
-GREETING = {"hi", "hii", "hello", "hey", "namaste", "namaskar", "salaam", "help", "madad", "start"}
-NOTICE = {"notice", "notices", "noticeboard", "announcement", "announcements", "suchna"}
-HOLIDAY = {"holiday", "holidays", "festival", "festivals", "tyohar", "tyohaar"}
-LEAVE_WORDS = {"leave", "leaves", "chutti", "chhutti", "chuti", "chhuti", "chuttiyan", "chhuttiyan", "balance",
-               "sick", "casual", "pl", "sl", "cl", "avkash"}
-WHEN = {"kab", "next", "agli", "agla", "upcoming", "list", "calendar"}
+GREETING = {"hi", "hii", "hello", "hey", "help", "start"}
+NOTICE = {"notice", "notices", "noticeboard", "announcement", "announcements"}
+HOLIDAY = {"holiday", "holidays", "festival", "festivals"}
+LEAVE_WORDS = {"leave", "leaves", "balance",
+               "sick", "casual", "pl", "sl", "cl"}
+WHEN = {"next", "upcoming", "list", "calendar"}
 CORRECTION = {"correction", "correct", "regularize", "regularise", "regularization", "regularisation",
-              "missed", "galat", "wrong", "bhool", "bhul"}
-PAY = {"payslip", "payslips", "slip", "salary", "pay", "ctc", "tankhwah", "tankha", "vetan", "pagar", "payroll",
+              "missed", "wrong"}
+PAY = {"payslip", "payslips", "slip", "salary", "pay", "ctc", "payroll",
        "bank", "ecr"}
-POLICY = {"shift", "timing", "timings", "time", "grace", "policy", "rule", "rules", "niyam", "samay", "office"}
-PUNCH = {"today", "todays", "aaj", "check", "checkin", "checkout", "punch", "scan", "nikal"}
-ATTENDANCE = {"attendance", "hajri", "haziri", "present", "absent", "late", "hours", "month", "mahina", "mahine",
+POLICY = {"shift", "timing", "timings", "time", "grace", "policy", "rule", "rules", "office"}
+PUNCH = {"today", "todays", "check", "checkin", "checkout", "punch", "scan"}
+ATTENDANCE = {"attendance", "present", "absent", "late", "hours", "month",
               "marked", "unmarked"}
-PENDING = {"pending", "approval", "approvals", "approve", "waiting", "review", "baki", "baaki"}
+PENDING = {"pending", "approval", "approvals", "approve", "waiting", "review"}
 PEOPLE = {"employee", "employees", "headcount", "staff", "people", "face", "faces", "enrol", "enrolled", "enrolment"}
 STOP_NAMES = {"the", "and", "who", "how", "what", "today", "leave", "late", "absent", "present", "show", "ask"}
 
 EMPLOYEE_GUIDES: list[tuple[set[str], str, str, str]] = [
     ({"tax", "tds", "form16", "itr"}, "Your tax projection, regime and Form 16 are on the Income tax page.",
      "Open income tax", "/me/tax"),
-    ({"expense", "expenses", "claim", "claims", "reimbursement", "kharcha"},
+    ({"expense", "expenses", "claim", "claims", "reimbursement"},
      "Submit a claim on the Expenses page. HR approves it from there.", "Open expenses", "/me/expenses"),
     ({"asset", "assets", "laptop"}, "Everything issued to you is listed on the Assets page.",
      "Open assets", "/me/assets"),
     ({"appraisal", "appraisals", "review", "rating", "performance"},
      "Your self-review and ratings are on the Appraisal page.", "Open appraisal", "/me/appraisal"),
-    ({"resign", "resignation", "exit", "notice", "istifa"},
+    ({"resign", "resignation", "exit", "notice"},
      "You can submit a resignation and follow it on the Resignation page.", "Open resignation", "/me/exit"),
     ({"password"}, "You can change your password from your account page.", "Change password", "/me/password"),
     ({"profile", "phone", "address", "email", "details"},
@@ -75,7 +76,7 @@ def _reply(answer: str, suggestions: list[str], *actions: tuple[str, str]) -> di
 
 
 def _money(value: Any) -> str:
-    return f"₹{float(value or 0):,.0f}"
+    return f"₹{numfmt.group(float(value or 0))}"
 
 
 def _number(value: Any) -> str:

@@ -133,7 +133,7 @@
                 <strong class="small">{{ row.channel }}</strong>
                 <span class="sub muted" style="display:block">{{ row.recipient }} · {{ row.category }}</span>
               </div>
-              <span class="chip {{ 'chip-ok' if row.status == 'sent' else ('chip-danger' if row.status == 'failed' else 'chip-warn') }}">{{ row.status }}</span>
+              <span class="chip {{ 'chip-ok' if row.status == 'sent' else ('chip-danger' if row.status == 'failed' else 'chip-warn') }}">{{ row.status | status_label }}</span>
             </div>
           {% else %}
             <div class="small muted">Nothing sent yet.</div>

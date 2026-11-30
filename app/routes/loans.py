@@ -11,6 +11,7 @@ from .. import notify
 from ..services import loans as loans_service
 from ..services import employees as employees_service
 from ..services import orgtime
+from .. import numfmt
 
 router = APIRouter(prefix="/loans", tags=["loans"])
 
@@ -76,7 +77,7 @@ def disburse_loan(
     emp = employees_service.get_employee(storage, employee_id)
     if emp:
         loan_label = loan_type.replace("_", " ").title()
-        amt_str = f"{principal_amount:,.2f}"
+        amt_str = f"{numfmt.group(principal_amount, 2)}"
         notify.push_employee(
             storage, settings, employee_id,
             f"{loan_label} Disbursed",
@@ -96,7 +97,7 @@ def disburse_loan(
                 loan_type=loan_label, amount=amt_str, status="approved & disbursed",
             )
 
-    return redirect("/loans", ok=f"Loan #{loan_id} of ₹{principal_amount:,.2f} recorded successfully.")
+    return redirect("/loans", ok=f"Loan #{loan_id} of ₹{numfmt.group(principal_amount, 2)} recorded successfully.")
 
 
 @router.post("/{loan_id}/close")
@@ -121,7 +122,7 @@ def close_loan_route(
         emp = employees_service.get_employee(storage, loan["employee_id"])
         if emp:
             loan_label = loan.get("loan_type", "loan").replace("_", " ").title()
-            amt_str = f"{loan['principal_amount']:,.2f}"
+            amt_str = f"{numfmt.group(loan['principal_amount'], 2)}"
             notify.push_employee(
                 storage, settings, loan["employee_id"],
                 f"{loan_label} Closed",
@@ -165,7 +166,7 @@ def approve_loan_route(
         emp = employees_service.get_employee(storage, loan["employee_id"])
         if emp:
             loan_label = loan.get("loan_type", "loan").replace("_", " ").title()
-            amt_str = f"{loan['principal_amount']:,.2f}"
+            amt_str = f"{numfmt.group(loan['principal_amount'], 2)}"
             notify.push_employee(
                 storage, settings, loan["employee_id"],
                 f"{loan_label} Approved",
@@ -210,7 +211,7 @@ def reject_loan_route(
         emp = employees_service.get_employee(storage, loan["employee_id"])
         if emp:
             loan_label = loan.get("loan_type", "loan").replace("_", " ").title()
-            amt_str = f"{loan['principal_amount']:,.2f}"
+            amt_str = f"{numfmt.group(loan['principal_amount'], 2)}"
             notify.push_employee(
                 storage, settings, loan["employee_id"],
                 f"{loan_label} Rejected",

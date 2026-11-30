@@ -36,7 +36,7 @@
             <td data-label="Type">{{ row.type_label }}<span class="sub">by {{ row.initiated_by }}</span></td>
             <td data-label="Notice from" class="nowrap">{{ row.resignation_date | nice_date }}</td>
             <td data-label="Last day" class="nowrap"><strong>{{ row.last_working_day | nice_date }}</strong></td>
-            <td data-label="Status"><span class="chip {{ {'requested':'chip-warn','approved':'chip-info','settled':'chip-ok'}.get(row.status, 'chip-muted') }}">{{ row.status }}</span></td>
+            <td data-label="Status"><span class="chip {{ {'requested':'chip-warn','approved':'chip-info','settled':'chip-ok'}.get(row.status, 'chip-muted') }}">{{ row.status | status_label }}</span></td>
             <td data-label="F&amp;F net" class="num">{{ row.fnf_net | money if row.fnf_net is not none else '—' }}</td>
             <td class="actions-cell"><a class="btn btn-sm" href="/exits/{{ row.id }}">Open</a></td>
           </tr>

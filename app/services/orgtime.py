@@ -8,6 +8,8 @@ timezone comes from ``HRMS_TZ`` (default Asia/Kolkata).
 
 from __future__ import annotations
 
+from typing import Any
+
 import calendar
 from functools import lru_cache
 from datetime import date, datetime, time, timedelta
@@ -432,6 +434,47 @@ def late_policy(storage: Storage) -> str:
     return mode if mode in LATE_POLICIES else "tiered_fine_only"
 
 
+def _clock_minutes(value: Any) -> int | None:
+    parsed = parse_clock(value)
+    return parsed.hour * 60 + parsed.minute if parsed else None
+
+
+def crosses_midnight(shift: dict | None) -> bool:
+    """A night shift such as 22:00–06:00."""
+    if not shift:
+        return False
+    start, end = _clock_minutes(shift.get("start_time")), _clock_minutes(shift.get("end_time"))
+    return start is not None and end is not None and end < start
+
+
+def _night_cutoff(shift: dict) -> int:
+    """Minutes after midnight up to which a scan still belongs to the previous date's shift."""
+    start, end = _clock_minutes(shift["start_time"]), _clock_minutes(shift["end_time"])
+    return min(end + 360, start - 60)  # shift end + 6 h, but never within an hour of the next start
+
+
+def work_date_for(storage: Storage, employee: dict | None, moment: datetime, shift: dict | None = None) -> date:
+    """The work date a scan belongs to.
+
+    Day shifts: the calendar date. Night shifts: a scan after midnight and before
+    ``shift end + 6 h`` belongs to the shift that started the evening before, so a
+    22:00 in / 06:00 out pair, or a 00:40 late arrival, lands on the start date.
+    """
+    shift = shift or shift_for(storage, employee)
+    if not crosses_midnight(shift):
+        return moment.date()
+    now = moment.hour * 60 + moment.minute
+    return moment.date() - timedelta(days=1) if now < _night_cutoff(shift) else moment.date()
+
+
+def shift_minutes(clock: Any, shift: dict | None) -> int | None:
+    """Minutes since the shift's start date began; after-midnight times of a night shift get +24 h."""
+    value = _clock_minutes(clock)
+    if value is None or not crosses_midnight(shift):
+        return value
+    return value + 1440 if value < _night_cutoff(shift) else value
+
+
 def late_assessment(storage: Storage, moment: datetime, shift: dict | None = None) -> dict:
     """Late minutes, fine and automatic half day for a check-in at ``moment`` (Feature 4).
 
@@ -444,6 +487,8 @@ def late_assessment(storage: Storage, moment: datetime, shift: dict | None = Non
     """
     policy = late_policy(storage)
     arrival = moment.hour * 60 + moment.minute
+    if crosses_midnight(shift) and arrival < _night_cutoff(shift):
+        arrival += 1440  # 00:40 for a 22:00 start is 160 minutes late, not early
     if shift and shift.get("start_time"):
         parsed = parse_clock(shift["start_time"])
         start = parsed.hour * 60 + parsed.minute if parsed else shift_start_minutes(storage)

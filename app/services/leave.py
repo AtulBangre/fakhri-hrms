@@ -815,34 +815,37 @@ def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: da
         accrual = float(custom_pl) if custom_pl is not None and str(custom_pl).strip() != "" else storage.get_float("pl_accrual_per_month", 1.5)
         annual_pl = round(accrual * 12.0, 1)
 
-        # B23: Deduct months where employee had long unpaid absence / LOP (>= 15 days)
-        lop_months = storage.scalar(
-            """
-            SELECT COUNT(*) FROM (
-                SELECT strftime('%Y-%m', work_date) AS m
-                FROM attendance
-                WHERE employee_id = ? AND status IN ('unpaid_leave', 'absent', 'lop')
-                  AND work_date >= ? AND work_date <= ?
-                GROUP BY m
-                HAVING COUNT(*) >= 15
-            )
-            """,
-            (employee_id, joined.isoformat(), as_of.isoformat()),
-        ) or 0
-        unpaid_req_months = storage.scalar(
-            """
-            SELECT COUNT(*) FROM (
-                SELECT strftime('%Y-%m', from_date) AS m, SUM(days) as total_unpaid
-                FROM leave_requests
+        # B23 / N9: no accrual for months with many LOP days. Approved unpaid leave is stamped on
+        # attendance as status 'leave' + leave_type 'unpaid', so one query counts both kinds,
+        # combined per month (a month with 8 absences and 8 unpaid days counts as 16).
+        threshold = storage.get_int("pl_lop_threshold_days", 15)
+        reduced_months = 0
+        if threshold > 0:
+            # stamped LOP days per month (absences + approved unpaid leave on attendance) ...
+            per_month: dict[str, float] = {
+                row["m"]: float(row["n"]) for row in storage.query(
+                    """
+                    SELECT strftime('%Y-%m', work_date) AS m, COUNT(*) AS n FROM attendance
+                    WHERE employee_id = ? AND work_date >= ? AND work_date <= ?
+                      AND (status = 'absent' OR (status = 'leave' AND leave_type = 'unpaid'))
+                    GROUP BY m
+                    """,
+                    (employee_id, joined.isoformat(), as_of.isoformat()),
+                )
+            }
+            # ... and approved unpaid requests with no attendance stamped (imported / legacy rows).
+            # The larger figure per month wins, so stamped leave is never counted twice.
+            for row in storage.query(
+                """
+                SELECT strftime('%Y-%m', from_date) AS m, SUM(days) AS n FROM leave_requests
                 WHERE employee_id = ? AND status = 'approved' AND leave_type = 'unpaid'
-                  AND from_date >= ? AND to_date <= ?
+                  AND from_date >= ? AND from_date <= ?
                 GROUP BY m
-                HAVING total_unpaid >= 15
-            )
-            """,
-            (employee_id, joined.isoformat(), as_of.isoformat()),
-        ) or 0
-        reduced_months = max(int(lop_months), int(unpaid_req_months))
+                """,
+                (employee_id, joined.isoformat(), as_of.isoformat()),
+            ):
+                per_month[row["m"]] = max(per_month.get(row["m"], 0.0), float(row["n"] or 0))
+            reduced_months = sum(1 for days in per_month.values() if days >= threshold)
         effective_months = max(0, months - reduced_months)
 
         accrued = round(effective_months * accrual, 2)

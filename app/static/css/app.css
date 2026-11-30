@@ -2150,3 +2150,74 @@ td[data-label="Source"] .chip { white-space: normal; height: auto; padding-block
   .payslip-print { max-width: 100%; }
   table.data th { position: static; }
 }
+
+/* ===================================================================== documents
+   Payslips and F&F statements (templates/_document.html). Sizes are in mm/pt and match
+   app/pdf.py exactly, so the printed page and the downloaded PDF look the same. */
+@font-face { font-family: "Doc Sans"; src: url("../fonts/NotoSans-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Doc Sans"; src: url("../fonts/NotoSans-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Doc Sans"; src: url("../fonts/NotoSans-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+
+.doc-wrap { overflow-x: auto; padding-bottom: 1rem; }
+.doc {
+  --doc-brand: #870808; --doc-ink: #141414; --doc-muted: #6b6b6b; --doc-rule: #d8d3d0; --doc-tint: #fdf2f2;
+  box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 0 14mm 14mm;
+  background: #fff; color: var(--doc-ink); border: 1px solid var(--border); box-shadow: 0 6px 24px rgba(0,0,0,.08);
+  font-family: "Doc Sans", "Noto Sans", Helvetica, Arial, sans-serif; font-size: 9.5pt; line-height: 1.3;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.doc * { box-sizing: border-box; }
+.doc-bar { background: var(--doc-brand); color: #fff; margin: 0 -14mm; height: 24mm; padding: 6mm 14mm 0; }
+.doc-org { font-size: 16pt; font-weight: 700; line-height: 7mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc-subtitle { font-size: 9pt; line-height: 5mm; }
+.doc-titlerow { display: flex; justify-content: space-between; gap: 4mm; margin-top: 6mm; }
+.doc-title { font-size: 13pt; font-weight: 700; line-height: 8mm; }
+.doc-status { font-size: 9pt; font-weight: 700; color: var(--doc-brand); line-height: 5mm; }
+.doc-meta { font-size: 9pt; color: var(--doc-muted); text-align: right; line-height: 5mm; white-space: nowrap; }
+.doc-section { margin: 4mm 0 2mm; font-size: 10pt; font-weight: 700; color: var(--doc-brand); text-transform: uppercase;
+  line-height: 6mm; border-bottom: .2mm solid var(--doc-rule); }
+.doc-cols { display: grid; grid-template-columns: 89mm 89mm; column-gap: 4mm; align-items: start; }
+.doc-field { display: grid; grid-template-columns: 34mm 55mm; line-height: 6mm; }
+.doc-field .k { font-size: 9pt; color: var(--doc-muted); }
+.doc-field .v { font-size: 10pt; font-weight: 700; }
+.doc-field .k, .doc-field .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc-table { width: 100%; border-collapse: collapse; }
+.doc-table th, .doc-table td { padding: 0; border-bottom: .2mm solid var(--doc-rule); text-align: left; background: none; position: static; }
+.doc-table th { font-size: 9pt; font-weight: 700; color: var(--doc-muted); text-transform: uppercase; height: 7mm; letter-spacing: 0; }
+.doc-table td { font-size: 9.5pt; height: 7mm; padding: 1.3mm 0 1mm; vertical-align: top; }
+.doc-table .amt { text-align: right; width: 30mm; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.doc-table .note { display: block; font-size: 7.5pt; color: var(--doc-muted); line-height: 1.2; }
+.doc-table tr.total td { font-weight: 700; background: var(--doc-tint); }
+.doc-net { display: flex; justify-content: space-between; align-items: center; gap: 4mm; margin-top: 5mm;
+  height: 14mm; padding: 0 3mm; background: var(--doc-brand); color: #fff; }
+.doc-net-label { font-size: 11pt; font-weight: 700; color: #fff; }
+.doc-net-amount { font-size: 16pt; font-weight: 700; white-space: nowrap; color: #fff; }
+.doc-words { font-size: 9pt; font-style: italic; color: var(--doc-muted); line-height: 6mm; }
+.doc-notes { margin-top: 2mm; font-size: 8.5pt; color: var(--doc-muted); line-height: 4.5mm; }
+.doc-footer { margin-top: 2mm; font-size: 8pt; color: var(--doc-muted); line-height: 4.5mm; }
+.doc-signs { display: flex; justify-content: space-between; margin-top: 14mm; }
+.doc-signs div { width: 66mm; border-top: .2mm solid var(--doc-rule); padding-top: 1mm; text-align: center; font-size: 8pt; color: var(--doc-muted); }
+
+@media screen and (max-width: 860px) {
+  .doc-wrap { overflow-x: visible; }
+  .doc { width: 100%; max-width: 100%; min-height: 0; padding: 0 14px 20px; font-size: 10pt; }
+  .doc-bar { margin: 0 -14px; height: auto; padding: 14px; }
+  .doc-org { white-space: normal; }
+  .doc-cols { grid-template-columns: minmax(0, 1fr); row-gap: 4mm; }
+  .doc-cols > * { min-width: 0; }
+  .doc-field { grid-template-columns: minmax(0, 42%) minmax(0, 58%); }
+  .doc-field .v { white-space: normal; overflow-wrap: anywhere; }
+  .doc-table { table-layout: fixed; }
+  .doc-table .amt { width: 36%; }
+  .doc-table td:first-child { overflow-wrap: anywhere; }
+  .doc-titlerow { flex-direction: column; gap: 2mm; }
+  .doc-meta { text-align: left; }
+  .doc-net { height: auto; padding: 3mm; flex-wrap: wrap; }
+  .doc-signs div { width: 45%; }
+}
+@media print {
+  .doc-wrap { overflow: visible; padding: 0; }
+  .doc { width: 210mm; min-height: 0; margin: 0; border: 0; box-shadow: none; }
+  body.printing-doc .content > :not(.doc-wrap) { display: none !important; }
+  body.printing-doc .ask-hr-fab, body.printing-doc .ask-hr-drawer { display: none !important; }
+}

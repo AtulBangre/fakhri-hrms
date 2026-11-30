@@ -116,7 +116,7 @@ def _ask(client: TestClient, question: str) -> dict:
     return response.json()
 
 
-@pytest.mark.parametrize("question", ["My leave balance", "kitni chutti bachi hai meri?", "PL kitni hai"])
+@pytest.mark.parametrize("question", ["My leave balance", "How much leave do I have left?", "PL balance"])
 def test_ask_hr_gives_an_employee_their_real_leave_balance(ess_client, storage, settings, staff, question):
     available = leave_service.balance(storage, settings, staff[0]["id"])["available"]
     assert f"{available:g} paid leave days" in _ask(ess_client, question)["answer"]
@@ -148,7 +148,7 @@ def test_ask_hr_employee_sees_only_a_finalised_payslip(ess_client, storage, sett
 
 def test_ask_hr_tells_an_employee_when_check_out_opens(ess_client, storage, settings, staff):
     attendance_service.mark_by_face(storage, settings, staff[0], moment=orgtime.local_now(settings))
-    assert "You can check out after" in _ask(ess_client, "aaj ka check out kab")["answer"]
+    assert "You can check out after" in _ask(ess_client, "When can I check out today?")["answer"]
 
 
 def test_ask_hr_employee_suggestions_and_links_all_work(ess_client):
@@ -169,7 +169,7 @@ def test_ask_hr_lists_people_and_looks_up_an_employee_for_hr(hr_client, storage,
     now = orgtime.local_now(settings)
     attendance_service.mark_manual(storage, employee_id=staff[1]["id"], work_date=now.date().isoformat(),
                                    status="present", check_in="23:50")
-    late = _ask(hr_client, "aaj kaun late aaya today")
+    late = _ask(hr_client, "Who came late today?")
     if orgtime.day_kind(storage, now.date()) == "working":
         assert staff[1]["name"] in late["answer"]
 

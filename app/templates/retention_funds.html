@@ -21,7 +21,7 @@
       <strong style="color:#be123c;font-size:0.95rem;">Upcoming F&amp;F Disbursements Alert</strong>
       <div class="small" style="color:#9f1239;">
         <strong>{{ analytics.exiting_plans_count }}</strong> employee(s) currently in Resignation / Exit process have a total of 
-        <strong>₹{{ '{:,.2f}'.format(analytics.total_upcoming_disbursement) }}</strong> in accumulated retention funds scheduled for refund in upcoming Full &amp; Final settlements.
+        <strong>{{ analytics.total_upcoming_disbursement | money2 }}</strong> in accumulated retention funds scheduled for refund in upcoming Full &amp; Final settlements.
       </div>
     </div>
     <a class="btn btn-sm btn-outline" href="/exits" style="border-color:#be123c;color:#be123c;">View Exits &amp; F&amp;F</a>
@@ -34,7 +34,7 @@
   <div class="stat-card card">
     <div class="stat-label muted small">Currently Held (Actual Pool)</div>
     <div class="stat-val font-bold" style="font-size:1.6rem;color:var(--primary);margin:0.25rem 0;">
-      ₹{{ '{:,.2f}'.format(analytics.total_currently_held) }}
+      {{ analytics.total_currently_held | money2 }}
     </div>
     <div class="stat-foot muted small">Safe in company custody ({{ analytics.total_enrolled }} employees)</div>
   </div>
@@ -42,7 +42,7 @@
   <div class="stat-card card">
     <div class="stat-label muted small">Upcoming to be Held (Future Inflow)</div>
     <div class="stat-val font-bold" style="font-size:1.6rem;color:#d97706;margin:0.25rem 0;">
-      ₹{{ '{:,.2f}'.format(analytics.total_upcoming_held) }}
+      {{ analytics.total_upcoming_held | money2 }}
     </div>
     <div class="stat-foot muted small">Remaining deductions from {{ analytics.active_plans_count }} active plan(s)</div>
   </div>
@@ -50,7 +50,7 @@
   <div class="stat-card card">
     <div class="stat-label muted small">Total Target Commitment</div>
     <div class="stat-val font-bold" style="font-size:1.6rem;color:var(--ink);margin:0.25rem 0;">
-      ₹{{ '{:,.2f}'.format(analytics.total_target_pool) }}
+      {{ analytics.total_target_pool | money2 }}
     </div>
     <div class="stat-foot muted small">Currently Held + Upcoming to be Held</div>
   </div>
@@ -58,7 +58,7 @@
   <div class="stat-card card">
     <div class="stat-label muted small">Upcoming F&amp;F Payouts</div>
     <div class="stat-val font-bold" style="font-size:1.6rem;color:#dc2626;margin:0.25rem 0;">
-      ₹{{ '{:,.2f}'.format(analytics.total_upcoming_disbursement) }}
+      {{ analytics.total_upcoming_disbursement | money2 }}
     </div>
     <div class="stat-foot muted small">{{ analytics.exiting_plans_count }} employee(s) exiting service</div>
   </div>
@@ -111,11 +111,11 @@
             <span class="mono muted small" style="display:block;font-size:0.75rem;">{{ r.code }}</span>
           </td>
           <td data-label="Department">{{ r.department }}</td>
-          <td data-label="Monthly Gross" class="num font-bold">₹{{ '{:,.2f}'.format(r.monthly_gross) }}</td>
+          <td data-label="Monthly Gross" class="num font-bold">{{ r.monthly_gross | money2 }}</td>
           <td data-label="Holding Plan">
             <span style="font-weight:600;">{{ r.retention_percent | round(0) | int }}%</span>
             <span class="muted small">for {{ r.retention_months }} mo</span>
-            <span class="sub muted" style="display:block;font-size:0.75rem;">₹{{ '{:,.0f}'.format(r.monthly_deduct) }}/month</span>
+            <span class="sub muted" style="display:block;font-size:0.75rem;">{{ r.monthly_deduct | money }}/month</span>
           </td>
           <td data-label="Progress">
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;margin-bottom:2px;">
@@ -127,17 +127,17 @@
             </div>
           </td>
           <td data-label="Currently Held" class="num" style="font-weight:700;color:var(--primary);">
-            ₹{{ '{:,.2f}'.format(r.held_so_far) }}
+            {{ r.held_so_far | money2 }}
           </td>
           <td data-label="Upcoming Held" class="num" style="font-weight:700;color:#d97706;">
             {% if r.upcoming_held > 0 %}
-              ₹{{ '{:,.2f}'.format(r.upcoming_held) }}
+              {{ r.upcoming_held | money2 }}
             {% else %}
               <span class="muted" style="font-weight:normal;">₹0.00</span>
             {% endif %}
           </td>
           <td data-label="Target Total" class="num font-bold">
-            ₹{{ '{:,.2f}'.format(r.target_total) }}
+            {{ r.target_total | money2 }}
           </td>
           <td data-label="Status">
             <span class="chip {{ r.status_chip }}" style="font-size:0.75rem;">

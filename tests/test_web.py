@@ -625,7 +625,7 @@ def test_payslip_page_is_printable(hr_client: TestClient, storage, staff):
     assert page.status_code == 200
     assert "Salary slip" in page.text
     assert "Net pay" in page.text
-    assert "window.print()" in page.text
+    assert "data-print" in page.text and "doc-net" in page.text
 
 
 def test_payroll_csv_export(hr_client: TestClient, staff):

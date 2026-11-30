@@ -11,10 +11,11 @@ from fastapi.responses import PlainTextResponse
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from .. import notify
 from ..deps import get_settings_dep, get_storage, redirect, render
-from ..pdf import filename_for, render_payslip
+from ..pdf import filename_for, payslip_document, render_payslip
 from ..services import employees as employees_service
 from ..services import attendance as attendance_service
 from ..services import orgtime, payroll
+from .. import numfmt
 
 router = APIRouter(prefix="/payroll", tags=["payroll"])
 
@@ -134,20 +135,25 @@ def set_status(
         # No amounts here: this text can show on a lock screen. Held slips are not released,
         # so their owners are not told a payslip is ready.
         months_label = orgtime.month_label(period)
+        auto_whatsapp = storage.get_setting("payroll_auto_send_whatsapp", "no") == "yes"
+        auto_email = storage.get_setting("payroll_auto_send_email", "no") == "yes"
+        woke = False
         for slip in payroll.list_slips(storage, period):
             if slip.get("status") not in ("finalized", "paid"):
                 continue
             notify.push_employee(storage, settings, slip["employee_id"], "Your payslip is ready",
                                  f"Your payslip for {months_label} is available.", "/me/payslips",
                                  category="payslip")
-            # Automatically queue WhatsApp PDF payslip if enabled
-            if getattr(settings, "notify_whatsapp_payslip", True):
-                emp = employees_service.get_employee(storage, slip["employee_id"])
-                phone = (emp or {}).get("phone")
-                if phone and float(slip.get("monthly_gross") or 0) > 0:
+            emp = employees_service.get_employee(storage, slip["employee_id"]) if (auto_whatsapp or auto_email) else None
+            gross = float(slip.get("monthly_gross") or 0)
+            if emp and gross > 0:
+                phone = emp.get("phone")
+                email = emp.get("email")
+                first_name = (emp.get("name") or "").split(" ")[0] or "there"
+                if auto_whatsapp and phone:
                     wa_id = notify.queue_whatsapp(
                         storage, phone, "payslip", settings=settings,
-                        name=(emp.get("name") or "").split(" ")[0] or "there",
+                        name=first_name,
                         period=months_label,
                     )
                     if wa_id:
@@ -155,6 +161,27 @@ def set_status(
                             "UPDATE notifications SET meta=? WHERE id=?",
                             (f'{{"template":"payslip","slip_id":{slip["id"]}}}', wa_id),
                         )
+                        woke = True
+                if auto_email and email:
+                    gross_fmt = f"₹{numfmt.group(float(slip.get('monthly_gross') or 0), 2)}"
+                    ded_fmt = f"₹{numfmt.group(float(slip.get('total_deductions') or 0), 2)}"
+                    net_fmt = f"₹{numfmt.group(float(slip.get('net_pay') or 0), 2)}"
+                    row_id = notify.queue_email(
+                        storage, email, "payslip", settings=settings, category="payslip",
+                        name=first_name,
+                        period=months_label,
+                        gross=gross_fmt,
+                        deductions=ded_fmt,
+                        net=net_fmt,
+                    )
+                    if row_id:
+                        storage.execute(
+                            "UPDATE notifications SET meta=? WHERE id=?",
+                            (f'{{"template":"payslip","slip_id":{slip["id"]}}}', row_id),
+                        )
+                        woke = True
+        if woke:
+            notify.wake()
     return redirect("/payroll", period=period, ok=f"{orgtime.month_label(period)} marked {status}.")
 
 
@@ -245,11 +272,13 @@ def view_slip(
     if slip is None:
         return redirect("/payroll", err="Payslip not found.")
     run = payroll.get_run(storage, slip["period"])
+    label = orgtime.month_label(slip["period"])
+    org_name = storage.get_setting("org_name", settings.org_name)
     return render(
         request, "payslip.html", active="payroll", user=user, slip=slip,
-        run=run, label=orgtime.month_label(slip["period"]),
-        org_name=storage.get_setting("org_name", settings.org_name),
-        currency=storage.get_setting("currency_symbol", "₹"),
+        run=run, label=label,
+        doc=payslip_document(slip, org_name=org_name, period_label=label, storage=storage,
+                             run_status=run["status"] if run else None),
     )
 
 
@@ -334,9 +363,9 @@ def email_single_slip(
             storage, email, "payslip", settings=settings, category="payslip",
             name=(emp.get("name") or "").split(" ")[0] or "there",
             period=months,
-            gross=f"Rs {float(slip['monthly_gross']):,.2f}",
-            deductions=f"Rs {float(slip['total_deductions']):,.2f}",
-            net=f"Rs {float(slip['net_pay']):,.2f}",
+            gross=f"₹{numfmt.group(float(slip['monthly_gross']), 2)}",
+            deductions=f"₹{numfmt.group(float(slip['total_deductions']), 2)}",
+            net=f"₹{numfmt.group(float(slip['net_pay']), 2)}",
         )
         if row_id:
             storage.execute(
@@ -395,9 +424,9 @@ def email_bulk_slips(
                 storage, email, "payslip", settings=settings, category="payslip",
                 name=(emp.get("name") or "").split(" ")[0] or "there",
                 period=months,
-                gross=f"Rs {float(slip['monthly_gross']):,.2f}",
-                deductions=f"Rs {float(slip['total_deductions']):,.2f}",
-                net=f"Rs {float(slip['net_pay']):,.2f}",
+                gross=f"₹{numfmt.group(float(slip['monthly_gross']), 2)}",
+                deductions=f"₹{numfmt.group(float(slip['total_deductions']), 2)}",
+                net=f"₹{numfmt.group(float(slip['net_pay']), 2)}",
             )
             if row_id:
                 storage.execute(
@@ -551,9 +580,9 @@ def email_payslips(
                 storage, address, "payslip", settings=settings, category="payslip",
                 name=(employee.get("name") or "").split(" ")[0] or "there",
                 period=months,
-                gross=f"Rs {float(slip['monthly_gross']):,.2f}",
-                deductions=f"Rs {float(slip['total_deductions']):,.2f}",
-                net=f"Rs {float(slip['net_pay']):,.2f}",
+                gross=f"₹{numfmt.group(float(slip['monthly_gross']), 2)}",
+                deductions=f"₹{numfmt.group(float(slip['total_deductions']), 2)}",
+                net=f"₹{numfmt.group(float(slip['net_pay']), 2)}",
             )
             if row_id:
                 queued += 1

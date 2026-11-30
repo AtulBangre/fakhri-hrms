@@ -120,7 +120,7 @@
                 <strong class="small">{{ fields.get(item.field, item.field) }}</strong>
                 <span class="sub muted" style="display:block">{{ item.new_value }}</span>
               </div>
-              <span class="chip {{ 'chip-ok' if item.status == 'approved' else 'chip-danger' }}">{{ item.status }}</span>
+              <span class="chip {{ 'chip-ok' if item.status == 'approved' else 'chip-danger' }}">{{ item.status | status_label }}</span>
             </div>
           {% else %}
             <div class="small muted">No decisions yet.</div>

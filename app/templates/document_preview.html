@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payslip preview</title>
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
+  <style>
+    body { margin: 0; padding: 12px; background: #f4f2f1; }
+    .doc { zoom: .62; }
+    @media (max-width: 600px) { .doc { zoom: 1; } }
+  </style>
+</head>
+<body>
+{% include "_document.html" %}
+</body>
+</html>

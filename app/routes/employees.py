@@ -463,16 +463,7 @@ async def create(
             letter_row = letters_service.get_generated_letter(storage, lid)
             if letter_row and letter_row.get("body_text"):
                 org_name = storage.get_setting("org_name", settings.org_name) or "Fakhri IT Services"
-                cur_year = (letter_row.get("created_at") or "")[:4] or str(date.today().year)
-                ref_no = f"FITS/HR/{letter_row.get('template_slug', 'offer').upper()}/{cur_year}/{employee['code']}"
-                letter_date = (letter_row.get("created_at") or "")[:10] or date.today().strftime("%d %b %Y")
-                pdf_bytes = letters_service.render_letter_pdf(
-                    org_name=org_name,
-                    ref_no=ref_no,
-                    letter_date=letter_date,
-                    subject=letter_row.get("subject") or "Offer of Employment",
-                    body_text=letter_row.get("body_text"),
-                )
+                pdf_bytes = letters_service.stored_letter_pdf(storage, letter_row, org_name)
                 records.add_document(
                     storage,
                     settings,

@@ -265,13 +265,16 @@ def render(template: str, settings: Settings, **ctx: Any) -> tuple[str, str, str
         )
 
     elif template == "payslip":
-        subject = f"Payslip for {ctx['period']}"
+        subject = f"Payslip for {ctx.get('period', '')}"
+        gross_val = ctx.get('gross') or '—'
+        ded_val = ctx.get('deductions') or '—'
+        net_val = ctx.get('net') or '—'
         body = (
-            f"<p>Hi {escape(ctx['name'])},</p>"
-            f"<p>Your payslip for <b>{escape(ctx['period'])}</b> is attached as a PDF.</p>"
-            f"<ul><li>Gross: {escape(ctx['gross'])}</li>"
-            f"<li>Deductions: {escape(ctx['deductions'])}</li>"
-            f"<li><b>Net pay: {escape(ctx['net'])}</b></li></ul>"
+            f"<p>Hi {escape(ctx.get('name', 'there'))},</p>"
+            f"<p>Your payslip for <b>{escape(ctx.get('period', ''))}</b> is attached as a PDF.</p>"
+            f"<ul><li>Gross: {escape(gross_val)}</li>"
+            f"<li>Deductions: {escape(ded_val)}</li>"
+            f"<li><b>Net pay: {escape(net_val)}</b></li></ul>"
             f"<p><a href='{base}/me/payslips'>Open my payslips</a></p>"
         )
         footer = "This payslip is confidential to the recipient."
@@ -593,7 +596,7 @@ def _whatsapp_text(template: str, settings: Settings, **ctx: Any) -> str:
         return f"*{settings.org_name}* — {ctx['name']} requested attendance regularization for {ctx['date']}. Reason: {ctx.get('reason') or '—'}"
     if template == "expense_update":
         amt = ctx.get("amount", "")
-        amt_str = f" (Rs {amt})" if amt else ""
+        amt_str = f" (₹{amt})" if amt else ""
         return f"*{settings.org_name}* — Your {ctx.get('category', '')} expense claim{amt_str} was {ctx.get('status', 'updated')}."
     if template == "attendance_reminder":
         return f"*{settings.org_name}* — ⚠️ {ctx.get('message', 'Reminder: Please mark your attendance.')}"
@@ -615,14 +618,14 @@ def _whatsapp_text(template: str, settings: Settings, **ctx: Any) -> str:
         years = f"{ctx.get('years')} " if ctx.get("years") else ""
         return f"*{settings.org_name}* — 💐 Happy {years}Work Anniversary, {ctx.get('name', 'there')}! Thank you for your dedication and valued contributions!"
     if template == "loan_applied":
-        return f"*{settings.org_name}* — Your request for {ctx.get('loan_type', 'loan')} (Rs {ctx.get('amount')}) has been submitted to HR for approval."
+        return f"*{settings.org_name}* — Your request for {ctx.get('loan_type', 'loan')} (₹{ctx.get('amount')}) has been submitted to HR for approval."
     if template == "loan_requested_hr":
-        return f"*{settings.org_name}* — {ctx.get('name')} requested {ctx.get('loan_type', 'loan')} of Rs {ctx.get('amount')}. Reason: {ctx.get('reason') or '—'}"
+        return f"*{settings.org_name}* — {ctx.get('name')} requested {ctx.get('loan_type', 'loan')} of ₹{ctx.get('amount')}. Reason: {ctx.get('reason') or '—'}"
     if template == "loan_decided":
         note = f" Note: {ctx['note']}" if ctx.get("note") else ""
-        return f"*{settings.org_name}* — Your {ctx.get('loan_type', 'loan')} request for Rs {ctx.get('amount')} was {ctx.get('status')}.{note}"
+        return f"*{settings.org_name}* — Your {ctx.get('loan_type', 'loan')} request for ₹{ctx.get('amount')} was {ctx.get('status')}.{note}"
     if template == "loan_closed":
-        return f"*{settings.org_name}* — Your {ctx.get('loan_type', 'loan')} (#{ctx.get('loan_id')}) of Rs {ctx.get('amount')} has been fully settled and marked closed."
+        return f"*{settings.org_name}* — Your {ctx.get('loan_type', 'loan')} (#{ctx.get('loan_id')}) of ₹{ctx.get('amount')} has been fully settled and marked closed."
     if template == "otp":
         return f"*{settings.org_name}* — password reset code: {ctx['code']} (valid {ctx['minutes']} min)."
     if template == "welcome":
@@ -694,31 +697,28 @@ def _attachments_for(storage: Storage, settings: Settings, row: dict[str, Any]) 
         fnf = json.loads(row_exit["fnf_snapshot"])
         code = (fnf.get("employee") or {}).get("code") or exit_id
         data = render_fnf(fnf, settings=settings, org_name=storage.get_setting("org_name", settings.org_name),
-                          ref=f"FNF-{exit_id}")
+                          ref=f"FNF-{exit_id}", status=row_exit.get("status"),
+                          dated=row_exit.get("settled_at") or fnf.get("computed_at"))
         return [(f"full-and-final-{code}.pdf", data, "application", "pdf")]
 
     slip_id = meta.get("slip_id")
     if not slip_id:
         return []
 
-    slip = storage.query_one(
-        """
-        SELECT p.*, e.code, e.name, e.department, e.designation, e.joined_on, e.id AS employee_id
-        FROM payslips p JOIN employees e ON e.id = p.employee_id WHERE p.id = ?
-        """,
-        (int(slip_id),),
-    )
-    if slip is None:
-        return []
-
     from .pdf import filename_for, render_payslip
     from .services import orgtime
+    from .services.payroll import get_slip
+
+    slip = get_slip(storage, int(slip_id))
+    if slip is None:
+        return []
 
     data = render_payslip(
         slip,
         settings=settings,
         org_name=storage.get_setting("org_name", settings.org_name),
         period_label=orgtime.month_label(slip["period"]),
+        storage=storage,
     )
     return [(filename_for(slip), data, "application", "pdf")]
 

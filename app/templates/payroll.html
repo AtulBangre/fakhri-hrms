@@ -7,7 +7,7 @@
     <h1>Payroll · {{ period_label }}</h1>
     <div class="sub">
       {% if run %}
-        Run is <strong>{{ run.status }}</strong> · {{ slips | length }} payslips · basis {{ basis_days }} days
+        Run is <strong>{{ run.status | status_label }}</strong> · {{ slips | length }} payslips · basis {{ basis_days }} days
       {% else %}
         No run generated for this month yet
       {% endif %}
@@ -156,7 +156,7 @@
     <div class="card-head">
       <h2>Payslips</h2>
       <span class="spacer"></span>
-      <span class="chip {{ 'chip-primary' if run.status == 'draft' else 'chip-ok' }}">{{ run.status }}</span>
+      <span class="chip {{ 'chip-primary' if run.status == 'draft' else 'chip-ok' }}">{{ run.status | status_label }}</span>
     </div>
 
     <div id="batch-bar" style="display:none; background: var(--subtle); border-bottom: 1px solid var(--border); padding: 0.6rem 1.25rem; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
@@ -198,7 +198,7 @@
               {% if slip.lop_days %}<span class="chip chip-danger">{{ slip.lop_days | number }}</span>{% else %}0{% endif %}
             </td>
             <td data-label="Earned" class="num">{{ slip.earned_gross | money }}</td>
-            <td data-label="Bonus" class="num">{{ slip.bonus | money if slip.bonus else '—' }}</td>
+            <td data-label="Bonus" class="num">{{ slip.bonus | money if slip.bonus else '—' }}{% if slip.arrears %}<span class="sub" title="{{ slip.arrears_note or '' }}">+ {{ slip.arrears | money }} arrears</span>{% endif %}</td>
             <td data-label="TDS" class="num">{{ slip.tds | money if slip.tds else '—' }}</td>
             <td data-label="Deductions" class="num">{{ slip.total_deductions | money }}</td>
             <td data-label="Net pay" class="num"><strong>{{ slip.net_pay | money }}</strong></td>
@@ -353,7 +353,7 @@
           {% for item in runs %}
             <tr>
               <td>{{ item.label }}</td>
-              <td><span class="chip {{ 'chip-ok' if item.status != 'draft' else 'chip-warn' }}">{{ item.status }}</span></td>
+              <td><span class="chip {{ 'chip-ok' if item.status != 'draft' else 'chip-warn' }}">{{ item.status | status_label }}</span></td>
               <td class="num">{{ item.slip_count }}</td>
               <td class="num">{{ item.total_net | money }}</td>
               <td><a class="btn btn-sm" href="/payroll?period={{ item.period }}">Open</a></td>
@@ -450,7 +450,7 @@ function submitBulkEmail() {
     return b.getAttribute('data-status') === 'finalized';
   });
   if (!selected.length) {
-    alert('Please select finalized payslips to email.');
+    alert('Please select finalised payslips to email.');
     return;
   }
   var container = document.getElementById('bulk-inputs-container');

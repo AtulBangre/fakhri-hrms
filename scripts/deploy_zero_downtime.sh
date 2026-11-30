@@ -24,10 +24,24 @@ APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "$APP_DIR"
 
 STANDBY_CONTAINER="fakhri-hrms-api-standby"
+PRIMARY_CONTAINER="fakhri-hrms-api-1"
+FACEAPI_CONTAINER="fakhri-hrms-faceapi-1"
 CADDY_CONTAINER="fakhri-hrms-caddy-1"
 CADDYFILE="${APP_DIR}/deploy/Caddyfile"
+# Set when the primary fails after traffic moved to the standby: the standby must keep serving.
+KEEP_STANDBY=0
+
+# Healthy = the app answers AND its database works (/healthz alone never touches the DB).
+app_healthy() {
+    docker exec "$CADDY_CONTAINER" wget -q -O - "http://$1:8100/api/health" 2>/dev/null \
+        | grep -q '"database":"ok"'
+}
 
 cleanup() {
+    if [ "$KEEP_STANDBY" = "1" ]; then
+        echo ">>> Leaving standby container '${STANDBY_CONTAINER}' in service (primary is unhealthy)."
+        return
+    fi
     # Ensure standby container is removed even if an error occurs
     if docker ps -a --format '{{.Names}}' | grep -q "^${STANDBY_CONTAINER}$"; then
         echo ">>> Cleaning up standby container..."
@@ -50,6 +64,9 @@ echo "=================================================================="
 # 1. Pull latest code
 echo ">>> Pulling latest code from git..."
 git pull origin main
+
+# 1b. Refuse to continue if the configuration would break the app or expose the Face API
+"${APP_DIR}/scripts/preflight.sh"
 
 # 2. Build the new image (live container keeps serving traffic)
 echo ">>> Building new API Docker image in background (zero downtime during build)..."
@@ -74,7 +91,7 @@ docker run -d \
 echo ">>> Waiting for standby container to become ready and healthy..."
 HEALTHY=0
 for i in $(seq 1 40); do
-    if docker exec "$CADDY_CONTAINER" wget -q -O - "http://${STANDBY_CONTAINER}:8100/healthz" 2>/dev/null | grep -q '"status":"ok"'; then
+    if app_healthy "$STANDBY_CONTAINER"; then
         HEALTHY=1
         echo ">>> Standby container is HEALTHY and ready!"
         break
@@ -105,7 +122,7 @@ docker compose up -d --no-deps --force-recreate api
 echo ">>> Waiting for primary container to become ready and healthy..."
 PRIMARY_HEALTHY=0
 for i in $(seq 1 40); do
-    if docker exec "$CADDY_CONTAINER" wget -q -O - "http://api:8100/healthz" 2>/dev/null | grep -q '"status":"ok"'; then
+    if app_healthy api; then
         PRIMARY_HEALTHY=1
         echo ">>> Primary container is HEALTHY and ready!"
         break
@@ -117,7 +134,8 @@ echo ""
 
 if [ "$PRIMARY_HEALTHY" -ne 1 ]; then
     echo "❌ Primary container failed health check! Keeping standby container active."
-    docker logs --tail 30 fakhri-hrms-api-1
+    docker logs --tail 30 "$PRIMARY_CONTAINER"
+    KEEP_STANDBY=1   # cleanup() must not remove the container that is serving traffic
     exit 1
 fi
 
@@ -128,7 +146,31 @@ rm -f "${CADDYFILE}.bak"
 docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile
 echo ">>> Traffic successfully switched back to primary container."
 
-# 9. Cleanup standby container (handled by trap cleanup EXIT)
+# 9. Lock the Face API (one-time): recreate it with an API key required, but only once
+#    the new HRMS (which sends the key) is serving. Verify, and roll back if scans would break.
+if [ "${SKIP_FACEAPI_LOCKDOWN:-0}" != "1" ]; then
+    MODE="$(docker exec "$CADDY_CONTAINER" wget -q -O - http://faceapi:8000/ 2>/dev/null | grep -o '"auth_mode":"[a-z_]*"' || true)"
+    if echo "$MODE" | grep -q personal; then
+        echo ">>> Face API is in open (personal) mode. Recreating it with an API key required..."
+        docker compose up -d --no-deps --force-recreate faceapi
+        FACE_OK=0
+        for i in $(seq 1 60); do
+            if docker exec "$PRIMARY_CONTAINER" python -c "from app.config import get_settings; from app.face import FaceService; import sys; sys.exit(0 if FaceService(get_settings()).health(force=True).get('ok') else 1)" >/dev/null 2>&1; then
+                FACE_OK=1; break
+            fi
+            sleep 2
+        done
+        if [ "$FACE_OK" -eq 1 ]; then
+            echo ">>> Face API now requires a key, and the HRMS authenticates successfully."
+        else
+            echo "❌ The HRMS could not authenticate to the locked Face API. Rolling the Face API back to open mode"
+            echo "   so the gate keeps working. Check FACEAPI_SERVICE_KEY / HRMS_FACEAPI_KEY in .env and redeploy."
+            FACEAPI_AUTH_ENABLED=false docker compose up -d --no-deps --force-recreate faceapi
+        fi
+    fi
+fi
+
+# 10. Cleanup standby container (handled by trap cleanup EXIT)
 echo "=================================================================="
 echo "✅ Zero-downtime deployment finished successfully!"
 echo "Server did not stop, and zero requests were dropped."

@@ -29,6 +29,7 @@ from typing import Any
 from ..config import Settings
 from .. import notify
 from ..db import Storage, utcnow_iso
+from .. import numfmt
 from . import attendance as attendance_service
 from . import employees as employees_service
 from . import leave as leave_service
@@ -298,7 +299,7 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
     per_day = gross / basis_days if basis_days else 0.0
     notes: list[str] = []
     if not has_explicit_basic:
-        notes.append(f"No basic split in the salary structure — using default 50% of gross (₹{basic:,.0f}) for encashment and gratuity.")
+        notes.append(f"No basic split in the salary structure — using default 50% of gross (₹{numfmt.group(basic)}) for encashment and gratuity.")
 
     earnings: list[dict[str, Any]] = []
     deductions: list[dict[str, Any]] = []
@@ -346,6 +347,18 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
         deduct("Professional tax", totals["professional_tax"])
     if len(months) > 1:
         notes.append(f"Includes {len(months)} months not yet paid through payroll.")
+
+    # back-dated raise differences for finalised months, unless a draft run already carries them
+    in_draft = float(storage.scalar(
+        "SELECT COALESCE(SUM(p.arrears), 0) AS t FROM payslips p JOIN payroll_runs r ON r.id = p.run_id "
+        "WHERE p.employee_id = ? AND r.status = 'draft'", (employee["id"],), 0,
+    ) or 0)
+    if in_draft:
+        notes.append(f"Salary arrears of ₹{numfmt.group(in_draft)} are in the draft payroll run, so they are not repeated here.")
+    else:
+        arrears_total, arrears_lines = payroll.calculate_arrears_for_period(storage, settings, employee["id"], "9999-12")
+        if arrears_total:
+            earn("Salary arrears", arrears_total, " · ".join(line["label"] for line in arrears_lines))
 
     # 2. leave encashment (B4 & B5: strictly PL balance, pro-rated in fixed mode)
     leave_info = leave_service.balance(storage, settings, employee["id"], as_of=lwd)
@@ -434,7 +447,7 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
             loan_recoveries.append({"loan_id": loan["id"], "amount": round(owed, 2)})
             deduct("Outstanding loan / advance", owed,
                    f"Loan #{loan['id']} ({str(loan['loan_type']).replace('_', ' ')})"
-                   + (f", after ₹{pending_emi:,.0f} EMI in the draft payroll" if pending_emi else ""))
+                   + (f", after ₹{numfmt.group(pending_emi)} EMI in the draft payroll" if pending_emi else ""))
 
     if float(exit_row.get("extra_deductions") or 0):
         deduct("Other deductions (HR)", float(exit_row["extra_deductions"]), exit_row.get("fnf_note") or "")
@@ -474,15 +487,15 @@ def _email_statement(storage: Storage, settings: Settings, row: dict[str, Any], 
     employee = employees_service.get_employee(storage, row["employee_id"]) or {}
     if not employee.get("email"):
         return
-    lines = [f"{line['label']}: ₹{line['amount']:,.2f}" for line in fnf["earnings"]]
-    lines += [f"Less {line['label']}: ₹{line['amount']:,.2f}" for line in fnf["deductions"]]
+    lines = [f"{line['label']}: ₹{numfmt.group(line['amount'], 2)}" for line in fnf["earnings"]]
+    lines += [f"Less {line['label']}: ₹{numfmt.group(line['amount'], 2)}" for line in fnf["deductions"]]
     verdict = "payable to you" if fnf["net"] >= 0 else "recoverable from you"
     row_id = notify.queue_email(
         storage, employee["email"], "hr_alert", settings=settings, category="fnf",
-        subject=f"Your full & final settlement — ₹{abs(fnf['net']):,.2f}",
+        subject=f"Your full & final settlement — ₹{numfmt.group(abs(fnf['net']), 2)}",
         message=(f"Hi {employee.get('name', '')}, your full & final settlement (last working day "
                  f"{orgtime.human_date(fnf['last_working_day'])}) is complete. " + " · ".join(lines)
-                 + f". Net {verdict}: ₹{abs(fnf['net']):,.2f}. The signed-off statement is attached as a PDF — "
+                 + f". Net {verdict}: ₹{numfmt.group(abs(fnf['net']), 2)}. The signed-off statement is attached as a PDF — "
                  "please keep it for your records."),
     )
     if row_id:  # the sender regenerates the PDF from the frozen snapshot
@@ -493,7 +506,7 @@ def _email_statement(storage: Storage, settings: Settings, row: dict[str, Any], 
         notify.queue_whatsapp(
             storage, employee["phone"], "attendance_reminder", settings=settings,
             message=(f"Hi {employee.get('name', '')}, your Full & Final settlement is complete. "
-                     f"Net {verdict}: ₹{abs(fnf['net']):,.2f}. The statement has been emailed to you."),
+                     f"Net {verdict}: ₹{numfmt.group(abs(fnf['net']), 2)}. The statement has been emailed to you."),
         )
 
 

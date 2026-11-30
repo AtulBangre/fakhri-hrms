@@ -7,7 +7,7 @@
     <h1>{{ cycle.name }}</h1>
     <div class="sub">{{ cycle.period_start | nice_date }} – {{ cycle.period_end | nice_date }}
       {% if cycle.self_due %}· self review due {{ cycle.self_due | nice_date }}{% endif %}
-      · <span class="chip {{ {'draft':'chip-muted','open':'chip-info','closed':'chip-ok'}.get(cycle.status) }}">{{ cycle.status }}</span></div>
+      · <span class="chip {{ {'draft':'chip-muted','open':'chip-info','closed':'chip-ok'}.get(cycle.status) }}">{{ cycle.status | status_label }}</span></div>
   </div>
   <div class="page-actions">
     <a class="btn" href="/appraisals">{{ icon('chevron-left') }} All cycles</a>

@@ -179,9 +179,16 @@ def _attendance_reminders(storage: Storage, settings: Settings, now: datetime) -
                             message=f"Reminder: Your shift started at {shift['start_time']}. Please mark your attendance.",
                         )
         due_out = end + CHECKOUT_REMINDER_MINUTES
+        # a night shift ends the morning after it starts: the open row is yesterday's (N5)
+        out_rows = rows
+        if start > end:
+            yesterday = (today - timedelta(days=1)).isoformat()
+            out_rows = {row["employee_id"]: row for row in storage.query(
+                "SELECT employee_id, status, check_in, check_out FROM attendance WHERE work_date = ?", (yesterday,)
+            )}
         if 0 <= clock - due_out <= REMINDER_WINDOW_HOURS * 60 and _claim(storage, f"missed_out:{shift_key}", today):
             for person, shift in members:
-                row = rows.get(person["id"])
+                row = out_rows.get(person["id"])
                 if row and row.get("check_in") and not row.get("check_out"):
                     notify.push_employee(storage, settings, person["id"], "Don't forget to check out",
                                          f"Your shift ended at {shift['end_time']}. Scan at the gate before you leave.",

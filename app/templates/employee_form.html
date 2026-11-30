@@ -615,10 +615,10 @@ function onFormDateChange(val) {
       var timingChanged = (currShift !== origShift) || (currGrace !== origGrace) || (currStart !== origStart) || (currEnd !== origEnd);
       if (timingChanged) {
         var ok = confirm(
-          "⚠️ Shift / Timing Change Detected!\n\n" +
-          "Kya aap is employee ke current month (is mahine) ke pichhle saare attendance records naye shift / grace timing ke according recalculate karna chahte hain?\n\n" +
-          "• [OK / Yes] : Current month ke attendance records naye timing aur grace ke hisab se recalculate karo (fines/late adjust ho jayenge).\n" +
-          "• [Cancel / No] : Sirf aaj aur aage ke naye punches par lagu karo (purane records waise hi rahenge)."
+          "You have changed this employee's shift or timing.\n\n" +
+          "Do you also want to recalculate their attendance for the earlier days of this month using the new timing and grace period?\n\n" +
+          "• OK: recalculate this month's attendance (late marks and fines are adjusted).\n" +
+          "• Cancel: apply the new timing only from today onwards (earlier records stay as they are)."
         );
         recalcInput.value = ok ? '1' : '0';
       }

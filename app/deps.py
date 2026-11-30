@@ -13,7 +13,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import __version__
+from . import __version__, numfmt
 from .auth import SessionUser, current_user, get_session
 from .config import BRAND, Settings
 from .db import Storage
@@ -43,26 +43,18 @@ def get_face(request: Request) -> FaceService:
 
 # ------------------------------------------------------------------- filters
 def money(value: Any, symbol: str = "₹") -> str:
-    try:
-        amount = float(value or 0)
-    except (TypeError, ValueError):
-        return f"{symbol}0"
-    sign = "-" if amount < 0 else ""
-    whole = f"{abs(amount):,.0f}"
-    paise = f"{abs(amount):,.2f}".split(".")[1]
-    return f"{sign}{symbol}{whole}" if paise == "00" else f"{sign}{symbol}{abs(amount):,.2f}"
+    """₹ amount with Indian grouping (₹1,23,456); paise shown only when present."""
+    return numfmt.inr(value, symbol)
+
+
+def money2(value: Any, symbol: str = "₹") -> str:
+    """₹ amount that always shows paise (₹1,23,456.00), for ledgers and statements."""
+    return numfmt.inr(value, symbol, paise="always")
 
 
 def number(value: Any, decimals: int = 0) -> str:
-    try:
-        amount = float(value or 0)
-    except (TypeError, ValueError):
-        return "0"
-    if decimals:
-        return f"{amount:,.{decimals}f}"
-    if amount % 1:  # 0.5 days, 2.25 hours … — keep the fraction, drop trailing zeros
-        return f"{amount:,.2f}".rstrip("0").rstrip(".")
-    return f"{amount:,.0f}"
+    """Counts and quantities with Indian grouping; 0.5 days stays 0.5."""
+    return numfmt.number(value, decimals)
 
 
 def plain(value: Any) -> str:
@@ -132,10 +124,46 @@ def leave_status(status: str | None) -> str:
     return LEAVE_STATUS_LABELS.get(status or "", (status or "").replace("_", " ").capitalize())
 
 
+#: Stored status codes keep their original spelling; people see Indian English labels.
+STATUS_LABELS = {
+    **LEAVE_STATUS_LABELS,
+    "finalized": "Finalised",
+    "finalised": "Finalised",
+    "canceled": "Cancelled",
+    "on_hold": "On hold",
+    "half_day": "Half day",
+    "week_off": "Weekly off",
+    "not_employed": "Not employed",
+    "declared": "Awaiting HR",
+    "requested": "Requested",
+    "settled": "Settled",
+    "withdrawn": "Withdrawn",
+    "active": "Active",
+    "inactive": "Inactive",
+    "closed": "Closed",
+    "open": "Open",
+    "draft": "Draft",
+    "paid": "Paid",
+    "sent": "Sent",
+    "failed": "Failed",
+    "queued": "Queued",
+    "verified": "Verified",
+    "completed": "Completed",
+}
+
+
+def status_label(status: str | None) -> str:
+    """``finalized`` → ``Finalised``, ``on_hold`` → ``On hold`` (anything else: tidy capitalised)."""
+    key = str(status or "")
+    return STATUS_LABELS.get(key, key.replace("_", " ").capitalize())
+
+
 templates.env.filters.update(
     {
         "leave_status": leave_status,
+        "status_label": status_label,
         "money": money,
+        "money2": money2,
         "number": number,
         "plain": plain,
         "nice_date": nice_date,

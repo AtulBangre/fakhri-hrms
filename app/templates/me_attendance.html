@@ -114,7 +114,7 @@
           <td data-label="Requested">{{ STATUS_LABELS.get(row.requested_status, row.requested_status) }}</td>
           <td data-label="In / out" class="num-cell nowrap">{{ row.check_in | clock }} – {{ row.check_out | clock }}</td>
           <td data-label="Reason" class="small">{{ row.reason }}{% if row.decision_note %}<span class="sub">HR: {{ row.decision_note }}</span>{% endif %}</td>
-          <td data-label="Status"><span class="chip {{ {'pending':'chip-warn','approved':'chip-ok','rejected':'chip-danger'}.get(row.status, 'chip-muted') }}">{{ row.status }}</span></td>
+          <td data-label="Status"><span class="chip {{ {'pending':'chip-warn','approved':'chip-ok','rejected':'chip-danger'}.get(row.status, 'chip-muted') }}">{{ row.status | status_label }}</span></td>
           <td class="actions-cell">
             {% if row.status == 'pending' %}
               <form method="post" action="/me/attendance/regularize/{{ row.id }}/withdraw" data-confirm="Withdraw this request?">

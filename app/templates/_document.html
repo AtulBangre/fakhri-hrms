@@ -1,0 +1,61 @@
+{# One printable A4 document (payslip / full and final statement).
+   `doc` comes from app/pdf.py (payslip_document / fnf_document) — the very same dict the PDF
+   is drawn from, so on-screen, printed and downloaded copies match line for line. #}
+<div class="doc-wrap">
+  <article class="doc" style="--doc-brand: {{ doc.brand }}" aria-label="{{ doc.title }}">
+    <header class="doc-bar">
+      <div class="doc-org">{{ doc.org_name }}</div>
+      <div class="doc-subtitle">{{ doc.subtitle }}</div>
+    </header>
+
+    <div class="doc-titlerow">
+      <div>
+        <div class="doc-title">{{ doc.title }}</div>
+        {% if doc.status %}<div class="doc-status">{{ doc.status | status_label }}</div>{% endif %}
+      </div>
+      <div class="doc-meta">{% for line in doc.meta %}<div>{{ line }}</div>{% endfor %}</div>
+    </div>
+
+    <div class="doc-section">{{ doc.fields_title }}</div>
+    <div class="doc-cols">
+      {% for column in [doc.fields_left, doc.fields_right] %}
+        <div>
+          {% for label, value in column %}
+            <div class="doc-field"><span class="k">{{ label }}</span><span class="v" title="{{ value }}">{{ value }}</span></div>
+          {% endfor %}
+        </div>
+      {% endfor %}
+    </div>
+
+    <div class="doc-section">{{ doc.table_title }}</div>
+    <div class="doc-cols">
+      {% for head, rows in [(doc.left_head, doc.left_rows), (doc.right_head, doc.right_rows)] %}
+        <table class="doc-table" data-no-sort>
+          <thead><tr><th scope="col">{{ head }}</th><th scope="col" class="amt">Amount</th></tr></thead>
+          <tbody>
+            {% for row in rows %}
+              <tr{% if row.total %} class="total"{% endif %}>
+                <td>{{ row.label }}{% if row.note %}<span class="note">{{ row.note }}</span>{% endif %}</td>
+                <td class="amt">{{ row.amount_text }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% endfor %}
+    </div>
+
+    <div class="doc-net">
+      <span class="doc-net-label">{{ doc.net_label }}</span>
+      <span class="doc-net-amount">{{ doc.net_amount_text }}</span>
+    </div>
+    <div class="doc-words">{{ doc.net_words }}</div>
+
+    <div class="doc-notes">{% for note in doc.notes %}<div>{{ note }}</div>{% endfor %}</div>
+    <div class="doc-footer">{{ doc.footer }}</div>
+
+    <div class="doc-signs">
+      <div>{{ doc.sign_left }}</div>
+      <div>{{ doc.sign_right }}</div>
+    </div>
+  </article>
+</div>

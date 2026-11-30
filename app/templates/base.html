@@ -68,7 +68,7 @@
   {% if error %}<div class="alert alert-err" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
 {%- endmacro %}
 <!doctype html>
-<html lang="en">
+<html lang="en-IN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -102,7 +102,7 @@
   </script>
   {% block head %}{% endblock %}
 </head>
-<body>
+<body{% block body_attrs %}{% endblock %}>
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
   <header class="topbar no-print">
@@ -208,7 +208,7 @@
       <button type="button" class="btn btn-sm btn-ghost" id="closeAskHrBtn" aria-label="Close assistant">✕</button>
     </div>
     <div class="ask-hr-messages" id="askHrMessages" aria-live="polite">
-      <div class="ask-hr-msg bot">Hello {{ user.display_name.split(' ')[0] if user.display_name else 'there' }}! {% if user.is_hr %}Ask me about today's attendance, approvals, payroll, holidays, or type an employee's name.{% else %}Ask me about your attendance, leave, payslips, holidays or office timing.{% endif %} English or Hinglish both work.</div>
+      <div class="ask-hr-msg bot">Hello {{ user.display_name.split(' ')[0] if user.display_name else 'there' }}! {% if user.is_hr %}Ask me about today's attendance, approvals, payroll, holidays, or type an employee's name.{% else %}Ask me about your attendance, leave, payslips, holidays or office timing.{% endif %}</div>
     </div>
     <div class="ask-hr-chips" id="askHrChips">
       {% if user.is_hr %}

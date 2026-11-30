@@ -43,7 +43,7 @@
               <td data-label="Section">{{ row.section_label }}{% if row.description %}<span class="sub">{{ row.description }}</span>{% endif %}</td>
               <td data-label="Amount" class="num">{{ row.amount | money }}</td>
               <td data-label="Proof">{% if row.proof_name %}<a href="/tax/declarations/{{ row.id }}/proof">View</a>{% else %}<span class="muted small">none</span>{% endif %}</td>
-              <td data-label="Status"><span class="chip {{ 'chip-ok' if row.status == 'verified' else ('chip-danger' if row.status == 'rejected' else 'chip-warn') }}">{{ row.status }}</span></td>
+              <td data-label="Status"><span class="chip {{ 'chip-ok' if row.status == 'verified' else ('chip-danger' if row.status == 'rejected' else 'chip-warn') }}">{{ row.status | status_label }}</span></td>
               <td class="actions-cell">
                 {% if row.status != 'verified' %}
                 <form class="inline-form" method="post" action="/tax/declarations/{{ row.id }}/verify">

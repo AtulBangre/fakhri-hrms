@@ -15,9 +15,12 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
@@ -81,6 +84,14 @@ async def lifespan(app: FastAPI):
     app.state.supabase_sync.start()
 
     created = ensure_default_users(app.state.storage, settings)
+    try:  # one-time clean-up of arrears written by the previous release (idempotent)
+        from .services import payroll as payroll_service
+
+        repaired = payroll_service.repair_legacy_arrears(app.state.storage)
+        if repaired["drafts"] or repaired["booked"]:
+            logger.warning("Repaired legacy arrears: %s", repaired)
+    except Exception:  # pragma: no cover - a repair problem must never stop the app
+        logger.exception("legacy arrears repair failed; continuing")
     health = app.state.face.health()
 
     logger.info("=" * 70)
@@ -166,6 +177,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif response.headers.get("content-type", "").startswith("text/html"):
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, exc: RequestValidationError):
+        """A form submitted with something missing goes back to its page with a plain message.
+
+        API callers (and anything asking for JSON) still get the usual 422 JSON body.
+        """
+        errors = exc.errors()
+        friendly = {
+            "employee_ids": "select at least one employee",
+            "slip_ids": "select at least one payslip",
+            "file": "choose a file to upload",
+            "files": "choose a file to upload",
+            "_csrf": "reload the page and try again",
+        }
+        parts: list[str] = []
+        for error in errors:
+            loc = error.get("loc") or ()
+            field = str(loc[-1]) if loc else ""
+            text = friendly.get(field) or (f"fill in {field.replace('_', ' ')}" if field else "")
+            if text and text not in parts:
+                parts.append(text)
+        message = ("Please " + "; ".join(parts) + ".") if parts else \
+            "Some details were missing or not valid. Please check the form and try again."
+        if request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"detail": jsonable_encoder(errors), "error": {"message": message}},
+                                status_code=422)
+        referer = request.headers.get("referer", "")
+        parsed = urlsplit(referer)
+        if referer and parsed.netloc == request.url.netloc and request.method != "GET":
+            query = [(k, v) for k, v in parse_qsl(parsed.query) if k not in ("ok", "err")]
+            query.append(("err", message))
+            target = (parsed.path or "/") + "?" + urlencode(query)
+            return RedirectResponse(target, status_code=303)
+        session = get_session(request)
+        return templates.TemplateResponse(
+            request, "error.html",
+            {"request": request, "active": "", "user": session, "org_name": settings.org_name, "brand": BRAND,
+             "code": 400, "title": "Something is missing", "detail": message, "ok_message": None,
+             "err_message": None, "csrf_token": session.csrf if session else "", "today": None,
+             "settings": settings},
+            status_code=400,
+        )
 
     @app.exception_handler(403)
     async def forbidden(request: Request, exc):  # noqa: ANN001

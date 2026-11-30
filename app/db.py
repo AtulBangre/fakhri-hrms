@@ -531,7 +531,9 @@ CREATE TABLE IF NOT EXISTS generated_letters (
     body_text     TEXT,
     pdf_filename  TEXT NOT NULL,
     created_by    TEXT NOT NULL,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    ref_no        TEXT,
+    letter_date   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_gen_letters_emp ON generated_letters(employee_id);
 
@@ -550,6 +552,17 @@ CREATE TABLE IF NOT EXISTS employee_loans (
     updated_at        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_loan_emp ON employee_loans(employee_id, status);
+
+CREATE TABLE IF NOT EXISTS salary_arrears_paid (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id    INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    for_period     TEXT NOT NULL,
+    amount         REAL NOT NULL,
+    paid_run_id    INTEGER NOT NULL,
+    paid_slip_id   INTEGER NOT NULL,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_arrears_paid ON salary_arrears_paid(employee_id, for_period);
 
 CREATE TABLE IF NOT EXISTS loan_repayments (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -673,18 +686,21 @@ class Storage:
                 self._conn.execute("PRAGMA foreign_keys = ON")
                 self._conn.execute("PRAGMA legacy_alter_table = OFF")
                 self._conn.commit()
-            else:
-                for name, decl in [
-                    ("candidate_name", "TEXT"),
-                    ("candidate_email", "TEXT"),
-                    ("candidate_phone", "TEXT"),
-                    ("candidate_data_json", "TEXT"),
-                    ("subject", "TEXT"),
-                    ("body_text", "TEXT"),
-                ]:
-                    if name not in col_names:
-                        self._conn.execute(f"ALTER TABLE generated_letters ADD COLUMN {name} {decl}")
-                self._conn.commit()
+                col_names = {c["name"] for c in self._conn.execute("PRAGMA table_info(generated_letters)").fetchall()}
+            # Always (also right after the rebuild above, which only keeps the legacy columns).
+            for name, decl in [
+                ("candidate_name", "TEXT"),
+                ("candidate_email", "TEXT"),
+                ("candidate_phone", "TEXT"),
+                ("candidate_data_json", "TEXT"),
+                ("subject", "TEXT"),
+                ("body_text", "TEXT"),
+                ("ref_no", "TEXT"),
+                ("letter_date", "TEXT"),
+            ]:
+                if name not in col_names:
+                    self._conn.execute(f"ALTER TABLE generated_letters ADD COLUMN {name} {decl}")
+            self._conn.commit()
         except Exception:
             pass
 
@@ -842,6 +858,12 @@ class Storage:
             # HR's own figure for these lines; NULL means "follow the ledger / loan EMI"
             ("other_override", "REAL"),
             ("advance_override", "REAL"),
+            # back-dated raise differences paid on this slip (never mixed into bonus)
+            ("arrears", "REAL NOT NULL DEFAULT 0"),
+            ("arrears_note", "TEXT"),
+            ("arrears_detail", "TEXT"),
+            # days in the month the person was employed (ESIC "days for which wages were paid")
+            ("employed_days", "INTEGER"),
         ],
         "leave_requests": [
             ("manager_status", "TEXT NOT NULL DEFAULT 'approved'"),
@@ -1075,6 +1097,7 @@ class Storage:
     def _seed_letter_templates(self) -> None:
         count = self._conn.execute("SELECT COUNT(*) FROM letter_templates").fetchone()[0]
         if count > 0:
+            self._indian_english_letter_templates()
             return
         now = utcnow_iso()
         templates = [
@@ -1084,15 +1107,15 @@ class Storage:
                 "Offer of Employment - {{designation}}",
                 "Dear {{employee_name}},\n\n"
                 "We are pleased to offer you the position of {{designation}} at {{company_name}}. We were thoroughly impressed by your credentials and enthusiasm during the interview process.\n\n"
-                "The key terms of your offer are summarized below:\n"
+                "The key terms of your offer are summarised below:\n"
                 "- Designation: {{designation}}\n"
                 "- Department: {{department}}\n"
                 "- Proposed Date of Joining: {{joined_on}}\n"
-                "- Offered Monthly Gross Salary: Rs {{monthly_gross}} (Annual CTC: Rs {{annual_ctc}})\n"
-                "- Work Location: Head Office / Authorized Company Location\n\n"
+                "- Offered Monthly Gross Salary: ₹{{monthly_gross}} (Annual CTC: ₹{{annual_ctc}})\n"
+                "- Work Location: Head Office / Authorised Company Location\n\n"
                 "You will be on probation for a period of {{probation_months}} months from your date of joining. Upon successful completion of your probation, your employment will be confirmed in writing.\n\n"
                 "Please sign and return the duplicate copy of this letter within 3 days as acceptance of this offer. We look forward to welcoming you to the {{company_name}} family!\n\n"
-                "Sincerely,\nFor {{company_name}}\n\nAuthorized Signatory\nHR Department",
+                "Sincerely,\nFor {{company_name}}\n\nAuthorised Signatory\nHR Department",
                 now,
             ),
             (
@@ -1103,13 +1126,13 @@ class Storage:
                 "With reference to your application and subsequent discussions, we are pleased to appoint you as {{designation}} at {{company_name}}, effective from {{joined_on}}.\n\n"
                 "Terms & Conditions of Employment:\n"
                 "1. Employee Identification: Your official Employee Code is {{employee_code}}.\n"
-                "2. Remuneration: You will receive a monthly gross salary of Rs {{monthly_gross}} (Annual CTC: Rs {{annual_ctc}}), subject to statutory and tax deductions as per applicable laws.\n"
+                "2. Remuneration: You will receive a monthly gross salary of ₹{{monthly_gross}} (Annual CTC: ₹{{annual_ctc}}), subject to statutory and tax deductions as per applicable laws.\n"
                 "3. Probation: You shall serve an initial probation period of {{probation_months}} months. During probation, either party may terminate employment with 15 days written notice.\n"
                 "4. Working Hours & Attendance: You will adhere to the official shift timings and mark attendance daily through company attendance systems.\n"
                 "5. Notice Period: Following confirmation, a notice period of {{notice_period}} days or salary in lieu thereof will be required for resignation.\n"
                 "6. Confidentiality: You will safeguard all confidential information, client records, and intellectual property of {{company_name}}.\n\n"
                 "We congratulate you on your appointment and wish you a rewarding career with us.\n\n"
-                "Sincerely,\nFor {{company_name}}\n\nAuthorized Signatory\nHR Department",
+                "Sincerely,\nFor {{company_name}}\n\nAuthorised Signatory\nHR Department",
                 now,
             ),
             (
@@ -1121,11 +1144,11 @@ class Storage:
                 "Revised Compensation Details:\n"
                 "- Designation: {{designation}}\n"
                 "- Department: {{department}}\n"
-                "- Revised Monthly Gross Salary: Rs {{monthly_gross}}\n"
-                "- Revised Annual CTC: Rs {{annual_ctc}}\n\n"
-                "All other terms and conditions of your employment contract remain unchanged. We appreciate your consistent hard work and look forward to your continued leadership and excellence in achieving organizational goals.\n\n"
+                "- Revised Monthly Gross Salary: ₹{{monthly_gross}}\n"
+                "- Revised Annual CTC: ₹{{annual_ctc}}\n\n"
+                "All other terms and conditions of your employment contract remain unchanged. We appreciate your consistent hard work and look forward to your continued leadership and excellence in achieving organisational goals.\n\n"
                 "Congratulations and best wishes!\n\n"
-                "Sincerely,\nFor {{company_name}}\n\nAuthorized Signatory\nHR Department",
+                "Sincerely,\nFor {{company_name}}\n\nAuthorised Signatory\nHR Department",
                 now,
             ),
             (
@@ -1134,10 +1157,10 @@ class Storage:
                 "Relieving Letter & Certificate of Experience - {{employee_code}}",
                 "TO WHOMSOEVER IT MAY CONCERN\n\n"
                 "This is to certify that {{employee_name}} (Employee Code: {{employee_code}}) was employed with {{company_name}} from {{joined_on}} to {{relieving_date}}.\n\n"
-                "At the time of leaving the organization, {{employee_name}} held the position of {{designation}} in the {{department}} Department.\n\n"
+                "At the time of leaving the organisation, {{employee_name}} held the position of {{designation}} in the {{department}} Department.\n\n"
                 "During their tenure with us, {{employee_name}} was found to be hardworking, sincere, and diligent. All company assets and clearances have been completed, and their Full & Final settlement has been processed. They have been relieved of their duties with effect from the close of business hours on {{relieving_date}}.\n\n"
                 "We thank them for their services and wish them all the best in their future endeavors.\n\n"
-                "Sincerely,\nFor {{company_name}}\n\nAuthorized Signatory\nHR Department",
+                "Sincerely,\nFor {{company_name}}\n\nAuthorised Signatory\nHR Department",
                 now,
             ),
         ]
@@ -1145,6 +1168,24 @@ class Storage:
             "INSERT INTO letter_templates (slug, title, subject, body_text, updated_at) VALUES (?, ?, ?, ?, ?)",
             templates,
         )
+
+
+    #: Spelling-only fixes applied to saved letter templates (Indian English, ₹ symbol).
+    LETTER_SPELLINGS = (("summarized", "summarised"), ("Authorized", "Authorised"),
+                        ("authorized", "authorised"), ("organizational", "organisational"),
+                        ("Organization", "Organisation"), ("organization", "organisation"),
+                        ("Rs {{", "₹{{"))
+
+    def _indian_english_letter_templates(self) -> None:
+        rows = self._conn.execute("SELECT slug, subject, body_text FROM letter_templates").fetchall()
+        for row in rows:
+            subject, body = row["subject"] or "", row["body_text"] or ""
+            new_subject, new_body = subject, body
+            for old, new in self.LETTER_SPELLINGS:
+                new_subject, new_body = new_subject.replace(old, new), new_body.replace(old, new)
+            if (new_subject, new_body) != (subject, body):
+                self._conn.execute("UPDATE letter_templates SET subject = ?, body_text = ? WHERE slug = ?",
+                                   (new_subject, new_body, row["slug"]))
 
     def get_setting(self, key: str, default: str = "") -> str:
         with self._lock:

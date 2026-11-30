@@ -52,7 +52,7 @@
                 {% if row.description %}<span class="sub muted">{{ row.description[:50] }}</span>{% endif %}</td>
               <td data-label="Amount" class="num">{{ row.amount | money }}</td>
               <td data-label="Status">
-                <span class="chip {{ 'chip-ok' if row.status == 'approved' else ('chip-danger' if row.status == 'rejected' else 'chip-warn') }}">{{ row.status }}</span>
+                <span class="chip {{ 'chip-ok' if row.status == 'approved' else ('chip-danger' if row.status == 'rejected' else 'chip-warn') }}">{{ row.status | status_label }}</span>
                 {% if row.note %}<span class="sub muted">{{ row.note }}</span>{% endif %}
               </td>
               <td data-label="Receipt">

@@ -77,7 +77,9 @@ class Settings:
 
     # --- face recognition service (the Face API project) ------------------
     faceapi_url: str = field(default_factory=lambda: _env("HRMS_FACEAPI_URL", "http://127.0.0.1:8000"))
-    faceapi_key: str = field(default_factory=lambda: _env("HRMS_FACEAPI_KEY", ""))
+    #: Key the HRMS sends to the Face API. Falls back to FACEAPI_SERVICE_KEY (the Face API's
+    #: own service key) so one value in .env serves both containers.
+    faceapi_key: str = field(default_factory=lambda: _env("HRMS_FACEAPI_KEY", "") or _env("FACEAPI_SERVICE_KEY", ""))
     face_collection: str = field(default_factory=lambda: _env("HRMS_FACE_COLLECTION", "employees"))
     face_timeout: float = field(default_factory=lambda: float(_env("HRMS_FACE_TIMEOUT", "20")))
     #: Gate scans: a hung or overloaded Face API must never freeze the whole app.
@@ -138,7 +140,9 @@ class Settings:
     smtp_timeout: float = field(default_factory=lambda: float(_env("HRMS_SMTP_TIMEOUT", "20")))
 
     #: WhatsApp / SMS provider: console | waha | twilio | meta
-    whatsapp_provider: str = field(default_factory=lambda: _env("HRMS_WHATSAPP_PROVIDER", "waha"))
+    #: Defaults to console so a server without a .env still starts; choosing "waha" requires
+    #: HRMS_WAHA_API_KEY (checked in __post_init__).
+    whatsapp_provider: str = field(default_factory=lambda: _env("HRMS_WHATSAPP_PROVIDER", "console"))
     waha_api_url: str = field(default_factory=lambda: _env("HRMS_WAHA_URL", "http://waha:3000"))
     waha_api_key: str = field(default_factory=lambda: _env("HRMS_WAHA_API_KEY", ""))
     waha_session: str = field(default_factory=lambda: _env("HRMS_WAHA_SESSION", "default"))
@@ -170,6 +174,15 @@ class Settings:
     )
     notify_whatsapp_payslip: bool = field(
         default_factory=lambda: _env_bool("HRMS_NOTIFY_WHATSAPP_PAYSLIP", True)
+    )
+    payroll_auto_send_whatsapp: bool = field(
+        default_factory=lambda: _env_bool("HRMS_PAYROLL_AUTO_SEND_WHATSAPP", False)
+    )
+    payroll_auto_send_email: bool = field(
+        default_factory=lambda: _env_bool("HRMS_PAYROLL_AUTO_SEND_EMAIL", False)
+    )
+    missing_punch_policy: str = field(
+        default_factory=lambda: _env("HRMS_MISSING_PUNCH_POLICY", "absent")
     )
     notify_whatsapp_leave: bool = field(
         default_factory=lambda: _env_bool("HRMS_NOTIFY_WHATSAPP_LEAVE", True)
@@ -275,8 +288,20 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "Divide monthly salary by calendar days in the month, or by a fixed 26."),
     ("statutory_deductions_enabled", "no", "Statutory Deductions (PF / ESI / Professional Tax)", "select:no|yes",
      "no = Disabled company-wide (PF, ESI, and Professional Tax will NOT be deducted from payslips) · yes = Enabled (deductions follow employee salary structure)."),
+    ("recognition_show_leaderboard", "yes", "Show top-3 leaderboard to employees", "select:yes|no",
+     "yes = every employee sees the names and scores of the current top 3 on their home page · no = each person sees only their own score."),
+    ("field_require_selfie", "no", "Require a selfie for mobile check-in", "select:no|yes",
+     "yes = field / mobile punches need a selfie that matches the employee's enrolled face."),
+    ("field_max_accuracy_m", "500", "Max GPS inaccuracy for 'from anywhere' punches (m)", "number",
+     "Mobile punches in 'from anywhere' mode are refused when the phone's location is less precise than this."),
+    ("pl_lop_threshold_days", "15", "No PL accrual in months with this many LOP days", "number",
+     "Accrual mode: a month with at least this many absent / unpaid-leave days earns no paid leave. 0 = always accrue."),
     ("payroll_finalise_from_day", "0", "Finalise payroll from day", "number",
      "Earliest day of the month a run may be finalised or paid. 0 = the last day of the month."),
+    ("payroll_auto_send_whatsapp", "no", "Auto-send payslip via WhatsApp on finalisation", "select:no|yes",
+     "no = Do not automatically send WhatsApp PDF payslips when payroll is finalised (HR can send manually from the payroll page) · yes = Automatically queue WhatsApp PDF payslips to employees upon finalisation."),
+    ("payroll_auto_send_email", "no", "Auto-send payslip via Email on finalisation", "select:no|yes",
+     "no = Do not automatically email payslips when payroll is finalised · yes = Automatically email PDF payslips to employees with an email address upon finalisation."),
     ("pl_policy_mode", "accrual", "Paid leave policy", "select:accrual|fixed",
      "accrual = earns leave monthly per month of service · fixed = full annual quota granted upfront each financial year."),
     ("pl_accrual_per_month", "1.5", "Paid leave accrual / month", "number",
@@ -312,6 +337,8 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "Arriving this many minutes after shift start or later makes the day a half day (0.5 LOP, no fine). 0 = off."),
     ("late_marks_per_half_lop", "3", "Late marks per half-day LOP", "number",
      "0 disables the rule; otherwise every N late marks deduct half a day."),
+    ("missing_punch_policy", "absent", "Missing punch policy (incomplete punch-in or punch-out)", "select:absent|half_day_lop|none",
+     "absent = a past day with only punch-in or only punch-out is treated as Absent (1.0 LOP) until regularized by HR · half_day_lop = treated as Half Day (0.5 LOP) · none = keep marked present."),
     ("currency_symbol", "₹", "Currency symbol", "text", "Used on payroll screens and payslips."),
     ("annual_leave_types", "paid,sick,casual,unpaid", "Leave types", "text",
      "Comma-separated leave types offered when applying leave."),

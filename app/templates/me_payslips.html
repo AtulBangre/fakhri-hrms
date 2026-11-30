@@ -22,7 +22,7 @@
       <div class="small muted">Accumulated security deposit held by company · 100% refundable during Full & Final (F&F) Settlement</div>
     </div>
     <div style="font-size:1.25rem;font-weight:700;color:var(--primary);">
-      ₹{{ '{:,.2f}'.format(total_retention) }}
+      {{ total_retention | money2 }}
     </div>
   </div>
 </div>

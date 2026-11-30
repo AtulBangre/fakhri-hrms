@@ -8,8 +8,10 @@ from fastapi import APIRouter, Depends, Form, Request, Response
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..pdf import payslip_branding, payslip_document, render_document_pdf
 from ..services import employees as employees_service
 from ..services import letters as letters_service
+from ..services import orgtime
 
 router = APIRouter(prefix="/letters", tags=["letters"])
 
@@ -167,8 +169,8 @@ def download_letter(
     org_name = storage.get_setting("org_name", settings.org_name) or "Fakhri IT Services"
     template = letters_service.get_template(storage, slug)
     title = template["title"] if template else slug.title()
-    letter_date = date.today().strftime("%d %b %Y")
-    cur_year = date.today().year
+    letter_date = orgtime.today(settings).strftime("%d %b %Y")
+    cur_year = orgtime.today(settings).year
     emp_id = _safe_int(employee_id)
     cand_gross = _safe_float(candidate_gross)
 
@@ -179,7 +181,7 @@ def download_letter(
         
         cand_slug_name = "".join(c for c in cand_name_clean if c.isalnum() or c in (" ", "_", "-")).strip().replace(" ", "_")[:25]
         ref_no = f"FITS/HR/{slug.upper()}/{cur_year}/CAND-{cand_slug_name.upper()[:10]}"
-        filename = f"Candidate_{cand_slug_name}_{slug}_{date.today().isoformat()}.pdf"
+        filename = f"Candidate_{cand_slug_name}_{slug}_{orgtime.today(settings).isoformat()}.pdf"
 
         cand_data = {
             "name": cand_name_clean,
@@ -214,6 +216,8 @@ def download_letter(
             body_text=body_text,
             pdf_filename=filename,
             created_by=user.username,
+            ref_no=ref_no,
+            letter_date=letter_date,
         )
 
         storage.audit(
@@ -228,7 +232,7 @@ def download_letter(
             return redirect(f"/letters/generate?slug={slug}&target_type=employee", err="Please select an employee.")
         emp = employees_service.require_employee(storage, emp_id)
         ref_no = f"FITS/HR/{slug.upper()}/{cur_year}/{emp['code']}"
-        filename = f"{emp['code']}_{slug}_{date.today().isoformat()}.pdf"
+        filename = f"{emp['code']}_{slug}_{orgtime.today(settings).isoformat()}.pdf"
 
         pdf_bytes = letters_service.render_letter_pdf(
             org_name=org_name,
@@ -247,6 +251,8 @@ def download_letter(
             body_text=body_text,
             pdf_filename=filename,
             created_by=user.username,
+            ref_no=ref_no,
+            letter_date=letter_date,
         )
 
         storage.audit(
@@ -282,19 +288,7 @@ def download_letter_by_id(
         return redirect("/letters", err="Generated letter not found.")
     
     org_name = storage.get_setting("org_name", settings.org_name) or "Fakhri IT Services"
-    cur_year = (letter.get("created_at") or "")[:4] or str(date.today().year)
-    slug = letter.get("template_slug") or "letter"
-    code = letter.get("employee_code") or "CAND"
-    ref_no = f"FITS/HR/{slug.upper()}/{cur_year}/{code}"
-    letter_date = (letter.get("created_at") or "")[:10] or date.today().strftime("%d %b %Y")
-
-    pdf_bytes = letters_service.render_letter_pdf(
-        org_name=org_name,
-        ref_no=ref_no,
-        letter_date=letter_date,
-        subject=letter.get("subject") or "",
-        body_text=letter.get("body_text") or "",
-    )
+    pdf_bytes = letters_service.stored_letter_pdf(storage, letter, org_name)
     filename = letter.get("pdf_filename") or f"Letter_{letter_id}.pdf"
     return Response(
         content=pdf_bytes,
@@ -316,15 +310,13 @@ def templates_page(
     selected_slug = slug or (templates[0]["slug"] if templates else "offer")
     selected_template = next((t for t in templates if t["slug"] == selected_slug), (templates[0] if templates else None))
 
+    look = payslip_branding(storage)
     payslip_settings = {
-        "subtitle": storage.get_setting("payslip_subtitle", "Salary slip - computer generated") or "Salary slip - computer generated",
-        "footer_note": storage.get_setting(
-            "payslip_footer_note",
-            "Net pay = earned gross + bonus - total deductions. This is a computer-generated payslip from the HRMS; errors and omissions excepted."
-        ) or "Net pay = earned gross + bonus - total deductions. This is a computer-generated payslip from the HRMS; errors and omissions excepted.",
-        "brand_color": storage.get_setting("payslip_brand_color", "#870808") or "#870808",
-        "show_bank": storage.get_setting("payslip_show_bank", "1") != "0",
-        "show_attendance": storage.get_setting("payslip_show_attendance", "1") != "0",
+        "subtitle": look["subtitle"],
+        "footer_note": look["footer_note"],
+        "brand_color": look["brand"],
+        "show_bank": look["show_bank"],
+        "show_attendance": look["show_attendance"],
     }
 
     return render(
@@ -339,6 +331,59 @@ def templates_page(
         active_tab=tab,
         standard_slugs=letters_service.STANDARD_SLUGS,
     )
+
+
+SAMPLE_SLIP = {
+    "id": 841, "period": "2026-11", "status": "finalized", "name": "Rahul Sharma", "code": "EMP-104",
+    "department": "Engineering", "designation": "Software Engineer", "joined_on": "2024-01-12",
+    "bank_name": "State Bank of India", "account_number": "30012345678", "ifsc": "SBIN0001234",
+    "basis_days": 30, "present_days": 26, "paid_leave_days": 2, "lop_days": 2, "per_day_rate": 2000,
+    "monthly_gross": 60000, "earned_gross": 56000, "bonus": 2500, "bonus_note": "Festival bonus",
+    "arrears": 0, "reimbursement": 1200, "pf": 1800, "esi": 0, "professional_tax": 200, "tds": 1500,
+    "late_fine": 0, "advance": 0, "retention_amount": 0, "other_deduction": 0,
+    "total_deductions": 3500, "net_pay": 56200, "rounding": 0, "worked_minutes": 12480,
+    "updated_at": "2026-11-30T10:00:00",
+}
+
+
+def _preview_document(request: Request, storage, settings):
+    q = request.query_params
+    overrides = {
+        "subtitle": q.get("subtitle"),
+        "brand": q.get("brand_color"),
+        "footer_note": q.get("footer_note"),
+        "show_bank": (q.get("show_bank") != "0") if "show_bank" in q else None,
+        "show_attendance": (q.get("show_attendance") != "0") if "show_attendance" in q else None,
+    }
+    if overrides["subtitle"] is not None and not overrides["subtitle"].strip():
+        overrides["subtitle"] = None
+    look = payslip_branding(storage, {k: v for k, v in overrides.items() if v is not None})
+    return payslip_document(SAMPLE_SLIP, org_name=storage.get_setting("org_name", settings.org_name),
+                            period_label="November 2026", branding=look)
+
+
+@router.get("/templates/payslip/preview")
+def payslip_preview(
+    request: Request,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+):
+    """The real payslip layout with a sample employee, for the Payslip format tab."""
+    return render(request, "document_preview.html", active="letters", user=user,
+                  doc=_preview_document(request, storage, settings))
+
+
+@router.get("/templates/payslip/preview.pdf")
+def payslip_preview_pdf(
+    request: Request,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+):
+    return Response(content=render_document_pdf(_preview_document(request, storage, settings)),
+                    media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="payslip-preview.pdf"'})
 
 
 @router.post("/templates/new")
@@ -437,6 +482,6 @@ def update_payslip_template_action(
         action="update_payslip_template",
         entity="payslip_template",
         entity_id=0,
-        detail=f"Payslip format & color ({payslip_brand_color}) updated by {user.username}",
+        detail=f"Payslip format & colour ({payslip_brand_color}) updated by {user.username}",
     )
     return redirect("/letters/templates?tab=payslip", msg="Payslip template & format saved successfully.")

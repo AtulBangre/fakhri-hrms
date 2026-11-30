@@ -74,7 +74,7 @@
           <td data-label="Employee">{{ item.employee_name }}<span class="sub">{{ item.employee_code }}</span></td>
           <td data-label="Field" class="small">{{ fields.get(item.field, item.field) }}</td>
           <td data-label="Value" class="small">{{ item.new_value }}</td>
-          <td data-label="Status"><span class="chip {{ 'chip-ok' if item.status == 'approved' else 'chip-danger' }}">{{ item.status }}</span></td>
+          <td data-label="Status"><span class="chip {{ 'chip-ok' if item.status == 'approved' else 'chip-danger' }}">{{ item.status | status_label }}</span></td>
           <td data-label="Decided by" class="small">{{ item.decided_by or '—' }}</td>
           <td data-label="When" class="small nowrap">{{ (item.decided_at or '')[:16].replace('T', ' ') }}</td>
         </tr>

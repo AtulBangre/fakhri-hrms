@@ -10,6 +10,7 @@ import math
 
 from typing import Any
 from ..db import Storage, utcnow_iso
+from .. import numfmt
 from . import employees as employees_service
 
 
@@ -64,7 +65,7 @@ def create_loan(
         action="create_loan",
         entity="employee_loan",
         entity_id=loan_id,
-        detail=f"emp={emp['code']} type={loan_type} amount={principal_amount:,.2f} emi={monthly_emi:,.2f}",
+        detail=f"emp={emp['code']} type={loan_type} amount={numfmt.group(principal_amount, 2)} emi={numfmt.group(monthly_emi, 2)}",
     )
     return loan_id
 
@@ -94,7 +95,7 @@ def apply_loan(
     existing = get_active_loan_for_employee(storage, employee_id)
     if existing:
         raise employees_service.ValidationError(
-            f"You already have an active loan (#{existing['id']}) with pending balance ₹{existing['remaining_balance']:,.2f}."
+            f"You already have an active loan (#{existing['id']}) with pending balance ₹{numfmt.group(existing['remaining_balance'], 2)}."
         )
     waiting = storage.query_one(
         "SELECT id FROM employee_loans WHERE employee_id = ? AND status = 'requested' LIMIT 1", (employee_id,)
@@ -124,7 +125,7 @@ def apply_loan(
         action="apply_loan",
         entity="employee_loan",
         entity_id=loan_id,
-        detail=f"emp={emp['code']} requested {loan_type} amount={principal_amount:,.2f}",
+        detail=f"emp={emp['code']} requested {loan_type} amount={numfmt.group(principal_amount, 2)}",
     )
     return loan_id
 
@@ -321,7 +322,7 @@ def record_repayment(
         action="record_loan_repayment",
         entity="employee_loan",
         entity_id=loan_id,
-        detail=f"amount={amount:,.2f} remaining={new_remaining:,.2f} status={new_status}",
+        detail=f"amount={numfmt.group(amount, 2)} remaining={numfmt.group(new_remaining, 2)} status={new_status}",
     )
 
 

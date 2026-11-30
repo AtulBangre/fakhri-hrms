@@ -198,6 +198,16 @@ class FaceService:
                     return res
                 info = root.json()
                 ready = client.get("/readyz", timeout=quick)
+                # /readyz is public; make sure our key is accepted for the calls that matter
+                probe = client.get(f"/v1/collections/{self.collection}", timeout=quick)
+                if probe.status_code in (401, 403):
+                    res = {
+                        "ok": False, "status_code": probe.status_code, "auth_mode": info.get("auth_mode"),
+                        "detail": "Face API rejected the HRMS key: set HRMS_FACEAPI_KEY (or FACEAPI_SERVICE_KEY) "
+                                  "to the Face API service key.",
+                    }
+                    self._cached_health = (now, res)
+                    return res
                 res = {
                     "ok": ready.status_code == 200,
                     "detail": "connected",

@@ -66,7 +66,7 @@ def test_org_chart_page(client_and_storage):
 
     res = client.get("/employees/chart")
     assert res.status_code == 200
-    assert "Organization Hierarchy" in res.text
+    assert "Organisation Hierarchy" in res.text
 
 
 def test_bulk_update_flow(client_and_storage):

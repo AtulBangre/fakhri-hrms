@@ -29,6 +29,7 @@ from typing import Any
 from ..config import Settings
 from ..db import Storage, utcnow_iso
 from ..uploads import delete_file, save_upload
+from .. import numfmt
 from . import employees as employees_service
 from . import payroll
 from . import orgtime
@@ -373,7 +374,7 @@ def project(
         if rent > 0 and basic > 0:
             hra_exempt = min(hra_received, max(0.0, rent - 0.10 * basic), (0.50 if metro else 0.40) * basic)
             step("Less: HRA exemption u/s 10(13A)", -hra_exempt,
-                 f"rent {rent:,.0f}, {'metro' if metro else 'non-metro'}")
+                 f"rent {numfmt.group(rent)}, {'metro' if metro else 'non-metro'}")
         std = min(STD_DEDUCTION_OLD, max(0.0, gross - hra_exempt))
         step("Less: standard deduction u/s 16(ia)", -std)
 
@@ -401,7 +402,7 @@ def project(
         home = min(declared.get("24B", 0.0), CAP_24B)
         chapter = c80 + nps + d80 + tta + edu
         if c80:
-            step("Less: 80C", -c80, f"capped at {CAP_80C:,.0f} (includes PF: {annual_pf:,.0f})")
+            step("Less: 80C", -c80, f"capped at {numfmt.group(CAP_80C)} (includes PF: {numfmt.group(annual_pf)})")
         if nps:
             step("Less: 80CCD(1B) NPS", -nps)
         if d80:
@@ -411,7 +412,7 @@ def project(
         if edu:
             step("Less: 80E education loan", -edu)
         if home:
-            step("Less: 24(b) home loan interest", -home, f"capped at {CAP_24B:,.0f}")
+            step("Less: 24(b) home loan interest", -home, f"capped at {numfmt.group(CAP_24B)}")
 
         taxable = max(0.0, gross - hra_exempt - std - chapter - home)
         slabs, rebate_cap, rebate_amount, std_note = SLABS_OLD, *REBATE_OLD, "old regime"

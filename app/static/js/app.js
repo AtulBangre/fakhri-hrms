@@ -11,6 +11,20 @@
   function $(selector, root) { return (root || document).querySelector(selector); }
   function $$(selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); }
 
+  /* ---------------------------------------------------------------- printing */
+  // <button data-print> prints the page (payslips, statements, Form 16). Waits for the
+  // document font so the printout uses the same typeface as the downloaded PDF.
+  document.addEventListener("click", function (event) {
+    if (!event.target.closest("[data-print]")) return;
+    event.preventDefault();
+    var go = function () { window.print(); };
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.load('400 12px "Doc Sans"').then(function () { return document.fonts.ready; }).then(go, go);
+    } else {
+      go();
+    }
+  });
+
   /* ------------------------------------------------------------- navigation */
   function initDrawer() {
     function setOpen(open) {

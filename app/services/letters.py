@@ -10,7 +10,8 @@ from fpdf import FPDF
 
 from ..config import Settings
 from ..db import Storage, utcnow_iso
-from ..pdf import _text
+from ..pdf import BULLET, UnicodeFontsMixin, _text
+from .. import numfmt
 from . import employees as employees_service
 from . import orgtime
 
@@ -92,13 +93,42 @@ def record_generated_letter(
     body_text: str = "",
     pdf_filename: str,
     created_by: str,
+    ref_no: str | None = None,
+    letter_date: str | None = None,
 ) -> int:
     cursor = storage.execute(
-        "INSERT INTO generated_letters (employee_id, candidate_name, candidate_email, candidate_phone, candidate_data_json, template_slug, title, subject, body_text, pdf_filename, created_by, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (employee_id, candidate_name, candidate_email, candidate_phone, candidate_data_json, template_slug, title, subject, body_text, pdf_filename, created_by, utcnow_iso()),
+        "INSERT INTO generated_letters (employee_id, candidate_name, candidate_email, candidate_phone, candidate_data_json, template_slug, title, subject, body_text, pdf_filename, created_by, created_at, ref_no, letter_date) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (employee_id, candidate_name, candidate_email, candidate_phone, candidate_data_json, template_slug, title, subject, body_text, pdf_filename, created_by, utcnow_iso(), ref_no, letter_date),
     )
     return int(cursor.lastrowid)
+
+
+def stored_letter_pdf(storage: Storage, letter: dict[str, Any], org_name: str) -> bytes:
+    """Re-create a generated letter exactly as it was first issued (same reference and date).
+
+    Letters issued before ``ref_no``/``letter_date`` were stored get the same reference
+    pattern and a date formatted like the original (``30 Nov 2026``), not an ISO date.
+    """
+    ref_no = letter.get("ref_no")
+    letter_date = letter.get("letter_date")
+    created = (letter.get("created_at") or "")[:10]
+    if not ref_no:
+        slug = (letter.get("template_slug") or "letter").upper()
+        year = created[:4] or str(date.today().year)
+        ref_no = f"FITS/HR/{slug}/{year}/{letter.get('employee_code') or 'CAND'}"
+    if not letter_date:
+        try:
+            letter_date = date.fromisoformat(created).strftime("%d %b %Y")
+        except ValueError:
+            letter_date = date.today().strftime("%d %b %Y")
+    return render_letter_pdf(
+        org_name=org_name,
+        ref_no=ref_no,
+        letter_date=letter_date,
+        subject=letter.get("subject") or "",
+        body_text=letter.get("body_text") or "",
+    )
 
 
 def get_generated_letter(storage: Storage, letter_id: int) -> dict[str, Any] | None:
@@ -127,7 +157,7 @@ def build_candidate_context(
     settings = storage.settings
     org_name = storage.get_setting("org_name", settings.org_name) or "Fakhri IT Services"
     annual = monthly_gross * 12
-    today_formatted = date.today().strftime("%d %b %Y")
+    today_formatted = orgtime.today(settings).strftime("%d %b %Y")
     proposed_joining = joined_on or today_formatted
 
     ctx: dict[str, str] = {
@@ -137,8 +167,8 @@ def build_candidate_context(
         "designation": designation.strip() or "Associate",
         "department": department.strip() or "General",
         "joined_on": proposed_joining,
-        "monthly_gross": f"{monthly_gross:,.2f}",
-        "annual_ctc": f"{annual:,.2f}",
+        "monthly_gross": f"{numfmt.group(monthly_gross, 2)}",
+        "annual_ctc": f"{numfmt.group(annual, 2)}",
         "relieving_date": today_formatted,
         "effective_date": today_formatted,
         "today": today_formatted,
@@ -165,7 +195,7 @@ def build_employee_context(storage: Storage, employee_id: int, custom_data: dict
     org_name = storage.get_setting("org_name", settings.org_name) or "Fakhri IT Services"
     gross = float(emp.get("monthly_gross") or 0)
     annual = gross * 12
-    today_formatted = date.today().strftime("%d %b %Y")
+    today_formatted = orgtime.today(settings).strftime("%d %b %Y")
 
     ctx: dict[str, str] = {
         "company_name": org_name,
@@ -174,8 +204,8 @@ def build_employee_context(storage: Storage, employee_id: int, custom_data: dict
         "designation": emp.get("designation") or "Associate",
         "department": emp.get("department") or "General",
         "joined_on": emp.get("joined_on") or today_formatted,
-        "monthly_gross": f"{gross:,.2f}",
-        "annual_ctc": f"{annual:,.2f}",
+        "monthly_gross": f"{numfmt.group(gross, 2)}",
+        "annual_ctc": f"{numfmt.group(annual, 2)}",
         "relieving_date": today_formatted,
         "effective_date": today_formatted,
         "today": today_formatted,
@@ -204,9 +234,10 @@ def render_tokens(text: str, context: dict[str, str]) -> str:
     return rendered
 
 
-class LetterPDF(FPDF):
+class LetterPDF(UnicodeFontsMixin, FPDF):
     def __init__(self, org_name: str) -> None:
         super().__init__(orientation="P", unit="mm", format="A4")
+        self._setup_unicode_fonts()
         self.org_name = org_name
         self.set_auto_page_break(auto=True, margin=20)
 
@@ -294,7 +325,7 @@ def render_letter_pdf(
                 l_strip = line.strip()
                 if l_strip.startswith(("-", "*")):
                     pdf.set_x(24)
-                    pdf.multi_cell(168, 5.5, chr(149) + " " + l_strip[1:].strip())
+                    pdf.multi_cell(168, 5.5, BULLET + " " + l_strip[1:].strip())
                 elif re.match(r"^\d+\.", l_strip):
                     pdf.set_x(24)
                     pdf.multi_cell(168, 5.5, l_strip)

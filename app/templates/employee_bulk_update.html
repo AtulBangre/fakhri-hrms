@@ -139,10 +139,10 @@
       bulkForm.addEventListener("submit", function() {
         if (newShiftSelect.value) {
           var ok = confirm(
-            "⚠️ Bulk Shift Change Detected!\n\n" +
-            "Kya aap chune gaye employees ke current month (is mahine) ke pichhle saare attendance records naye shift ke according manage / recalculate karna chahte hain?\n\n" +
-            "• [OK / Yes] : Current month ke pichhle attendance records naye shift ke hisab se recalculate karo.\n" +
-            "• [Cancel / No] : Sirf aaj aur aage ke naye punches par lagu karo (purane records waise hi rahenge)."
+            "You are changing the shift for the selected employees.\n\n" +
+            "Do you also want to recalculate their attendance for the earlier days of this month using the new shift?\n\n" +
+            "• OK: recalculate this month's earlier attendance with the new shift.\n" +
+            "• Cancel: apply the new shift only from today onwards (earlier records stay as they are)."
           );
           recalcInput.value = ok ? "1" : "0";
         }

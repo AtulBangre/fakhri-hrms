@@ -57,7 +57,7 @@
           <td data-label="In – out" class="num-cell nowrap">{{ row.check_in | clock }} – {{ row.check_out | clock }}</td>
           <td data-label="Reason" class="small" style="max-width:320px">{{ row.reason }}
             {% if row.decision_note %}<span class="sub">Note: {{ row.decision_note }}</span>{% endif %}</td>
-          <td data-label="Status"><span class="chip {{ {'pending':'chip-warn','approved':'chip-ok','rejected':'chip-danger'}.get(row.status, 'chip-muted') }}">{{ row.status | capitalize }}</span>
+          <td data-label="Status"><span class="chip {{ {'pending':'chip-warn','approved':'chip-ok','rejected':'chip-danger'}.get(row.status, 'chip-muted') }}">{{ row.status | status_label }}</span>
             {% if row.decided_by %}<span class="sub">{{ row.decided_by }}</span>{% endif %}</td>
           <td class="actions-cell">
             {% if row.status == 'pending' %}

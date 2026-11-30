@@ -131,7 +131,8 @@ def get_monthly_recognition(
                SUM(COALESCE(late_minutes, 0)) AS total_late_minutes,
                COUNT(CASE WHEN late_minutes > 0 THEN 1 END) AS late_days,
                SUM(COALESCE(worked_minutes, 0)) AS total_worked_minutes,
-               COUNT(CASE WHEN check_in IS NOT NULL THEN 1 END) AS verified_punches
+               COUNT(CASE WHEN check_in IS NOT NULL AND source IN ('face', 'face_offline', 'field')
+                          THEN 1 END) AS verified_punches
         FROM attendance
         WHERE work_date >= ? AND work_date <= ?
         GROUP BY employee_id

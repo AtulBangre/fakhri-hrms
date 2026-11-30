@@ -11,6 +11,7 @@ from ..deps import get_settings_dep, get_storage, redirect, render
 from ..services import deductions as deductions_service
 from ..services import employees as employees_service
 from ..services import orgtime
+from .. import numfmt
 
 router = APIRouter(prefix="/deductions", tags=["deductions"])
 
@@ -102,7 +103,7 @@ def add(
         )
     except employees_service.ValidationError as exc:
         return redirect(f"/deductions?period={period}", err=str(exc))
-    return redirect(f"/deductions?period={period}", ok=f"Deduction of ₹{amount:,.2f} added successfully.")
+    return redirect(f"/deductions?period={period}", ok=f"Deduction of ₹{numfmt.group(amount, 2)} added successfully.")
 
 
 @router.post("/{deduction_id}/edit")

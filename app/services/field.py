@@ -24,7 +24,6 @@ from ..uploads import delete_file, save_upload
 from . import attendance as attendance_service
 from . import employees as employees_service
 from . import orgtime
-from . import orgtime
 
 EARTH_RADIUS_M = 6_371_000
 
@@ -154,38 +153,57 @@ def check_in(
     dist = round(distance, 1) if distance is not None else None
     place = location["name"] if (location and inside) else "Remote"
 
-    # B21: Reject GPS readings with weak accuracy (worse than geofence radius)
-    max_allowed_accuracy = float(location["radius_m"]) if location else 500.0
-    if accuracy is not None and accuracy > max_allowed_accuracy:
-        return {
-            "ok": False, "inside": False, "distance_m": dist, "location": location["name"] if location else None,
-            "message": f"GPS signal too weak (accuracy ±{accuracy:.0f}m is worse than allowed limit ±{max_allowed_accuracy:.0f}m). Please move to an open area.",
-        }
+    def refused(message: str) -> dict[str, Any]:
+        # ``location`` stays a dict: the route reads location["name"] / ["radius_m"]
+        return {"ok": False, "inside": False, "distance_m": dist, "location": location, "message": message}
 
-    # B21: Mandatory selfie check if configured
+    # A reading less precise than what it has to prove cannot be trusted (B21 / N8). When the
+    # result depends on a fence, that is the fence radius; "from anywhere" uses its own limit.
+    if accuracy is not None:
+        try:
+            accuracy = float(accuracy)
+        except (TypeError, ValueError):
+            accuracy = None
+    if accuracy is not None and (accuracy != accuracy or accuracy < 0):  # NaN / negative
+        accuracy = None
+    if accuracy is not None:
+        if mode == "always_allowed" and not inside:
+            limit = storage.get_float("field_max_accuracy_m", 500.0)
+        else:
+            limit = float(location["radius_m"]) if location else storage.get_float("field_max_accuracy_m", 500.0)
+        if accuracy > limit:
+            return refused(
+                f"GPS signal too weak (±{accuracy:.0f} m; this check needs ±{limit:.0f} m or better). "
+                "Move to an open area or near a window and try again."
+            )
+
     require_selfie = storage.get_setting("field_require_selfie", "no") == "yes"
     if require_selfie and not selfie:
-        return {
-            "ok": False, "inside": False, "distance_m": dist, "location": location["name"] if location else None,
-            "message": "A clear selfie photo is mandatory for mobile check-in.",
-        }
+        return refused("A clear selfie is required for mobile check-in.")
 
-    # B21: Verify selfie face match if selfie is uploaded and employee has enrolled face
-    if selfie and face_service and employee.get("face_id"):
-        s_data, _ = selfie
+    # The selfie must be this employee: same identity check as the gate scanner (B21 / N4).
+    if selfie and face_service is not None and employee.get("face_id"):
+        from ..face import FaceServiceError
+
+        result = None
         try:
-            matches = face_service.identify(s_data)
-            if not matches or not any(m.get("label") == employee["code"] for m in matches):
-                return {
-                    "ok": False, "inside": False, "distance_m": dist, "location": location["name"] if location else None,
-                    "message": "Selfie face verification failed: the photo does not match your registered profile face.",
-                }
-        except Exception:
+            result = face_service.identify(selfie[0], checks=True)
+        except FaceServiceError:
             if require_selfie:
-                return {
-                    "ok": False, "inside": False, "distance_m": dist, "location": location["name"] if location else None,
-                    "message": "Face verification service is currently busy. Please wait a moment and try again.",
-                }
+                return refused("Face verification is busy right now. Please wait a moment and try again.")
+            # optional selfie and the service is down: the GPS check alone decides
+        if result is not None:
+            if getattr(result, "decision", None) == "spoof" or getattr(result, "is_live", None) is False:
+                storage.audit(actor=actor, action="field_selfie_spoof", entity="employee", entity_id=employee["id"])
+                return refused("The selfie failed the liveness check. Take a live photo of your own face.")
+            if (getattr(result, "faces_in_probe", None) or 0) == 0 and not result.external_id:
+                return refused("No face found in the selfie. Hold the phone at eye level in good light and retake it.")
+            resolution = employees_service.resolve_face_match(storage, result)
+            if resolution.employee is None or int(resolution.employee["id"]) != int(employee["id"]):
+                storage.audit(actor=actor, action="field_selfie_mismatch", entity="employee",
+                              entity_id=employee["id"],
+                              detail=f"matched={resolution.employee['id'] if resolution.employee else None}")
+                return refused("The selfie does not match your registered face.")
 
     # "always_allowed": anywhere counts; the position is still recorded for HR (Feature 3)
     allowed = inside or mode == "always_allowed"
@@ -225,7 +243,8 @@ def check_in(
             "check_id": row_id,
         }
     if allowed and kind == "check_out":
-        today_row = attendance_service.get_row(storage, employee["id"], now.date())
+        work_day = orgtime.work_date_for(storage, employee, now)  # night shifts close the evening's row
+        today_row = attendance_service.get_row(storage, employee["id"], work_day)
         if not today_row or not today_row.get("check_in"):
             return {
                 "ok": False, "inside": inside, "distance_m": dist, "location": location,

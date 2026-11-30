@@ -10,7 +10,7 @@
       · {{ employee.designation or 'No designation' }}
       {% if employee.department %}· {{ employee.department }}{% endif %}
       · joined {{ employee.joined_on | nice_date }}
-      <span class="chip {{ 'chip-ok' if employee.status == 'active' else 'chip-muted' }}" style="margin-left:.35rem">{{ employee.status }}</span>
+      <span class="chip {{ 'chip-ok' if employee.status == 'active' else 'chip-muted' }}" style="margin-left:.35rem">{{ employee.status | status_label }}</span>
       {% if employee.remote_work_enabled %}
         <span class="chip chip-ok" style="margin-left:.35rem;background:#EBF5EC;color:#1E7E34;font-weight:600">Remote (WFH)</span>
       {% endif %}
@@ -1047,7 +1047,7 @@
           </div>
         {% endif %}
         {% if exit_record and exit_record.status in ('requested', 'approved', 'settled') %}
-          <a class="btn btn-block mb-2" href="/exits/{{ exit_record.id }}">Exit: {{ exit_record.status }} · LWD {{ exit_record.last_working_day | nice_date }}</a>
+          <a class="btn btn-block mb-2" href="/exits/{{ exit_record.id }}">Exit: {{ exit_record.status | status_label }} · LWD {{ exit_record.last_working_day | nice_date }}</a>
         {% elif employee.status == 'active' %}
           <a class="btn btn-block mb-2" href="/exits?employee_id={{ employee.id }}">{{ icon('user-x') }} Start exit / F&amp;F</a>
         {% endif %}

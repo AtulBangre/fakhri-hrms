@@ -338,9 +338,10 @@ def test_b6_retroactive_arrears(storage, settings, staff):
     nov_slips = payroll.list_slips(storage, "2026-11")
     emp_slip = [s for s in nov_slips if s["employee_id"] == emp["id"]][0]
     
-    # Acceptance: draft run must show "Arrears (October 2026) ₹10,000"
-    assert "Arrears (October 2026) ₹10,000" in (emp_slip.get("note") or "") or "Arrears (October 2026) ₹10,000" in (emp_slip.get("bonus_note") or "")
-    assert float(emp_slip.get("bonus") or 0) >= 10000.0
+    # Acceptance: draft run shows "Arrears (October 2026) ₹10,000" on its own line, not in bonus
+    assert "Arrears (October 2026) ₹10,000" in (emp_slip.get("arrears_note") or "")
+    assert float(emp_slip.get("arrears") or 0) == 10000.0
+    assert float(emp_slip.get("bonus") or 0) == 0.0
 
 
 def test_b3_night_shift_checkin_checkout(storage, settings, staff):

@@ -16,10 +16,11 @@ hrms.fakhriitservices.com {
 	encode zstd gzip
 
 	request_body {
-		max_size 50MB
+		max_size 20MB
 	}
 
-	# Direct Face API Proxy for external applications
+	# Face API for external applications. Every /v1 call needs an API key
+	# (FACEAPI_AUTH_ENABLED=true in docker-compose); the HRMS reaches it internally.
 	handle_path /faceapi* {
 		reverse_proxy faceapi:8000 {
 			header_up X-Real-IP {remote_host}
