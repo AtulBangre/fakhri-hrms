@@ -1092,6 +1092,52 @@ table.data tr.detail-row:hover { background: var(--subtle); }
   white-space: nowrap;
 }
 
+.att-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  align-items: center;
+}
+.att-cta-row {
+  display: contents;
+}
+@media (max-width: 720px) {
+  .att-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .5rem;
+    width: 100%;
+  }
+  .att-month-form {
+    width: 100%;
+  }
+  .att-month-form input[type="month"] {
+    width: 100% !important;
+    min-height: 40px;
+    border-radius: 10px;
+  }
+  .att-today-btn {
+    min-height: 40px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+  .att-cta-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .5rem;
+  }
+  .att-cta-row .btn {
+    width: 100%;
+    min-height: 42px;
+    justify-content: center;
+    border-radius: 10px;
+    font-size: .82rem;
+    padding: 0 .6rem;
+    white-space: nowrap;
+  }
+}
+
 /* Modern Desktop Responsive Adaptations */
 @media (min-width: 1024px) {
   .me-app-grid { grid-template-columns: repeat(8, 1fr); gap: 1rem .6rem; padding: 1.25rem 1rem; }

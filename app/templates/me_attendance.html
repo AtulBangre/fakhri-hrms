@@ -8,13 +8,15 @@
     <h1>My attendance</h1>
     <div class="sub">{{ period_label }} · {{ employee.name }} ({{ employee.code }})</div>
   </div>
-  <div class="page-actions">
-    <form class="inline-form" method="get" action="/me/attendance">
+  <div class="att-actions">
+    <form class="inline-form att-month-form" method="get" action="/me/attendance">
       <input name="period" type="month" value="{{ period }}" aria-label="Month" onchange="this.form.submit()" style="width:auto">
     </form>
-    <a class="btn" href="/me/attendance">This month</a>
-    <button class="btn" type="button" data-toggle-row="request-correction">{{ icon('clock-edit') }} Request correction</button>
-    <a class="btn btn-primary" href="/me/leave">{{ icon('plus') }} Apply leave</a>
+    <a class="btn att-today-btn" href="/me/attendance">This month</a>
+    <div class="att-cta-row">
+      <button class="btn" type="button" data-toggle-row="request-correction">{{ icon('clock-edit') }} Request correction</button>
+      <a class="btn btn-primary" href="/me/leave">{{ icon('plus') }} Apply leave</a>
+    </div>
   </div>
 </div>
 
