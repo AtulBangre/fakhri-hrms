@@ -40,10 +40,10 @@ fi
 PROVIDER="$(env_value HRMS_WHATSAPP_PROVIDER)"
 WAHA_KEY="$(env_value HRMS_WAHA_API_KEY)"
 if [ "${PROVIDER:-console}" = "waha" ]; then
-    if [ -z "$WAHA_KEY" ]; then
-        fail "HRMS_WHATSAPP_PROVIDER=waha but HRMS_WAHA_API_KEY is empty."
+    if [ -z "$WAHA_KEY" ] || [ "$WAHA_KEY" = "fakhri_hrms_waha_secret" ]; then
+        fail "HRMS_WHATSAPP_PROVIDER=waha but HRMS_WAHA_API_KEY is empty or the old public default."
     else
-        ok "WhatsApp provider waha with configured key"
+        ok "WhatsApp provider waha with a private key"
     fi
 else
     ok "WhatsApp provider: ${PROVIDER:-console}"
