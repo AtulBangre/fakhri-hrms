@@ -530,17 +530,30 @@ def mark_by_face(
             employee=employee,
         )
 
+    leave_reversed = False
     if existing:
         status = existing["status"]
 
-        if status in (orgtime.STATUS_LEAVE, orgtime.STATUS_HOLIDAY):
-            label = "on approved leave" if status == orgtime.STATUS_LEAVE else "a holiday"
+        if status == orgtime.STATUS_HOLIDAY:
             return MarkOutcome(
                 ok=False, action="blocked", kind="warning",
-                message=f"Today is {label} for {employee['name']}.",
+                message=f"Today is a holiday for {employee['name']}.",
                 employee=employee, attendance=existing, status=status,
                 check_in=existing.get("check_in"), check_out=existing.get("check_out"),
             )
+
+        if status == orgtime.STATUS_LEAVE:
+            policy = storage.get_setting("on_leave_punch_policy", "auto_reverse")
+            if policy != "auto_reverse":
+                return MarkOutcome(
+                    ok=False, action="blocked", kind="warning",
+                    message=f"Today is on approved leave for {employee['name']}.",
+                    employee=employee, attendance=existing, status=status,
+                    check_in=existing.get("check_in"), check_out=existing.get("check_out"),
+                )
+            if existing.get("leave_id"):
+                _release_leave_day(storage, existing, actor=f"punch:{source}")
+            leave_reversed = True
 
         if existing.get("check_in") and not existing.get("check_out"):
             since_seconds = orgtime.seconds_between(existing["check_in"], now_clock) or 0
@@ -641,25 +654,36 @@ def mark_by_face(
                 status=orgtime.STATUS_HALF_DAY, check_in=now_clock, late_minutes=0,
             )
 
-        # Row exists without a check-in (e.g. HR marked absent, then the person showed up).
+        # Row exists without a check-in (e.g. HR marked absent, or approved leave auto-reversed).
         emp_shift = orgtime.shift_for(storage, employee)
         assessed = orgtime.late_assessment(storage, moment, shift=emp_shift)
         status_in = orgtime.STATUS_HALF_DAY if assessed["half_day"] else orgtime.STATUS_PRESENT
-        note = "face scan overrode a manual entry"
+        note = "punch-in auto-reversed approved leave" if leave_reversed else "face scan overrode a manual entry"
         storage.execute(
             """
             UPDATE attendance SET check_in = ?, status = ?, late_minutes = ?, late_fine = ?, source = ?,
                                   punch_in_photo = COALESCE(?, punch_in_photo),
-                                  device_label = ?, note = ?, updated_at = ?
+                                  device_label = ?, note = ?, leave_type = NULL, leave_id = NULL, updated_at = ?
             WHERE id = ?
             """,
             (now_clock, status_in, assessed["late_minutes"], assessed["fine"], source, in_photo, device_label, note,
              utcnow_iso(), existing["id"]),
         )
         updated = get_row(storage, employee["id"], day)
+        if leave_reversed:
+            try:
+                from .. import notify
+                msg = (
+                    f"{employee['name']} had an approved leave on {orgtime.human_date(day)} "
+                    f"but punched in at {orgtime.format_clock(now_clock)}. Attendance marked Present and leave returned to balance."
+                )
+                notify.push_hr(storage, settings, "Leave auto-reversed on punch-in", msg, "/attendance", category="leave_reversed")
+                notify.push_employee(storage, settings, employee["id"], "Approved leave reversed", msg, "/me/leave", category="leave_reversed")
+            except Exception as exc:
+                logger.warning("leave reversal notification failed: %s", exc)
         return MarkOutcome(
             ok=True, action="check_in", kind="success",
-            message=f"{employee['name']} checked in at {orgtime.format_clock(now_clock)}",
+            message=f"{employee['name']} checked in at {orgtime.format_clock(now_clock)}" + (" (leave reversed)" if leave_reversed else ""),
             employee=employee, attendance=updated, similarity=similarity,
             status=status_in, check_in=now_clock, late_minutes=assessed["late_minutes"],
             late_fine=assessed["fine"], late_half_day=assessed["half_day"],

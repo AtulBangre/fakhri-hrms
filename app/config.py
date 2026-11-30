@@ -339,6 +339,8 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "0 disables the rule; otherwise every N late marks deduct half a day."),
     ("missing_punch_policy", "absent", "Missing punch policy (incomplete punch-in or punch-out)", "select:absent|half_day_lop|none",
      "absent = a past day with only punch-in or only punch-out is treated as Absent (1.0 LOP) until regularized by HR · half_day_lop = treated as Half Day (0.5 LOP) · none = keep marked present."),
+    ("on_leave_punch_policy", "auto_reverse", "Punch-in on approved leave day", "select:auto_reverse|block",
+     "auto_reverse = mark Present and automatically return the leave day to the employee's balance · block = refuse the scan until HR cancels the leave."),
     ("currency_symbol", "₹", "Currency symbol", "text", "Used on payroll screens and payslips."),
     ("annual_leave_types", "paid,sick,casual,unpaid", "Leave types", "text",
      "Comma-separated leave types offered when applying leave."),

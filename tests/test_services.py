@@ -405,7 +405,8 @@ def test_third_scan_after_checkout_is_refused(storage: Storage, settings, aarav)
     assert row["check_out"] == "18:30:00"  # not moved
 
 
-def test_scan_on_leave_is_blocked(storage: Storage, settings, aarav):
+def test_scan_on_leave_is_blocked_when_configured(storage: Storage, settings, aarav):
+    storage.set_setting("on_leave_punch_policy", "block")
     leave_service.apply_leave(
         storage, settings, employee_id=aarav["id"], leave_type="paid",
         from_date="2026-01-05", to_date="2026-01-05", reason="family function",
@@ -413,6 +414,24 @@ def test_scan_on_leave_is_blocked(storage: Storage, settings, aarav):
     outcome = attendance_service.mark_by_face(storage, settings, aarav, moment=at(9, 30))
     assert outcome.ok is False and outcome.action == "blocked"
     assert "leave" in outcome.message.lower()
+
+
+def test_scan_on_leave_auto_reverses_and_marks_present_by_default(storage: Storage, settings, aarav):
+    res = leave_service.apply_leave(
+        storage, settings, employee_id=aarav["id"], leave_type="paid",
+        from_date="2026-01-05", to_date="2026-01-06", reason="family function",
+    )
+    leave_id = res["leave"]["id"]
+    outcome = attendance_service.mark_by_face(storage, settings, aarav, moment=at(9, 30))
+    assert outcome.ok is True and outcome.action == "check_in"
+    assert "leave reversed" in outcome.message.lower()
+    row = attendance_service.get_row(storage, aarav["id"], date(2026, 1, 5))
+    assert row["status"] == "present"
+    assert row["leave_id"] is None
+    assert row["leave_type"] is None
+    leave_req = storage.query_one("SELECT status, days FROM leave_requests WHERE id = ?", (leave_id,))
+    assert leave_req["status"] == "approved"
+    assert leave_req["days"] == 1.0  # 2-day leave reduced to 1 day; Jan 5 returned to bucket
 
 
 def test_scan_on_week_off_is_recorded_as_worked(storage: Storage, settings, aarav):
