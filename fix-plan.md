@@ -220,8 +220,8 @@ flowchart TD
     - **Mobile Overhaul:** Shift cards with visual timeline bars showing start time, end time, grace period, and active employee count.
 23. **`/office-locations` — Branch Offices & Geofences (`office_locations.html`)**
     - **Mobile Overhaul:** Interactive map preview with radius overlay and branch detail cards.
-24. **`/live-map` — Real-Time Field Employee GPS Map (`live_map.html`)**
-    - **Mobile Overhaul:** Full-screen mobile map view with employee cluster pins and bottom sliding drawer showing active field agents.
+24. **`/locations` — Field Work Locations & Geofences (`locations.html`)**
+    - **Mobile Overhaul:** Interactive location cards with radius indicators and quick toggle/edit drawers.
 
 #### 🔵 MODULE 5: HR Employee Directory & Lifecycle (10 Screens)
 25. **`/employees` — Staff Directory (`employees.html`)**
@@ -346,10 +346,10 @@ Before executing zero-downtime deployment on `ubuntu@140.245.224.173`:
    ```bash
    echo "FACEAPI_SERVICE_KEY=$(openssl rand -hex 32)" >> .env
    ```
-2. Configure live WhatsApp provider:
+2. Configure live WhatsApp provider with a private random key (never use the old public default `fakhri_hrms_waha_secret`, which `preflight.sh` rejects):
    ```bash
    sed -i 's/^HRMS_WHATSAPP_PROVIDER=.*/HRMS_WHATSAPP_PROVIDER=waha/' .env
-   sed -i 's/^HRMS_WAHA_API_KEY=.*/HRMS_WAHA_API_KEY=fakhri_hrms_waha_secret/' .env
+   sed -i "s/^HRMS_WAHA_API_KEY=.*/HRMS_WAHA_API_KEY=$(openssl rand -hex 24)/" .env
    ```
 3. Update Gmail SMTP App Password (replace expired token `wouoxqwioadbzbdi` with newly generated Google App Password).
 

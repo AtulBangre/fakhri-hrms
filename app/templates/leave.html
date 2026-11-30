@@ -802,8 +802,8 @@
       </div>
 
       <!-- History Table -->
-      <div style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;max-height:340px;overflow-y:auto">
-        <table class="data" style="margin:0;font-size:0.85rem">
+      <div class="table-wrap" style="border:1px solid var(--border);border-radius:var(--radius);max-height:340px;overflow-y:auto">
+        <table class="data stack" style="margin:0;font-size:0.85rem">
           <thead style="position:sticky;top:0;background:var(--subtle);z-index:2">
             <tr>
               <th>Dates</th>
@@ -1071,11 +1071,11 @@ function switchLeaveTab(tabName) {
           }
 
           tr.innerHTML = '<td>' + datesHtml + '<div class="small muted" style="font-size:0.73rem">' + esc(l.applied_label) + '</div></td>' +
-                         '<td>' + typeChip + '</td>' +
-                         '<td class="num font-bold">' + esc(l.days) + '</td>' +
-                         '<td>' + statusChip + '</td>' +
-                         '<td style="white-space:pre-wrap;font-size:0.82rem;max-width:240px">' + reasonHtml + '</td>' +
-                         '<td>' + attHtml + '</td>';
+                         '<td data-label="Type">' + typeChip + '</td>' +
+                         '<td data-label="Days" class="num font-bold">' + esc(l.days) + '</td>' +
+                         '<td data-label="Status">' + statusChip + '</td>' +
+                         '<td data-label="Reason" style="white-space:pre-wrap;font-size:0.82rem">' + reasonHtml + '</td>' +
+                         '<td data-label="Attachments">' + attHtml + '</td>';
           tbody.appendChild(tr);
         });
       })
