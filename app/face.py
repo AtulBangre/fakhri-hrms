@@ -187,7 +187,7 @@ class FaceService:
                 return cached_res
 
         # Healthcheck timeout: balance responsiveness with busy inference spikes
-        quick = min(5.0, float(self.timeout))
+        quick = min(3.0, float(self.timeout))
         try:
             with self._client() as client:
                 root = client.get("/", timeout=quick)

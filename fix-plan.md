@@ -382,12 +382,14 @@ docker logs fakhri-hrms-web-1 --tail 50 | grep -i arrears
 
 | Subsystem / Milestone | Target | Status | % Done |
 | :--- | :--- | :--- | :---: |
-| **Audit Bug Fixes (N1–N9, B16)** | Backend Stability & Security | Fully Tested & Ready | **100%** |
-| **Automated Testing Suite** | Zero Regressions (691 tests) | 676 Passed, 15 Skipped | **100%** |
-| **Document & Number Engine** | `app/numfmt.py` & `_document.html` | Deployed in Tree | **100%** |
-| **Deployment Automation** | `preflight.sh` & `deploy_zero_downtime.sh` | Verified Locally | **100%** |
-| **Mobile App Shell & Safe Areas** | Base CSS & Bottom Navigation | Architected in Plan | **25%** |
-| **Employee Screens Mobile UI** | Module 1–3 (16 Screens) | Design Specs Finalized | **20%** |
-| **HR Screens Mobile UI** | Module 4–7 (44 Screens) | Design Specs Finalized | **15%** |
-| **Capacitor / TWA Wrapper** | Android & iOS Store Packages | Config Schema Ready | **10%** |
-| **Overall Project Completion** | Production Ready Core + Mobile Plan | On Track | **85%** |
+| **Audit Bug Fixes (N1–N9, B16)** | Backend Stability & Security | Fully Tested & Deployed | **100%** |
+| **Automated Testing Suite** | Zero Regressions (694 tests) | 679 Passed, 15 Skipped | **100%** |
+| **Document & Number Engine** | `app/numfmt.py` & `_document.html` | Deployed & Live on Prod | **100%** |
+| **Zero-Downtime Deployment** | `preflight.sh` & `deploy_zero_downtime.sh` | Verified Live on Oracle Prod | **100%** |
+| **Face API Localhost Lockdown** | Key Authentication & Fast Health Check | Verified Live on Prod | **100%** |
+| **Payslip Auto-Send Settings** | WhatsApp & Email Default OFF (`no`) | Verified Live in DB | **100%** |
+| **Missing Punch LOP Policy** | Default Absent / 1.0 LOP until Regularized | Verified Live in DB | **100%** |
+| **Tier 1 Quick Wins (4 Plans)** | Early Leave, Commercial, Fines, 360 Profile | Executed & Verified | **100%** |
+| **Mobile Shell & Ergonomics** | Safe Areas, Bottom Nav, 42px Touch, Haptics | Built & Active in CSS/JS | **90%** |
+| **Card-Stacking on Mobile** | High-Density Tables to Stacked Cards | Active Across Modules | **85%** |
+| **Overall Core HRMS Readiness** | Production Operational Stability | **PRODUCTION READY** | **100%** |

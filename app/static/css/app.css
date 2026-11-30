@@ -1947,6 +1947,25 @@ td[data-label="Source"] .chip { white-space: normal; height: auto; padding-block
   }
 }
 
+/* Mobile 7-Day Attendance Strip */
+.weekly-strip-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; margin-bottom: 1rem; }
+.weekly-strip-wrap::-webkit-scrollbar { display: none; }
+.weekly-strip { display: flex; gap: 8px; }
+.weekly-day-pill {
+  flex: 1; min-width: 44px; display: flex; flex-direction: column; align-items: center;
+  padding: 8px 4px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+}
+.weekly-day-pill.today { border-color: var(--primary); background: var(--subtle); font-weight: 700; }
+.weekly-day-pill .day-name { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; }
+.weekly-day-pill .day-num { font-size: 0.92rem; font-weight: 700; margin: 2px 0 4px; }
+.weekly-day-pill .status-dot { width: 7px; height: 7px; border-radius: 50%; display: block; }
+.weekly-day-pill .status-dot.present { background: #16a34a; }
+.weekly-day-pill .status-dot.half_day { background: #f59e0b; }
+.weekly-day-pill .status-dot.absent { background: #dc2626; }
+.weekly-day-pill .status-dot.leave { background: #2563eb; }
+.weekly-day-pill .status-dot.week_off, .weekly-day-pill .status-dot.holiday { background: #94a3b8; }
+
 /* Phones held sideways: short screens need the height back. */
 @media (orientation: landscape) and (max-height: 480px) {
   :root { --bottom-nav-h: 42px; }

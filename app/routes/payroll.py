@@ -112,6 +112,58 @@ def generate(
     return redirect("/payroll", period=period, ok=message + " Review the payslips below.")
 
 
+def _notify_slips_ready(storage, settings, period: str, slips: list[dict]) -> None:
+    """Send in-app notifications and optionally queue WhatsApp/Email for finalised slips."""
+    months_label = orgtime.month_label(period)
+    auto_whatsapp = storage.get_setting("payroll_auto_send_whatsapp", "no") == "yes"
+    auto_email = storage.get_setting("payroll_auto_send_email", "no") == "yes"
+    woke = False
+    for slip in slips:
+        if slip.get("status") not in ("finalized", "paid"):
+            continue
+        notify.push_employee(storage, settings, slip["employee_id"], "Your payslip is ready",
+                             f"Your payslip for {months_label} is available.", "/me/payslips",
+                             category="payslip")
+        emp = employees_service.get_employee(storage, slip["employee_id"]) if (auto_whatsapp or auto_email) else None
+        gross = float(slip.get("monthly_gross") or 0)
+        if emp and gross > 0:
+            phone = emp.get("phone")
+            email = emp.get("email")
+            first_name = (emp.get("name") or "").split(" ")[0] or "there"
+            if auto_whatsapp and phone:
+                wa_id = notify.queue_whatsapp(
+                    storage, phone, "payslip", settings=settings,
+                    name=first_name,
+                    period=months_label,
+                )
+                if wa_id:
+                    storage.execute(
+                        "UPDATE notifications SET meta=? WHERE id=?",
+                        (f'{{"template":"payslip","slip_id":{slip["id"]}}}', wa_id),
+                    )
+                    woke = True
+            if auto_email and email:
+                gross_fmt = f"₹{numfmt.group(float(slip.get('monthly_gross') or 0), 2)}"
+                ded_fmt = f"₹{numfmt.group(float(slip.get('total_deductions') or 0), 2)}"
+                net_fmt = f"₹{numfmt.group(float(slip.get('net_pay') or 0), 2)}"
+                row_id = notify.queue_email(
+                    storage, email, "payslip", settings=settings, category="payslip",
+                    name=first_name,
+                    period=months_label,
+                    gross=gross_fmt,
+                    deductions=ded_fmt,
+                    net=net_fmt,
+                )
+                if row_id:
+                    storage.execute(
+                        "UPDATE notifications SET meta=? WHERE id=?",
+                        (f'{{"template":"payslip","slip_id":{slip["id"]}}}', row_id),
+                    )
+                    woke = True
+    if woke:
+        notify.wake()
+
+
 @router.post("/status")
 def set_status(
     request: Request,
@@ -132,56 +184,7 @@ def set_status(
     except employees_service.ValidationError as exc:
         return redirect("/payroll", err=str(exc), period=period)
     if status == "finalized" and before and before["status"] == "draft":
-        # No amounts here: this text can show on a lock screen. Held slips are not released,
-        # so their owners are not told a payslip is ready.
-        months_label = orgtime.month_label(period)
-        auto_whatsapp = storage.get_setting("payroll_auto_send_whatsapp", "no") == "yes"
-        auto_email = storage.get_setting("payroll_auto_send_email", "no") == "yes"
-        woke = False
-        for slip in payroll.list_slips(storage, period):
-            if slip.get("status") not in ("finalized", "paid"):
-                continue
-            notify.push_employee(storage, settings, slip["employee_id"], "Your payslip is ready",
-                                 f"Your payslip for {months_label} is available.", "/me/payslips",
-                                 category="payslip")
-            emp = employees_service.get_employee(storage, slip["employee_id"]) if (auto_whatsapp or auto_email) else None
-            gross = float(slip.get("monthly_gross") or 0)
-            if emp and gross > 0:
-                phone = emp.get("phone")
-                email = emp.get("email")
-                first_name = (emp.get("name") or "").split(" ")[0] or "there"
-                if auto_whatsapp and phone:
-                    wa_id = notify.queue_whatsapp(
-                        storage, phone, "payslip", settings=settings,
-                        name=first_name,
-                        period=months_label,
-                    )
-                    if wa_id:
-                        storage.execute(
-                            "UPDATE notifications SET meta=? WHERE id=?",
-                            (f'{{"template":"payslip","slip_id":{slip["id"]}}}', wa_id),
-                        )
-                        woke = True
-                if auto_email and email:
-                    gross_fmt = f"₹{numfmt.group(float(slip.get('monthly_gross') or 0), 2)}"
-                    ded_fmt = f"₹{numfmt.group(float(slip.get('total_deductions') or 0), 2)}"
-                    net_fmt = f"₹{numfmt.group(float(slip.get('net_pay') or 0), 2)}"
-                    row_id = notify.queue_email(
-                        storage, email, "payslip", settings=settings, category="payslip",
-                        name=first_name,
-                        period=months_label,
-                        gross=gross_fmt,
-                        deductions=ded_fmt,
-                        net=net_fmt,
-                    )
-                    if row_id:
-                        storage.execute(
-                            "UPDATE notifications SET meta=? WHERE id=?",
-                            (f'{{"template":"payslip","slip_id":{slip["id"]}}}', row_id),
-                        )
-                        woke = True
-        if woke:
-            notify.wake()
+        _notify_slips_ready(storage, settings, period, payroll.list_slips(storage, period))
     return redirect("/payroll", period=period, ok=f"{orgtime.month_label(period)} marked {status}.")
 
 
@@ -322,6 +325,7 @@ def set_single_slip_status(
     csrf: str = Form("", alias="_csrf"),
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
 ):
     verify_form_csrf(user, csrf)
     slip = payroll.get_slip(storage, slip_id)
@@ -331,6 +335,10 @@ def set_single_slip_status(
         payroll.set_slip_status(storage, slip_id, status, actor=user.username, reason=reason)
     except employees_service.ValidationError as exc:
         return redirect(f"/payroll?period={slip['period']}", err=str(exc))
+    if status == "finalized":
+        updated_slip = payroll.get_slip(storage, slip_id)
+        if updated_slip:
+            _notify_slips_ready(storage, settings, updated_slip["period"], [updated_slip])
     return redirect(f"/payroll?period={slip['period']}", ok=f"Payslip for {slip['name']} marked {status}.")
 
 
@@ -471,12 +479,17 @@ def set_bulk_slips_status(
     csrf: str = Form("", alias="_csrf"),
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
 ):
     verify_form_csrf(user, csrf)
     try:
         count = payroll.bulk_set_slip_status(storage, period, slip_ids, status, actor=user.username, reason=reason)
     except employees_service.ValidationError as exc:
         return redirect(f"/payroll?period={period}", err=str(exc))
+    if status == "finalized":
+        updated_slips = [s for s in payroll.list_slips(storage, period) if s["id"] in slip_ids]
+        if updated_slips:
+            _notify_slips_ready(storage, settings, period, updated_slips)
     return redirect(f"/payroll?period={period}", ok=f"{count} payslip(s) marked {status}.")
 
 

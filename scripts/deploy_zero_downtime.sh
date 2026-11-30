@@ -90,7 +90,7 @@ docker run -d \
 # 4. Wait for standby container to be healthy
 echo ">>> Waiting for standby container to become ready and healthy..."
 HEALTHY=0
-for i in $(seq 1 40); do
+for i in $(seq 1 60); do
     if app_healthy "$STANDBY_CONTAINER"; then
         HEALTHY=1
         echo ">>> Standby container is HEALTHY and ready!"

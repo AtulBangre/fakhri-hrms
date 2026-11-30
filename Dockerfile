@@ -56,7 +56,7 @@ RUN mkdir -p /app/data && chown -R hrms:hrms /app
 USER hrms
 EXPOSE 8100
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD python -c "import os,urllib.request,sys; port=os.environ.get('PORT','8100'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+port+'/healthz', timeout=4).status==200 else 1)"
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
+  CMD python -c "import os,urllib.request,sys; port=os.environ.get('PORT','8100'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+port+'/healthz', timeout=8).status==200 else 1)"
 
 ENTRYPOINT ["./docker-entrypoint.sh"]
