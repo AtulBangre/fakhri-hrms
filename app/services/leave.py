@@ -1027,12 +1027,15 @@ def balances_for_employees(
     if policy_cfg["pl_policy_mode"] != "fixed" and policy_cfg["pl_lop_threshold_days"] > 0:
         for row in storage.query(
             """
-            SELECT employee_id, strftime('%Y-%m', work_date) AS m, COUNT(*) AS n
-            FROM attendance
-            WHERE work_date <= ? AND (status = 'absent' OR (status = 'leave' AND leave_type = 'unpaid'))
-            GROUP BY employee_id, m
+            SELECT a.employee_id, strftime('%Y-%m', a.work_date) AS m, COUNT(*) AS n
+            FROM attendance a
+            JOIN employees e ON e.id = a.employee_id
+            WHERE a.work_date >= COALESCE(NULLIF(e.joined_on, ''), ?)
+              AND a.work_date <= ?
+              AND (a.status = 'absent' OR (a.status = 'leave' AND a.leave_type = 'unpaid'))
+            GROUP BY a.employee_id, m
             """,
-            (as_of.isoformat(),),
+            (as_of.replace(day=1).isoformat(), as_of.isoformat()),
         ):
             lop_by_emp.setdefault(row["employee_id"], {})[row["m"]] = float(row["n"] or 0)
 

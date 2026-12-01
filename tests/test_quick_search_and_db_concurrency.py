@@ -226,3 +226,88 @@ def test_retention_fund_analytics_batched(storage):
     assert res["records"][0]["employee_id"] == emp_id
     assert res["records"][0]["monthly_deduct"] == 10000.0
     assert res["records"][0]["upcoming_held"] == 30000.0
+
+
+def test_batch_leave_balances_ignores_pre_joining_lop_attendance(storage, settings):
+    from datetime import date
+    from app.services import leave as leave_svc
+
+    storage.set_setting("pl_policy_mode", "accrual")
+    storage.set_setting("pl_lop_threshold_days", "5")
+    emp_id = emp_svc.create_employee(
+        storage,
+        {"code": "PJ01", "name": "Mid Month Joiner", "joined_on": "2026-06-20"},
+    )
+    for d in range(1, 7):
+        storage.execute(
+            "INSERT INTO attendance (employee_id, work_date, status, source, created_at, updated_at) "
+            "VALUES (?, ?, 'absent', 'manual', '2026-06-10T00:00:00+00:00', '2026-06-10T00:00:00+00:00')",
+            (emp_id, f"2026-06-0{d}"),
+        )
+    as_of = date(2026, 8, 25)
+    emp = emp_svc.require_employee(storage, emp_id)
+    single = leave_svc.balance(storage, settings, emp_id, as_of=as_of)
+    batched = leave_svc.balances_for_employees(storage, settings, [emp], as_of=as_of)[0]
+    assert batched["accrued"] == single["accrued"]
+    assert batched["months_of_service"] == single["months_of_service"]
+
+
+def test_retention_fund_analytics_multiple_exits_and_slips(storage):
+    from app.services import payroll as payroll_svc
+
+    emp_id = emp_svc.create_employee(
+        storage,
+        {
+            "code": "RT02",
+            "name": "Settled Retention",
+            "monthly_gross": 40000,
+            "retention_enabled": 1,
+            "retention_percent": 10,
+            "retention_months": 2,
+        },
+    )
+    run_id = storage.scalar(
+        "INSERT INTO payroll_runs (period, status, basis_days, generated_at) "
+        "VALUES ('2026-10', 'finalized', 26, '2026-10-31T00:00:00+00:00') RETURNING id"
+    )
+    storage.execute(
+        "INSERT INTO payslips (run_id, employee_id, period, basis_days, present_days, monthly_gross, earned_gross, net_pay, retention_amount, retention_month_num, created_at, updated_at) "
+        "VALUES (?, ?, '2026-10', 26, 26, 40000, 40000, 36000, 4000, 1, '2026-10-31T00:00:00+00:00', '2026-10-31T00:00:00+00:00')",
+        (run_id, emp_id),
+    )
+    # Older exit row was pending, newer exit row is settled -> should pick settled
+    storage.execute(
+        "INSERT INTO employee_exits (employee_id, resignation_date, last_working_day, status, created_at, updated_at) "
+        "VALUES (?, '2026-10-01', '2026-10-31', 'pending', '2026-10-01', '2026-10-01')",
+        (emp_id,),
+    )
+    storage.execute(
+        "INSERT INTO employee_exits (employee_id, resignation_date, last_working_day, status, created_at, updated_at) "
+        "VALUES (?, '2026-10-01', '2026-10-31', 'settled', '2026-11-01', '2026-11-01')",
+        (emp_id,),
+    )
+
+    res = payroll_svc.retention_fund_analytics(storage)
+    rec = next(r for r in res["records"] if r["employee_id"] == emp_id)
+    assert rec["is_settled"] is True
+    assert rec["is_exiting"] is False
+    assert rec["held_so_far"] == 4000.0
+    assert res["total_disbursed"] >= 4000.0
+
+
+def test_employees_export_batched_leave_balances(storage, settings):
+    from app.services import employees_export
+
+    emp_id = emp_svc.create_employee(
+        storage,
+        {"code": "EX99", "name": "Export Batch", "joined_on": "2025-01-01"},
+    )
+    storage.execute(
+        "INSERT INTO leave_requests (employee_id, leave_type, from_date, to_date, days, reason, status, created_at) "
+        "VALUES (?, 'paid', '2026-02-02', '2026-02-03', 2, 'Trip', 'approved', '2026-02-01T10:00:00+00:00')",
+        (emp_id,),
+    )
+    headers, rows = employees_export.get_employees_dataset(storage, settings, q="EX99")
+    assert len(rows) == 1
+    pl_taken_idx = headers.index("Paid Leave Taken")
+    assert rows[0][pl_taken_idx] == 2.0

@@ -174,6 +174,19 @@ def get_employees_dataset(
     rows: list[list[Any]] = []
 
     today_date = orgtime.today(settings)
+    balances_by_emp_id: dict[int, dict[str, Any]] = {}
+    if employees:
+        try:
+            for item in leave_service.balances_for_employees(storage, settings, employees, as_of=today_date):
+                balances_by_emp_id[item["employee"]["id"]] = item
+        except Exception:
+            for emp in employees:
+                try:
+                    balances_by_emp_id[emp["id"]] = leave_service.balance(
+                        storage, settings, emp["id"], as_of=today_date
+                    )
+                except Exception:
+                    pass
 
     for emp in employees:
         emp_id = emp["id"]
@@ -199,15 +212,15 @@ def get_employees_dataset(
         salary_effective_from = srev.get("effective_from") or ""
 
         # Leave balances
-        try:
-            bal = leave_service.balance(storage, settings, emp_id, as_of=today_date)
+        bal = balances_by_emp_id.get(emp_id)
+        if bal is not None:
             months_of_service = bal.get("months_of_service", 0)
             pl_accrued = bal.get("accrued", 0.0)
             pl_taken = bal.get("used_paid", 0.0)
             pl_balance = bal.get("balance", 0.0)
             sl_balance = bal.get("sl_balance", 0.0)
             cl_balance = bal.get("cl_balance", 0.0)
-        except Exception:
+        else:
             months_of_service = 0
             pl_accrued = 0.0
             pl_taken = 0.0
