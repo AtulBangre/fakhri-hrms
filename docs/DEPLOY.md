@@ -297,12 +297,20 @@ dashboard.
 - [ ] a documented fallback for when cameras or the face service fail: HR marks
       attendance manually from `/attendance`
 
-## Updating
+## Updating (Zero-Downtime Blue-Green)
 
 ```bash
-git pull
-docker compose up -d --build          # or: systemctl restart hrms
+git pull origin main
+bash scripts/preflight.sh
+bash scripts/deploy_zero_downtime.sh
 ```
+
+`preflight.sh` verifies `.env` secrets (`FACEAPI_SERVICE_KEY`, `HRMS_WAHA_API_KEY`) and port
+bindings before touching any container. `deploy_zero_downtime.sh` builds a standby container,
+checks `/api/health` (`"database":"ok"`), swaps Caddy upstream traffic with zero dropped
+requests, recreates the primary container, and cleans up.
+
+*(Manual fallback: `docker compose up -d --build` or `systemctl restart hrms`.)*
 
 No migrations: `app/db.py` creates missing tables and seeds new settings on
 startup. Take a backup before jumping many versions.

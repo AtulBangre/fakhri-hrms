@@ -58,8 +58,20 @@ font families (Poppins headings, Inter body).
 * **Forgot password** (`/forgot-password`) — email OTP, 10-minute expiry, 5
   attempts, 60-second cooldown, stored hashed, and the same response whether or
   not the account exists (no user enumeration).
-* **Payslip PDFs** — a real A4 PDF per payslip (fpdf2, core fonts, no font files
-  to ship), downloadable by HR and by the employee from their own portal.
+* **Payslip Hub, Templates, PDFs & Verification** (`/payslips`, `/verify-payslip`) —
+  centralized **All Payslips Hub** with search, filters (period, department, status, template),
+  sorting, and pagination; **Per-Template Manager** (`/payslips?tab=settings`) with independent
+  toggles for company logo, org name, IST generated/downloaded timestamps, PF/ESI/PT, TDS,
+  deduction notes/explanations, and 7-column attendance calendar; configurable **Payslip
+  Numbering & Sequence** (`{SEQ}`, `{YYYY}`, `{FY}`, `{EMP}`); **Payslip Verification**
+  (`/verify-payslip` + quick search on `/employees`); and A4 PDFs rendered with bundled Noto Sans
+  Unicode (`₹` + Indian Lakh/Crore formatting via `app/numfmt.py`), matching `_document.html`
+  line-for-line.
+* **Salary Retention Funds & Deductions** (`/payroll/retention`, `/deductions`) — configurable
+  monthly retention fund tracking, recurring/one-off deductions, and attendance late-fine sync.
+* **Attendance & Leave Policies** (`/settings`) — configurable `missing_punch_policy` (auto
+  absent/half-day LOP for past incomplete punches), `on_leave_punch_policy` (auto-reverse
+  approved leave when employee punches in), and `payroll_auto_send_whatsapp` / `email` toggles.
 * **Profile & bank change workflow** (`/me/profile` → `/profile-requests`) —
   employees request changes; **nothing updates until HR approves**, and every
   decision is in the audit log.
@@ -337,6 +349,7 @@ hrms/
 │   │   ├── loans.py       Personal loans, salary advances, EMI, settlements
 │   │   ├── leave.py       Paid/unpaid/half-day leave rules, auto-accrual, balances
 │   │   ├── payroll.py     Payroll cycles, LOP formulas, deductions, tax, payslips
+│   │   ├── payslip_templates.py Multi-template manager, numbering sequence, verification
 │   │   ├── exits.py       Resignations, clearances, Full & Final settlements
 │   │   ├── appraisal.py   Performance appraisal cycles, self & manager ratings
 │   │   ├── letters.py     HR letter generation (Offer, Experience, Increment)
@@ -345,12 +358,12 @@ hrms/
 │   │   ├── alerts.py      Automated 9:30 AM HR digests, missed punch & celebrations
 │   │   ├── sync_supabase.py Cloud replica synchronization to PostgreSQL
 │   │   └── ...
-│   ├── routes/            24 endpoint controllers (auth, dashboard, employees, attendance,
-│   │                      leave, payroll, loans, exits, appraisals, letters, tax,
-│   │                      kiosk, me (ESS), inbox, passkeys, admin/settings, meta)
-│   ├── templates/         69 branded Jinja templates (responsive PWA & desktop)
-│   └── static/            css/app.css · js/ (app, kiosk, face-login, passkey, pwa) · sw.js
-├── scripts/               make_icons.py, seed_demo.py, verify_e2e.py, face_gallery_report.py
+│   ├── routes/            25 endpoint controllers (auth, dashboard, employees, attendance,
+│   │                      leave, payroll, payslips, loans, exits, appraisals, letters,
+│   │                      tax, kiosk, me (ESS), inbox, passkeys, admin/settings, meta)
+│   ├── templates/         72+ branded Jinja templates (responsive PWA & desktop)
+│   └── static/            css/app.css · fonts/ (NotoSans) · js/ (app, kiosk, face-login, passkey, pwa) · sw.js
+├── scripts/               preflight.sh, deploy_zero_downtime.sh, make_icons.py, seed_demo.py, verify_e2e.py
 ├── tests/                 555+ unit & integration tests across 24 test modules
 ├── deploy/                Caddyfile (TLS reverse proxy)
 ├── cli.py                 Administrative CLI (doctor, init, serve, users, ess, seed-demo)

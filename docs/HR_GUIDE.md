@@ -416,6 +416,25 @@ what payroll has deducted so far.
 The slab calculation shown on screen is a projection only; payroll and Form 16
 use the confirmed figure.
 
+## 5c. All Payslips Hub, Templates, Numbering & Verification
+
+* **All Payslips (`/payslips`):** Search, filter (period, department, status, template), sort,
+  and paginate across every generated payslip in the company.
+* **Payslip Settings & Templates (`/payslips?tab=settings`):**
+  - Create, edit, duplicate, or delete multiple payslip templates and mark one as **Default**
+    (all new payroll runs automatically use the Default template).
+  - Each template independently controls: **Company Logo** upload, **Show logo / org name**,
+    **Generated & Downloaded IST timestamps**, **PF / ESI / PT** visibility, **TDS** visibility,
+    **Deduction notes & breakdown explanations**, **Attendance summary & 7-column calendar**
+    (`P/A/½/L/W/H/F` legend), and **Verification code**.
+  - **Payslip Numbering & Sequence:** Configure custom number formats using `{SEQ}`, `{SEQ:4}`,
+    `{YYYY}`, `{YY}`, `{MM}`, `{FY}`, `{EMP}` and control the next sequence number.
+* **Verify Payslip (`/verify-payslip`):** Enter any Payslip No. (also accessible via the
+  **Verify Payslip** quick-search button on `/employees`) to verify authenticity (`Valid ·
+  Finalized`, `Draft`, `On Hold`, or `Not Found`) without exposing salary figures.
+* **Retention Funds (`/payroll/retention`) & Deductions (`/deductions`):** Track salary
+  retention fund balances and sync attendance late fines into monthly deductions.
+
 ---
 
 ## 6. Settings you will want to change in week one
@@ -439,6 +458,9 @@ use the confirmed figure.
 | Late marks per half-day LOP | used by the *count* and *both* policies: every N late marks costs half a day. **0 disables it.** |
 | Gate scanner mode / confirmation card | see *The gate device* |
 | Employee self-punch | see *Field staff attendance* |
+| Missing punch policy | `absent` (1.0 LOP, default), `half_day_lop` (0.5 LOP), or `none` for past days with missing IN/OUT |
+| On-leave punch policy | `auto_reverse` (default) auto-cancels/adjusts approved leave if the employee punches in |
+| Payslip auto-send (WhatsApp / Email) | `no` (default) or `yes` — controls automatic dispatch when payroll is finalised |
 | Currency symbol | used on payroll screens and payslips |
 
 With the defaults and a 09:30 shift: 09:44 on time · 09:52 ₹50 · 10:10 ₹100 ·
