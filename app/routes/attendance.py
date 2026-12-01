@@ -9,7 +9,7 @@ from fastapi.responses import PlainTextResponse
 
 from .. import notify
 from ..auth import SessionUser, require_hr, verify_form_csrf
-from ..deps import get_settings_dep, get_storage, redirect, render
+from ..deps import get_settings_dep, get_storage, paginate, redirect, render
 from ..services import attendance as attendance_service
 from ..services import employees as employees_service
 from ..services import locks, orgtime
@@ -238,6 +238,9 @@ def register(
     settings=Depends(get_settings_dep),
     period: str | None = None,
     department: str | None = None,
+    q: str | None = None,
+    page: int = 1,
+    per_page: int = 50,
 ):
     current = orgtime.period_of(orgtime.today(settings))
     error = None
@@ -246,9 +249,23 @@ def register(
         error = f"'{period}' is not a valid month — showing {orgtime.month_label(current)} instead."
         parsed = current
     data = attendance_service.monthly_register(storage, settings, parsed, department=department or None)
+    all_rows = data["rows"]
+    q_norm = (q or "").strip().lower()
+    if q_norm:
+        terms = q_norm.split()
+        all_rows = [
+            row for row in all_rows
+            if all(
+                t in f"{row['employee'].get('name') or ''} {row['employee'].get('code') or ''} {row['employee'].get('designation') or ''}".lower()
+                for t in terms
+            )
+        ]
+    per_page_clamped = min(max(10, int(per_page or 50)), 500)
+    pager = paginate(len(all_rows), page, per_page_clamped)
+    data["rows"] = all_rows[pager["offset"]:pager["offset"] + per_page_clamped]
     return render(
         request, "register.html", active="register", user=user, register=data,
-        period=parsed, department=department or "", error=error,
+        period=parsed, department=department or "", q=q or "", pager=pager, error=error,
         csv_query=urlencode({k: v for k, v in (("period", parsed), ("department", department or "")) if v}),
     )
 

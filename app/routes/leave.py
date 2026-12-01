@@ -312,6 +312,41 @@ def reject(
     return redirect("/leave", ok="Request rejected — the employee can see it was declined.", period=period or None)
 
 
+@router.post("/bulk")
+def bulk_decide(
+    request: Request,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+    csrf: str = Form("", alias="_csrf"),
+    action: str = Form(""),
+    leave_ids: list[int] = Form([]),
+    reason: str = Form(""),
+    period: str = Form(""),
+):
+    verify_form_csrf(user, csrf)
+    if action not in ("approve", "reject"):
+        return redirect("/leave", err="Invalid bulk action.", period=period or None)
+    if not leave_ids:
+        return redirect("/leave", err="Select at least one pending leave request.", period=period or None)
+    done = 0
+    skipped = 0
+    for lid in leave_ids:
+        try:
+            if action == "approve":
+                result = leave_service.approve_leave(storage, leave_id=lid, actor=user.username)
+                _notify_decision(storage, settings, result["leave"], "approved")
+            else:
+                leave = leave_service.reject_leave(storage, leave_id=lid, actor=user.username, reason=reason or None)
+                _notify_decision(storage, settings, leave, "rejected", note=reason or None)
+            done += 1
+        except employees_service.ValidationError:
+            skipped += 1
+    verb = "Approved" if action == "approve" else "Rejected"
+    msg = f"{verb} {done} leave request(s)." + (f" ({skipped} skipped.)" if skipped else "")
+    return redirect("/leave", ok=msg if done else None, err=msg if not done else None, period=period or None)
+
+
 def _notify_decision(storage, settings, leave: dict, decision: str, *, note: str | None = None) -> None:
     """Tell the employee (by push, email, and WhatsApp) that HR decided their leave."""
     notify.push_employee(storage, settings, leave["employee_id"], f"Your leave was {decision}",

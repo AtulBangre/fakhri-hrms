@@ -5,7 +5,15 @@
 <div class="page-head">
   <div class="titles">
     <h1>Monthly register</h1>
-    <div class="sub">{{ register.label }} · {{ register.rows | length }} employees · Click any day to quick-mark attendance or regularise</div>
+    <div class="sub">
+      {{ register.label }} ·
+      {% if pager and pager.pages > 1 %}
+        Showing {{ pager.first }}–{{ pager.last }} of {{ pager.total }} employees
+      {% else %}
+        {{ pager.total if pager else (register.rows | length) }} employees
+      {% endif %}
+      · Click any day to quick-mark attendance or regularise
+    </div>
   </div>
   <div class="page-actions">
     <a class="btn" href="/attendance/register.csv?{{ csv_query }}">Full CSV</a>
@@ -52,7 +60,7 @@
       </div>
       <div class="field">
         <label for="empFilter">Quick Search</label>
-        <input id="empFilter" type="text" placeholder="Filter by name/code..." style="min-width: 170px;">
+        <input id="empFilter" name="q" type="text" value="{{ q or '' }}" placeholder="Filter by name/code..." style="min-width: 170px;">
       </div>
     </form>
   </div>
@@ -123,6 +131,21 @@
     </tfoot>
   </table>
 </div>
+
+{% if pager and pager.pages > 1 %}
+  <div class="pager mt-3" style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap">
+    <span class="small muted">Page {{ pager.page }} of {{ pager.pages }} ({{ pager.total }} employees)</span>
+    <div style="display:flex;gap:.4rem;align-items:center">
+      {% if pager.page > 1 %}
+        <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&page={{ pager.page - 1 }}&per_page={{ pager.per_page }}">← Previous</a>
+      {% endif %}
+      {% if pager.page < pager.pages %}
+        <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&page={{ pager.page + 1 }}&per_page={{ pager.per_page }}">Next →</a>
+      {% endif %}
+      <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&per_page=500">Show all</a>
+    </div>
+  </div>
+{% endif %}
 
 <div class="grid grid-2 mt-3">
   <div class="card">

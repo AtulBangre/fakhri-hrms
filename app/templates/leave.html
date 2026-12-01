@@ -211,13 +211,25 @@
       <span class="spacer"></span>
       <span class="small">Employees requested these from their own login</span>
     </div>
-    <div class="card-body" style="padding:0">
+    <div class="card-body" style="padding:0" data-bulk>
+      <form id="leaveBulkForm" method="post" action="/leave/bulk">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="period" value="{{ period }}">
+        <div class="bulk-bar" style="padding:.6rem 1rem;border-bottom:1px solid #f4e0bd;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+          <strong class="small"><span data-bulk-count>0</span> selected</strong>
+          <button class="btn btn-sm btn-primary" type="submit" name="action" value="approve">Approve selected</button>
+          <button class="btn btn-sm btn-danger" type="submit" name="action" value="reject">Reject selected</button>
+        </div>
+      </form>
       <div class="table-wrap">
         <table class="data stack">
-          <thead><tr><th>Employee</th><th>Type</th><th>Applied On</th><th>Leave Dates</th><th class="num">Days</th><th>Reason</th><th></th></tr></thead>
+          <thead><tr><th style="width:36px"><input type="checkbox" data-bulk-all aria-label="Select all pending leaves"></th><th>Employee</th><th>Type</th><th>Applied On</th><th>Leave Dates</th><th class="num">Days</th><th>Reason</th><th></th></tr></thead>
           <tbody>
           {% for item in pending %}
             <tr>
+              <td data-label="Select">
+                <input type="checkbox" name="leave_ids" value="{{ item.id }}" form="leaveBulkForm" data-bulk-item aria-label="Select {{ item.employee_name }}">
+              </td>
               <td data-label="Employee">
                 <a href="/employees/{{ item.employee_id }}"><strong>{{ item.employee_name }}</strong></a>
                 <span class="sub">{{ item.employee_code }}{% if item.department %} · {{ item.department }}{% endif %}</span>
