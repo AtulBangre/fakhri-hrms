@@ -161,6 +161,30 @@ CREATE TABLE IF NOT EXISTS payslips (
     UNIQUE(run_id, employee_id)
 );
 
+CREATE TABLE IF NOT EXISTS payslip_templates (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                       TEXT NOT NULL UNIQUE,
+    is_default                 INTEGER NOT NULL DEFAULT 0,
+    subtitle                   TEXT NOT NULL DEFAULT 'Salary slip',
+    brand_color                TEXT NOT NULL DEFAULT '#991b1b',
+    footer_note                TEXT NOT NULL DEFAULT '',
+    logo_filename              TEXT,
+    show_logo                  INTEGER NOT NULL DEFAULT 1,
+    show_org_name              INTEGER NOT NULL DEFAULT 1,
+    show_bank                  INTEGER NOT NULL DEFAULT 1,
+    show_attendance            INTEGER NOT NULL DEFAULT 1,
+    show_attendance_calendar   INTEGER NOT NULL DEFAULT 1,
+    show_pf_esi_pt             INTEGER NOT NULL DEFAULT 1,
+    show_tds                   INTEGER NOT NULL DEFAULT 1,
+    show_deduction_notes       INTEGER NOT NULL DEFAULT 1,
+    show_deduction_explanation INTEGER NOT NULL DEFAULT 1,
+    show_generated_ts          INTEGER NOT NULL DEFAULT 1,
+    show_downloaded_ts         INTEGER NOT NULL DEFAULT 1,
+    show_verification_code     INTEGER NOT NULL DEFAULT 1,
+    created_at                 TEXT NOT NULL,
+    updated_at                 TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS holidays (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     day        TEXT NOT NULL UNIQUE,
@@ -645,6 +669,10 @@ class Storage:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_users_employee ON users(employee_id)"
             )
+            self._conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_payslips_number ON payslips(payslip_number) WHERE payslip_number IS NOT NULL"
+            )
+            self._ensure_payslip_templates_and_numbers()
             self._sync_default_shift_with_settings()
             self._make_generated_letters_nullable()
             self._conn.commit()
@@ -864,6 +892,9 @@ class Storage:
             ("arrears_detail", "TEXT"),
             # days in the month the person was employed (ESIC "days for which wages were paid")
             ("employed_days", "INTEGER"),
+            # payslip template & configurable unique verification number
+            ("template_id", "INTEGER"),
+            ("payslip_number", "TEXT"),
         ],
         "leave_requests": [
             ("manager_status", "TEXT NOT NULL DEFAULT 'approved'"),
@@ -974,6 +1005,57 @@ class Storage:
                 "UPDATE payslips SET status = (SELECT r.status FROM payroll_runs r WHERE r.id = payslips.run_id) "
                 "WHERE status = 'draft' AND run_id IN (SELECT id FROM payroll_runs WHERE status IN ('finalized', 'paid'))"
             )
+            self._conn.commit()
+        except sqlite3.OperationalError:
+            pass
+
+    def _ensure_payslip_templates_and_numbers(self) -> None:
+        """Seed the default payslip template from legacy settings and backfill payslip_number."""
+        now = utcnow_iso()
+        try:
+            cnt = self._conn.execute("SELECT COUNT(*) FROM payslip_templates").fetchone()[0]
+            if cnt == 0:
+                def _gs(key: str, default: str) -> str:
+                    r = self._conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+                    return str(r["value"]) if r and r["value"] is not None else default
+
+                subtitle = _gs("payslip_subtitle", "") or "Salary slip"
+                brand = _gs("payslip_brand_color", "") or "#991b1b"
+                footer = _gs("payslip_footer_note", "")
+                show_bank = 0 if _gs("payslip_show_bank", "1") == "0" else 1
+                show_att = 0 if _gs("payslip_show_attendance", "1") == "0" else 1
+                self._conn.execute(
+                    """
+                    INSERT INTO payslip_templates (
+                        name, is_default, subtitle, brand_color, footer_note,
+                        show_logo, show_org_name, show_bank, show_attendance, show_attendance_calendar,
+                        show_pf_esi_pt, show_tds, show_deduction_notes, show_deduction_explanation,
+                        show_generated_ts, show_downloaded_ts, show_verification_code, created_at, updated_at
+                    ) VALUES (?, 1, ?, ?, ?, 1, 1, ?, ?, 1, 1, 1, 1, 1, 1, 1, 1, ?, ?)
+                    """,
+                    ("Standard Corporate", subtitle, brand, footer, show_bank, show_att, now, now),
+                )
+            # Backfill payslip_number on existing payslips (keep ID string so existing numbers stay valid)
+            missing = self._conn.execute("SELECT id FROM payslips WHERE payslip_number IS NULL").fetchall()
+            for row in missing:
+                self._conn.execute(
+                    "UPDATE payslips SET payslip_number = ? WHERE id = ?",
+                    (str(row["id"]), row["id"]),
+                )
+            # Seed next sequence counter if missing
+            seq_row = self._conn.execute("SELECT value FROM app_settings WHERE key = 'payslip_number_next_seq'").fetchone()
+            if seq_row is None:
+                max_id = self._conn.execute("SELECT COALESCE(MAX(id), 0) FROM payslips").fetchone()[0]
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('payslip_number_next_seq', ?)",
+                    (str(int(max_id) + 1),),
+                )
+            fmt_row = self._conn.execute("SELECT value FROM app_settings WHERE key = 'payslip_number_format'").fetchone()
+            if fmt_row is None:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('payslip_number_format', ?)",
+                    ("{SEQ}",),
+                )
             self._conn.commit()
         except sqlite3.OperationalError:
             pass

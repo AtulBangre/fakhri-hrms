@@ -9,6 +9,7 @@
     <div class="sub">{{ stats.active }} active · {{ stats.remote_work or 0 }} WFH · {{ stats.face_enrolled }} with face enrolled · monthly payroll {{ stats.monthly_payroll | money }}</div>
   </div>
   <div class="page-actions">
+    <button class="btn" id="openVerifyPayslipBtn" type="button">{{ icon('shield') }} Verify Payslip</button>
     <a class="btn" href="/employees/chart">Org Chart</a>
     <a class="btn" href="/employees/bulk-update">Bulk Update</a>
     <a class="btn" href="/attendance/register">Monthly register</a>
@@ -427,6 +428,36 @@
       link.click();
       document.body.removeChild(link);
     });
+  }
+})();
+</script>
+
+<dialog id="verifyPayslipModal" class="modal" style="max-width:440px;width:92%;border:1px solid var(--border);border-radius:14px;padding:1.25rem">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem">
+    <h3 style="margin:0">Verify / Search Payslip</h3>
+    <button type="button" class="btn btn-sm" id="closeVerifyPayslipBtn">Close</button>
+  </div>
+  <p class="muted" style="font-size:.86rem;margin-top:0">
+    Enter a Payslip No. (e.g. <code>508</code> or <code>FIS-2026-0508</code>) to verify its authenticity and view details.
+  </p>
+  <form method="get" action="/verify-payslip" style="display:flex;flex-direction:column;gap:.75rem">
+    <input type="text" name="number" placeholder="Enter Payslip No…" required autofocus>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
+      <a class="btn btn-sm" href="/payslips">Browse All Payslips</a>
+      <button type="submit" class="btn btn-primary">Verify Payslip</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function(){
+  var openBtn = document.getElementById('openVerifyPayslipBtn');
+  var closeBtn = document.getElementById('closeVerifyPayslipBtn');
+  var dlg = document.getElementById('verifyPayslipModal');
+  if (openBtn && dlg) {
+    openBtn.addEventListener('click', function(){ dlg.showModal(); });
+  }
+  if (closeBtn && dlg) {
+    closeBtn.addEventListener('click', function(){ dlg.close(); });
   }
 })();
 </script>

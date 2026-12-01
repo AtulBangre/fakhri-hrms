@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Verify Payslip · {{ org_name }}</title>
+  <link rel="icon" href="/static/img/icon-192.png?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
+</head>
+<body style="background:#f6f4f2;min-height:100vh;padding:2rem 1rem">
+  <div style="max-width:640px;margin:0 auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1.25rem;gap:.75rem;flex-wrap:wrap">
+      <div>
+        <div style="font-size:1.15rem;font-weight:700;color:var(--brand)">{{ org_name }}</div>
+        <div class="muted" style="font-size:.85rem">Official Payslip Authenticity Verification</div>
+      </div>
+      <div style="display:flex;gap:.5rem">
+        {% if user %}
+          {% if user.is_hr %}
+            <a class="btn btn-sm" href="/payslips">All Payslips</a>
+            <a class="btn btn-sm" href="/employees">Employees</a>
+          {% else %}
+            <a class="btn btn-sm" href="/me/payslips">My Payslips</a>
+          {% endif %}
+        {% else %}
+          <a class="btn btn-sm" href="/login">Sign in</a>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:1rem">
+      <h1 style="margin:0 0 .35rem;font-size:1.3rem">Verify Payslip Number</h1>
+      <p class="muted" style="margin:0 0 1rem;font-size:.88rem">
+        Enter the Payslip No. printed at the top right of the payslip (e.g. <code>508</code> or <code>FIS-2026-0508</code>).
+      </p>
+      <form method="get" action="/verify-payslip" style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <input type="text" name="number" value="{{ query_number }}" placeholder="Enter payslip number…" required
+               style="flex:1;min-width:200px">
+        <button type="submit" class="btn btn-primary">Verify</button>
+      </form>
+    </div>
+
+    {% if query_number %}
+      {% if result and result.found %}
+        <div class="card" style="border-left:4px solid {% if result.verdict == 'valid' %}#15803d{% elif result.verdict == 'on_hold' %}#b91c1c{% else %}#b45309{% endif %}">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.85rem">
+            <div>
+              <div class="muted" style="font-size:.8rem">VERIFICATION RESULT</div>
+              <div style="font-size:1.15rem;font-weight:700">{{ result.payslip_number }}</div>
+            </div>
+            <span class="badge badge-{{ result.verdict }}" style="font-size:.85rem;padding:.35rem .7rem">
+              {{ result.verdict_label }}
+            </span>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.65rem;font-size:.9rem">
+            <div><span class="muted">Employee:</span><br><strong>{{ result.emp_name }}</strong> ({{ result.emp_code }})</div>
+            <div><span class="muted">Department:</span><br><strong>{{ result.department }}</strong></div>
+            <div><span class="muted">Designation:</span><br><strong>{{ result.designation }}</strong></div>
+            <div><span class="muted">Pay Period:</span><br><strong>{{ result.period_label }}</strong> ({{ result.period }})</div>
+            <div><span class="muted">Generated At:</span><br><strong>{{ result.generated_at }}</strong></div>
+            <div><span class="muted">Template:</span><br><strong>{{ result.template_name }}</strong></div>
+          </div>
+
+          {% if user and user.is_hr %}
+            <div style="margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--border);display:flex;gap:.5rem">
+              <a class="btn btn-sm btn-primary" href="/payroll/slip/{{ result.slip_id }}">Open Payslip</a>
+              <a class="btn btn-sm" href="/payroll/slip/{{ result.slip_id }}.pdf" download>Download PDF</a>
+            </div>
+          {% endif %}
+        </div>
+      {% else %}
+        <div class="card" style="border-left:4px solid #b91c1c">
+          <div style="font-weight:700;color:#b91c1c;margin-bottom:.25rem">Not Found / Invalid Payslip Number</div>
+          <p class="muted" style="margin:0;font-size:.88rem">
+            No payslip matching <strong>{{ query_number }}</strong> was found in {{ org_name }} records.
+          </p>
+        </div>
+      {% endif %}
+    {% endif %}
+  </div>
+</body>
+</html>

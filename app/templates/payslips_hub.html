@@ -1,0 +1,370 @@
+{% extends "base.html" %}
+{% block title %}All Payslips · {{ org_name }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div class="titles">
+    <h1>All Payslips</h1>
+    <div class="sub">Central archive of all generated payslips, templates, numbering sequence &amp; verification</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn" href="/verify-payslip">{{ icon('shield') }} Verify Payslip</a>
+    <a class="btn btn-primary" href="/payroll">{{ icon('wallet') }} Payroll Runs</a>
+  </div>
+</div>
+
+{% if ok %}<div class="alert alert-ok">{{ ok }}</div>{% endif %}
+{% if err %}<div class="alert alert-err">{{ err }}</div>{% endif %}
+
+<div class="tabs" style="margin-bottom:1rem">
+  <a class="tab{% if tab == 'list' %} active{% endif %}" href="/payslips?tab=list">
+    All Payslips <span class="badge">{{ hub.total }}</span>
+  </a>
+  <a class="tab{% if tab == 'settings' %} active{% endif %}" href="/payslips?tab=settings">
+    Payslip Settings &amp; Templates <span class="badge">{{ templates | length }}</span>
+  </a>
+</div>
+
+{% if tab == 'list' %}
+<div class="card" style="margin-bottom:1rem">
+  <form method="get" action="/payslips" class="filter-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.75rem;align-items:end">
+    <input type="hidden" name="tab" value="list">
+    <label>
+      <span class="lbl">Search</span>
+      <input type="search" name="q" value="{{ filters.q }}" placeholder="Payslip no., name, code…">
+    </label>
+    <label>
+      <span class="lbl">Period</span>
+      <select name="period">
+        <option value="">All periods</option>
+        {% for p in hub.periods %}
+          <option value="{{ p }}"{% if filters.period == p %} selected{% endif %}>{{ p }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span class="lbl">Department</span>
+      <select name="department">
+        <option value="">All departments</option>
+        {% for d in hub.departments %}
+          <option value="{{ d }}"{% if filters.department == d %} selected{% endif %}>{{ d }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span class="lbl">Status</span>
+      <select name="status">
+        <option value="">All statuses</option>
+        <option value="draft"{% if filters.status == 'draft' %} selected{% endif %}>Draft</option>
+        <option value="finalized"{% if filters.status == 'finalized' %} selected{% endif %}>Finalized</option>
+        <option value="paid"{% if filters.status == 'paid' %} selected{% endif %}>Paid</option>
+        <option value="on_hold"{% if filters.status == 'on_hold' %} selected{% endif %}>On Hold</option>
+      </select>
+    </label>
+    <label>
+      <span class="lbl">Template</span>
+      <select name="template_id">
+        <option value="">All templates</option>
+        {% for t in templates %}
+          <option value="{{ t.id }}"{% if filters.template_id == (t.id | string) %} selected{% endif %}>{{ t.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span class="lbl">Sort by</span>
+      <select name="sort">
+        <option value="period"{% if filters.sort == 'period' %} selected{% endif %}>Period</option>
+        <option value="payslip_number"{% if filters.sort == 'payslip_number' %} selected{% endif %}>Payslip No.</option>
+        <option value="employee"{% if filters.sort == 'employee' %} selected{% endif %}>Employee</option>
+        <option value="net_pay"{% if filters.sort == 'net_pay' %} selected{% endif %}>Net Pay</option>
+        <option value="status"{% if filters.sort == 'status' %} selected{% endif %}>Status</option>
+        <option value="generated"{% if filters.sort == 'generated' %} selected{% endif %}>Generated Date</option>
+      </select>
+    </label>
+    <label>
+      <span class="lbl">Order</span>
+      <select name="dir">
+        <option value="desc"{% if filters.dir == 'desc' %} selected{% endif %}>Newest / High → Low</option>
+        <option value="asc"{% if filters.dir == 'asc' %} selected{% endif %}>Oldest / Low → High</option>
+      </select>
+    </label>
+    <label>
+      <span class="lbl">Per page</span>
+      <select name="per_page">
+        {% for n in [25, 50, 100] %}
+          <option value="{{ n }}"{% if filters.per_page == n %} selected{% endif %}>{{ n }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div style="display:flex;gap:.5rem">
+      <button type="submit" class="btn btn-primary">Apply</button>
+      <a href="/payslips?tab=list" class="btn">Reset</a>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  {% if hub['items'] %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Payslip No.</th>
+          <th>Employee</th>
+          <th>Period</th>
+          <th>Template</th>
+          <th class="num">Gross</th>
+          <th class="num">Deductions</th>
+          <th class="num">Net Pay</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in hub['items'] %}
+        <tr>
+          <td>
+            <strong>{{ row.payslip_number or row.id }}</strong>
+            <div class="muted" style="font-size:.78rem">{{ (row.finalized_at or row.updated_at or row.created_at or '')[:10] }}</div>
+          </td>
+          <td>
+            <a href="/employees/{{ row.employee_id }}"><strong>{{ row.emp_name }}</strong></a>
+            <div class="muted" style="font-size:.78rem">{{ row.emp_code }} · {{ row.department or '—' }}</div>
+          </td>
+          <td>{{ row.period }}</td>
+          <td><span class="badge">{{ row.template_name or 'Standard Corporate' }}</span></td>
+          <td class="num">{{ row.earned_gross | money }}</td>
+          <td class="num">{{ row.total_deductions | money }}</td>
+          <td class="num"><strong>{{ row.net_pay | money }}</strong></td>
+          <td><span class="badge badge-{{ row.status }}">{{ row.status | status_label }}</span></td>
+          <td style="white-space:nowrap">
+            <a class="btn btn-sm" href="/payroll/slip/{{ row.id }}">View</a>
+            <a class="btn btn-sm btn-primary" href="/payroll/slip/{{ row.id }}.pdf" download>PDF</a>
+            <a class="btn btn-sm" href="/verify-payslip?number={{ row.payslip_number or row.id }}" title="Verify">Verify</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pagination-bar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.75rem;margin-top:1rem">
+    <div class="muted" style="font-size:.85rem">
+      Showing page {{ hub.page }} of {{ hub.pages }} ({{ hub.total }} payslips)
+    </div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+      {% set base_qs = "tab=list&q=" ~ (filters.q | urlencode) ~ "&period=" ~ (filters.period | urlencode) ~ "&department=" ~ (filters.department | urlencode) ~ "&status=" ~ (filters.status | urlencode) ~ "&template_id=" ~ (filters.template_id | urlencode) ~ "&sort=" ~ filters.sort ~ "&dir=" ~ filters.dir ~ "&per_page=" ~ filters.per_page %}
+      {% if hub.page > 1 %}
+        <a class="btn btn-sm" href="/payslips?{{ base_qs }}&page={{ hub.page - 1 }}">← Prev</a>
+      {% endif %}
+      {% if hub.page < hub.pages %}
+        <a class="btn btn-sm" href="/payslips?{{ base_qs }}&page={{ hub.page + 1 }}">Next →</a>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+    <div class="empty-state" style="padding:2rem;text-align:center">
+      <p class="muted">No payslips match the current filters.</p>
+    </div>
+  {% endif %}
+</div>
+
+{% else %}
+<div class="grid-2" style="display:grid;grid-template-columns:minmax(280px,340px) minmax(0,1fr);gap:1rem;align-items:start">
+  <div>
+    <div class="card" style="margin-bottom:1rem">
+      <h2 style="margin-top:0">Payslip Templates</h2>
+      <p class="muted" style="font-size:.85rem;margin-top:0">New payroll runs automatically use the <strong>Default</strong> template.</p>
+      <div style="display:flex;flex-direction:column;gap:.5rem">
+        {% for t in templates %}
+          <div style="padding:.65rem .75rem;border:1px solid var(--border);border-radius:10px;background:{% if selected_tpl and selected_tpl.id == t.id %}#fdf2f2{% else %}#fff{% endif %}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
+              <a href="/payslips?tab=settings&edit_template={{ t.id }}" style="font-weight:700;text-decoration:none;color:inherit">
+                <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{{ t.brand_color }};margin-right:6px"></span>
+                {{ t.name }}
+              </a>
+              {% if t.is_default %}
+                <span class="badge badge-finalized">Default</span>
+              {% endif %}
+            </div>
+            <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.5rem">
+              <a class="btn btn-sm" href="/payslips?tab=settings&edit_template={{ t.id }}">Edit</a>
+              {% if not t.is_default %}
+                <form method="post" action="/payslips/templates/{{ t.id }}/default" style="display:inline">
+                  <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+                  <button type="submit" class="btn btn-sm btn-primary">Set Default</button>
+                </form>
+              {% endif %}
+              <form method="post" action="/payslips/templates/{{ t.id }}/duplicate" style="display:inline">
+                <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+                <button type="submit" class="btn btn-sm">Duplicate</button>
+              </form>
+              {% if not t.is_default %}
+                <form method="post" action="/payslips/templates/{{ t.id }}/delete" style="display:inline" onsubmit="return confirm('Delete this template?');">
+                  <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+                  <button type="submit" class="btn btn-sm">Delete</button>
+                </form>
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+
+      <hr style="margin:1rem 0;border:0;border-top:1px solid var(--border)">
+      <h3 style="margin:0 0 .5rem;font-size:.95rem">Create New Template</h3>
+      <form method="post" action="/payslips/templates/create" style="display:flex;flex-direction:column;gap:.55rem">
+        <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+        <label>
+          <span class="lbl">Template Name</span>
+          <input type="text" name="name" required placeholder="e.g. Executive / Compact">
+        </label>
+        <label>
+          <span class="lbl">Subtitle</span>
+          <input type="text" name="subtitle" value="Salary slip (computer-generated)">
+        </label>
+        <label>
+          <span class="lbl">Brand Color</span>
+          <input type="color" name="brand_color" value="#991b1b" style="height:36px;padding:2px">
+        </label>
+        <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem">
+          <input type="checkbox" name="make_default" value="1"> Set as default immediately
+        </label>
+        <button type="submit" class="btn btn-primary">Create Template</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Payslip Numbering &amp; Sequence</h2>
+      <p class="muted" style="font-size:.83rem">
+        Tokens: <code>{SEQ}</code>, <code>{SEQ:4}</code> (zero-padded), <code>{YYYY}</code>, <code>{YY}</code>, <code>{MM}</code>, <code>{FY}</code>, <code>{EMP}</code>.
+      </p>
+      <form method="post" action="/payslips/numbering" style="display:flex;flex-direction:column;gap:.65rem">
+        <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+        <label>
+          <span class="lbl">Number Format</span>
+          <input type="text" name="payslip_number_format" value="{{ numbering.format }}" required placeholder="e.g. FIS-{YYYY}-{SEQ:4}">
+        </label>
+        <label>
+          <span class="lbl">Next Sequence Number</span>
+          <input type="number" min="1" name="payslip_number_next_seq" value="{{ numbering.next_seq }}" required>
+        </label>
+        <div class="muted" style="font-size:.83rem">Next preview: <strong>{{ sample_number }}</strong></div>
+        <button type="submit" class="btn btn-primary">Save Numbering</button>
+      </form>
+    </div>
+  </div>
+
+  <div>
+    {% if selected_tpl %}
+    <div class="card" style="margin-bottom:1rem">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h2 style="margin:0">Editing: {{ selected_tpl.name }}</h2>
+        <div style="display:flex;gap:.5rem">
+          <a class="btn btn-sm" target="_blank" href="/payslips/preview?template_id={{ selected_tpl.id }}">Open Preview</a>
+          <a class="btn btn-sm" target="_blank" href="/payslips/preview.pdf?template_id={{ selected_tpl.id }}">Preview PDF</a>
+        </div>
+      </div>
+      <form id="tpl-editor-form" method="post" action="/payslips/templates/{{ selected_tpl.id }}/update" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem">
+          <label>
+            <span class="lbl">Template Name</span>
+            <input type="text" name="name" value="{{ selected_tpl.name }}" required>
+          </label>
+          <label>
+            <span class="lbl">Subtitle</span>
+            <input type="text" name="subtitle" value="{{ selected_tpl.subtitle }}">
+          </label>
+          <label>
+            <span class="lbl">Brand Color</span>
+            <input type="color" name="brand_color" value="{{ selected_tpl.brand_color }}" style="height:38px;padding:2px">
+          </label>
+          <label>
+            <span class="lbl">Company Logo (PNG/JPG/WEBP)</span>
+            <input type="file" name="logo" accept=".png,.jpg,.jpeg,.webp">
+          </label>
+        </div>
+
+        {% if selected_tpl.logo_filename %}
+          <div style="display:flex;align-items:center;gap:.75rem;margin:.6rem 0">
+            <img src="/payslips/logo/{{ selected_tpl.logo_filename }}" alt="Logo" style="height:36px;border:1px solid var(--border);border-radius:6px;padding:2px;background:#fff">
+            <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem">
+              <input type="checkbox" name="clear_logo" value="1"> Remove uploaded logo
+            </label>
+          </div>
+        {% endif %}
+
+        <label style="display:block;margin-top:.75rem">
+          <span class="lbl">Footer Note (leave blank for standard note)</span>
+          <input type="text" name="footer_note" value="{{ selected_tpl.footer_note or '' }}" placeholder="Computer-generated payslip...">
+        </label>
+
+        <h3 style="margin:1rem 0 .5rem;font-size:.95rem">Visibility &amp; Section Toggles (Per Template)</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.5rem">
+          {% set toggles = [
+            ('show_logo', 'Show company logo'),
+            ('show_org_name', 'Show company name'),
+            ('show_generated_ts', 'Show generated date & time (IST)'),
+            ('show_downloaded_ts', 'Show download/print live timestamp'),
+            ('show_bank', 'Show bank account & IFSC'),
+            ('show_attendance', 'Show payable / LOP days summary'),
+            ('show_attendance_calendar', 'Show attendance calendar + legend'),
+            ('show_pf_esi_pt', 'Show PF / ESI / Professional Tax'),
+            ('show_tds', 'Show Income Tax (TDS)'),
+            ('show_deduction_notes', 'Show deduction notes under amounts'),
+            ('show_deduction_explanation', 'Show deduction explanation section'),
+            ('show_verification_code', 'Show verification code on slip'),
+          ] %}
+          {% for key, label in toggles %}
+            <label style="display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;border:1px solid var(--border);border-radius:8px;font-size:.86rem">
+              <input type="checkbox" name="{{ key }}" value="1"{% if selected_tpl[key] %} checked{% endif %}>
+              <span>{{ label }}</span>
+            </label>
+          {% endfor %}
+        </div>
+
+        <div style="display:flex;gap:.6rem;margin-top:1rem;flex-wrap:wrap">
+          <button type="submit" class="btn btn-primary">Save Template Settings</button>
+          <button type="button" class="btn" id="refresh-preview-btn">Refresh Live Preview</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0">Live Template Preview</h3>
+      <iframe id="tpl-preview-frame"
+              src="/payslips/preview?template_id={{ selected_tpl.id }}"
+              style="width:100%;height:720px;border:1px solid var(--border);border-radius:10px;background:#fff"></iframe>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+(function(){
+  const btn = document.getElementById('refresh-preview-btn');
+  const form = document.getElementById('tpl-editor-form');
+  const frame = document.getElementById('tpl-preview-frame');
+  if (!btn || !form || !frame) return;
+  function updatePreview(){
+    const params = new URLSearchParams();
+    params.set('template_id', '{{ selected_tpl.id if selected_tpl else "" }}');
+    const sub = form.querySelector('input[name="subtitle"]');
+    const col = form.querySelector('input[name="brand_color"]');
+    const ftr = form.querySelector('input[name="footer_note"]');
+    if (sub) params.set('subtitle', sub.value);
+    if (col) params.set('brand', col.value);
+    if (ftr) params.set('footer_note', ftr.value);
+    form.querySelectorAll('input[type="checkbox"][name^="show_"]').forEach(cb => {
+      params.set(cb.name, cb.checked ? '1' : '0');
+    });
+    frame.src = '/payslips/preview?' + params.toString();
+  }
+  btn.addEventListener('click', updatePreview);
+  form.querySelectorAll('input[type="checkbox"][name^="show_"]').forEach(cb => {
+    cb.addEventListener('change', updatePreview);
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

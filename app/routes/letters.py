@@ -476,6 +476,22 @@ def update_payslip_template_action(
     storage.set_setting("payslip_show_bank", "1" if payslip_show_bank == "1" else "0")
     storage.set_setting("payslip_show_attendance", "1" if payslip_show_attendance == "1" else "0")
     storage.set_setting("payslip_footer_note", payslip_footer_note.strip())
+    from ..services import payslip_templates as tpl_svc
+    default_tpl = tpl_svc.get_default_template(storage)
+    if default_tpl is not None:
+        flags = {k: bool(default_tpl.get(k, 1)) for k in tpl_svc.TEMPLATE_BOOL_FIELDS}
+        flags["show_bank"] = payslip_show_bank == "1"
+        flags["show_attendance"] = payslip_show_attendance == "1"
+        tpl_svc.update_template(
+            storage,
+            int(default_tpl["id"]),
+            name=default_tpl["name"],
+            subtitle=payslip_subtitle.strip() or default_tpl["subtitle"],
+            brand_color=payslip_brand_color.strip() or default_tpl["brand_color"],
+            footer_note=payslip_footer_note.strip(),
+            flags=flags,
+            actor=user.username,
+        )
 
     storage.audit(
         actor=user.username,

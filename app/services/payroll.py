@@ -562,13 +562,16 @@ def generate_run(
     staff = [person for person in staff if person["id"] not in settled]
 
     with storage.transaction():
+        from . import payslip_templates as tpl_service
+        default_tpl = tpl_service.get_default_template(storage)
+        default_tpl_id = default_tpl["id"] if default_tpl else None
         run = get_run(storage, period)
         kept: dict[int, dict[str, Any]] = {}
         holds: dict[int, dict[str, Any]] = {}
         if run:
             _require_draft(run)
             rows = storage.query(
-                f"SELECT employee_id, status, hold_reason, {', '.join(ADJUSTMENT_FIELDS)} FROM payslips WHERE run_id = ?",
+                f"SELECT employee_id, status, hold_reason, payslip_number, template_id, {', '.join(ADJUSTMENT_FIELDS)} FROM payslips WHERE run_id = ?",
                 (run["id"],),
             )
             # a hold is a decision about the person, not an amount: it survives a reset too
@@ -628,6 +631,10 @@ def generate_run(
             emp_hold_row = holds.get(employee["id"]) or {}
             emp_status = "on_hold" if emp_hold_row.get("status") == "on_hold" else "draft"
             emp_hold = emp_hold_row.get("hold_reason") if emp_status == "on_hold" else None
+            slip_number = emp_hold_row.get("payslip_number") or tpl_service.allocate_payslip_number(
+                storage, period=period, emp_code=employee.get("code") or "", in_tx=True
+            )
+            slip_tpl_id = emp_hold_row.get("template_id") or default_tpl_id
 
             storage.execute_tx(
                 """
@@ -637,8 +644,9 @@ def generate_run(
                                       bonus, advance, other_deduction, tds_override, note, reimbursement, rounding,
                                       late_fine, status, hold_reason, loan_id, loan_emi, advance_note, other_deduction_note,
                                       retention_amount, retention_month_num, other_override, advance_override,
-                                      bonus_note, tds_note, arrears, arrears_note, arrears_detail, employed_days)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                      bonus_note, tds_note, arrears, arrears_note, arrears_detail, employed_days,
+                                      template_id, payslip_number)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     run["id"], employee["id"], period, calc["basis_days"], calc["present_days"],
@@ -653,6 +661,7 @@ def generate_run(
                     calc.get("bonus_note"), calc.get("tds_note"),
                     calc.get("arrears", 0.0), calc.get("arrears_note"), calc.get("arrears_detail"),
                     calc.get("employed_days"),
+                    slip_tpl_id, slip_number,
                 ),
             )
             if calc["claim_ids"]:

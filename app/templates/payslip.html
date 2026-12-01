@@ -11,8 +11,8 @@
   </div>
   <div class="page-actions">
     <a class="btn" href="{{ back_url or ('/payroll?period=' ~ slip.period) }}">{{ icon('chevron-left') }} Back</a>
-    <a class="btn" href="{{ pdf_url or ('/payroll/slip/' ~ slip.id ~ '.pdf') }}" download>{{ icon('download') }} Download PDF</a>
-    <button type="button" class="btn btn-primary" data-print>{{ icon('printer') }} Print</button>
+    <a class="btn btn-primary" href="{{ pdf_url or ('/payroll/slip/' ~ slip.id ~ '.pdf' ~ ('?template_id=' ~ active_template_id if active_template_id else '')) }}" download>{{ icon('download') }} Download PDF</a>
+    <button type="button" class="btn desktop-only" data-print>{{ icon('printer') }} Print</button>
   </div>
 </div>
 

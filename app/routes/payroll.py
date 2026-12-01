@@ -247,6 +247,7 @@ def payslip_pdf(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    template_id: int | None = None,
 ):
     slip = payroll.get_slip(storage, slip_id)
     if slip is None:
@@ -256,6 +257,7 @@ def payslip_pdf(
         org_name=storage.get_setting("org_name", settings.org_name),
         period_label=orgtime.month_label(slip["period"]),
         storage=storage,
+        template_id=template_id,
     )
     return Response(
         content=data, media_type="application/pdf",
@@ -270,6 +272,7 @@ def view_slip(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    template_id: int | None = None,
 ):
     slip = payroll.get_slip(storage, slip_id)
     if slip is None:
@@ -279,9 +282,10 @@ def view_slip(
     org_name = storage.get_setting("org_name", settings.org_name)
     return render(
         request, "payslip.html", active="payroll", user=user, slip=slip,
-        run=run, label=label,
+        run=run, label=label, active_template_id=template_id,
         doc=payslip_document(slip, org_name=org_name, period_label=label, storage=storage,
-                             run_status=run["status"] if run else None),
+                             run_status=run["status"] if run else None,
+                             template_id=template_id, settings=settings),
     )
 
 

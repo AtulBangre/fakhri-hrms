@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payslip Preview</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <style>
+    body { margin: 0; padding: 12px; background: #f6f4f2; }
+    .preview-bar { display: flex; justify-content: flex-end; gap: .5rem; margin-bottom: .75rem; }
+  </style>
+</head>
+<body>
+  <div class="preview-bar no-print">
+    <a class="btn btn-sm btn-primary" href="{{ pdf_url }}" target="_blank">Open Preview PDF</a>
+  </div>
+  {% include "_document.html" %}
+</body>
+</html>

@@ -4,8 +4,19 @@
 <div class="doc-wrap">
   <article class="doc" style="--doc-brand: {{ doc.brand }}" aria-label="{{ doc.title }}">
     <header class="doc-bar">
-      <div class="doc-org">{{ doc.org_name }}</div>
-      <div class="doc-subtitle">{{ doc.subtitle }}</div>
+      <div class="doc-bar-row">
+        {% if doc.show_logo and doc.logo_url %}
+          <img class="doc-logo" src="{{ doc.logo_url }}" alt="">
+        {% endif %}
+        <div class="doc-bar-text">
+          {% if doc.show_org_name is not defined or doc.show_org_name %}
+            <div class="doc-org">{{ doc.org_name }}</div>
+            <div class="doc-subtitle">{{ doc.subtitle }}</div>
+          {% else %}
+            <div class="doc-org">{{ doc.subtitle }}</div>
+          {% endif %}
+        </div>
+      </div>
     </header>
 
     <div class="doc-titlerow">
@@ -50,7 +61,48 @@
     </div>
     <div class="doc-words">{{ doc.net_words }}</div>
 
+    {% if doc.deduction_explanations %}
+      <div class="doc-section">Deduction explanation</div>
+      <ul class="doc-exp-list">
+        {% for item in doc.deduction_explanations %}
+          <li>{{ item }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+
+    {% if doc.attendance_calendar %}
+      {% set cal = doc.attendance_calendar %}
+      <div class="doc-section">Attendance calendar — {{ cal.period_label }}</div>
+      <div class="doc-att-cal">
+        <div class="doc-att-head">
+          {% for wd in cal.weekdays %}<div>{{ wd }}</div>{% endfor %}
+        </div>
+        {% for week in cal.weeks %}
+          <div class="doc-att-row">
+            {% for cell in week %}
+              {% if cell %}
+                <div class="doc-att-cell is-{{ cell.kind }}">
+                  <span class="d">{{ cell.day }}</span>
+                  <span class="c">{{ cell.code }}</span>
+                </div>
+              {% else %}
+                <div class="doc-att-cell is-empty"></div>
+              {% endif %}
+            {% endfor %}
+          </div>
+        {% endfor %}
+        <div class="doc-att-legend">
+          {% for code, label, kind in cal.legend %}
+            <span class="doc-att-leg is-{{ kind }}"><b>{{ code }}</b> {{ label }}</span>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
     <div class="doc-notes">{% for note in doc.notes %}<div>{{ note }}</div>{% endfor %}</div>
+    {% if doc.verification_number %}
+      <div class="doc-verify-line">Verification: Payslip no. <strong>{{ doc.verification_number }}</strong> (verify at <code>/verify-payslip</code>).</div>
+    {% endif %}
     <div class="doc-footer">{{ doc.footer }}</div>
 
     <div class="doc-signs">
