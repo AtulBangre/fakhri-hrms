@@ -191,7 +191,9 @@
       return post("/api/push/unsubscribe", { endpoint: subscription.endpoint }).then(function () {
         return subscription.unsubscribe();
       });
-    }).then(renderPush);
+    }).then(renderPush).catch(function () {
+      pushMessage("Could not turn alerts off — please try again.");
+    });
   }
 
   function renderPush() {
@@ -218,7 +220,7 @@
         note.className = "small muted grow";
         note.textContent = "Alerts are on for this device.";
         pushArea.appendChild(note);
-        pushButton("Test", false, function () { post("/api/push/test"); });
+        pushButton("Test", false, function () { post("/api/push/test").catch(function () {}); });
         pushButton("Turn off", false, turnOff);
       } else {
         var hint = document.createElement("div");
@@ -237,7 +239,7 @@
     renderList();
     renderPush();
     if (state.items.length && state.unread) {
-      post("/api/inbox/seen", { last_id: state.items[0].id });
+      post("/api/inbox/seen", { last_id: state.items[0].id }).catch(function () {});
       state.unread = 0;
       state.items.forEach(function (item) { item.unread = false; });
       renderBadge();

@@ -14,11 +14,11 @@
   </div>
 </div>
 
-<div class="stats cols-3 mb-3">
-  <div class="stat-card">
-    <div class="stat-label">Active Loan Balance</div>
-    <div class="stat-value" style="color:var(--primary)">{{ (active_loan.remaining_balance if active_loan else 0) | money }}</div>
-    <div class="stat-foot">
+<div class="grid grid-3 mb-3">
+  <div class="stat">
+    <div class="label">Active Loan Balance</div>
+    <div class="value" style="color:var(--primary)">{{ (active_loan.remaining_balance if active_loan else 0) | money }}</div>
+    <div class="foot">
       {% if active_loan %}
         {{ active_loan.principal_amount | money }} principal disbursed
       {% else %}
@@ -26,10 +26,10 @@
       {% endif %}
     </div>
   </div>
-  <div class="stat-card">
-    <div class="stat-label">Monthly EMI Recovery</div>
-    <div class="stat-value">{{ (active_loan.monthly_emi if active_loan else 0) | money }}</div>
-    <div class="stat-foot">
+  <div class="stat">
+    <div class="label">Monthly EMI Recovery</div>
+    <div class="value">{{ (active_loan.monthly_emi if active_loan else 0) | money }}</div>
+    <div class="foot">
       {% if active_loan %}
         Auto-deducted from monthly payroll
       {% else %}
@@ -37,10 +37,10 @@
       {% endif %}
     </div>
   </div>
-  <div class="stat-card">
-    <div class="stat-label">Total Repaid So Far</div>
-    <div class="stat-value" style="color:#16A34A">{{ (active_loan.total_repaid if active_loan else 0) | money }}</div>
-    <div class="stat-foot">
+  <div class="stat">
+    <div class="label">Total Repaid So Far</div>
+    <div class="value" style="color:#16A34A">{{ (active_loan.total_repaid if active_loan else 0) | money }}</div>
+    <div class="foot">
       {% if active_loan %}
         {{ active_loan.repaid_pct }}% of loan cleared
       {% else %}

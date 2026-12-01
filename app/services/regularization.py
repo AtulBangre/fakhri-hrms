@@ -174,17 +174,27 @@ def approve(storage: Storage, request_id: int, *, actor: str | None = None, note
     is_early = early_leave or req_status == "early_leave"
     if req_status == "early_leave":
         req_status = "present"
-    attendance_service.mark_manual(
-        storage, employee_id=row["employee_id"], work_date=row["work_date"], status=req_status,
-        check_in=row["check_in"], check_out=row["check_out"], leave_type=None,
-        note=f"Regularized: {row['reason'][:120]}", actor=actor, release_leave=release_leave,
-        early_leave=is_early,
-    )
-    storage.execute(
+    cur = storage.execute(
         "UPDATE attendance_regularizations SET status = 'approved', decided_by = ?, decided_at = ?, "
-        "decision_note = ? WHERE id = ?",
+        "decision_note = ? WHERE id = ? AND status = 'pending'",
         (actor, utcnow_iso(), note, request_id),
     )
+    if cur.rowcount == 0:
+        raise ValidationError("That request was already decided.")
+    try:
+        attendance_service.mark_manual(
+            storage, employee_id=row["employee_id"], work_date=row["work_date"], status=req_status,
+            check_in=row["check_in"], check_out=row["check_out"], leave_type=None,
+            note=f"Regularized: {row['reason'][:120]}", actor=actor, release_leave=release_leave,
+            early_leave=is_early,
+        )
+    except Exception:
+        storage.execute(
+            "UPDATE attendance_regularizations SET status = 'pending', decided_by = NULL, decided_at = NULL, "
+            "decision_note = NULL WHERE id = ?",
+            (request_id,),
+        )
+        raise
     storage.audit(actor=actor, action="regularization_approved", entity="employee",
                   entity_id=row["employee_id"], detail=row["work_date"])
     return get(storage, request_id)
@@ -193,11 +203,13 @@ def approve(storage: Storage, request_id: int, *, actor: str | None = None, note
 def reject(storage: Storage, request_id: int, *, actor: str | None = None, note: str | None = None) -> dict[str, Any]:
     row = get(storage, request_id)
     _require_pending(row)
-    storage.execute(
+    cur = storage.execute(
         "UPDATE attendance_regularizations SET status = 'rejected', decided_by = ?, decided_at = ?, "
-        "decision_note = ? WHERE id = ?",
+        "decision_note = ? WHERE id = ? AND status = 'pending'",
         (actor, utcnow_iso(), note, request_id),
     )
+    if cur.rowcount == 0:
+        raise ValidationError("That request was already decided.")
     storage.audit(actor=actor, action="regularization_rejected", entity="employee",
                   entity_id=row["employee_id"], detail=row["work_date"])
     return get(storage, request_id)

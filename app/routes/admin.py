@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import JSONResponse
 
@@ -448,7 +450,10 @@ def whatsapp_test(
     message: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
-    res = notify.send_test_whatsapp(settings, phone, message)
+    try:
+        res = notify.send_test_whatsapp(settings, phone, message)
+    except ValueError as exc:
+        return redirect("/settings#whatsapp", err=f"Failed to send test message: {exc}")
     if res.get("ok"):
         return redirect("/settings#whatsapp", ok=f"Test message sent successfully to {phone}!")
     return redirect("/settings#whatsapp", err=f"Failed to send test message: {res.get('error')}")

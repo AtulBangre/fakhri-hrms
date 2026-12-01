@@ -362,6 +362,16 @@ class FaceService:
                     )
             except httpx.HTTPError as exc:
                 raise FaceServiceUnavailable(f"Cannot reach the face service at {self.base_url}.") from exc
+            if response.status_code == 422:
+                detail = "No face detected in the frame."
+                try:
+                    detail = response.json()["error"]["message"]
+                except (ValueError, KeyError):
+                    pass
+                return IdentificationResult(
+                    matched=False, external_id=None, similarity=None, face_id=None,
+                    threshold=None, message=detail,
+                )
             if response.status_code >= 400:
                 raise self._error_from_response(response)
             return self._parse_identification(response.json())

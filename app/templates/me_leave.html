@@ -379,7 +379,7 @@
         var applySec = document.getElementById('sec-apply');
         var reqSec = document.getElementById('sec-requests');
         var balSec = document.getElementById('sec-balance');
-        if (window.innerWidth < 1024) {
+        if (window.innerWidth < 768) {
           if (applySec) applySec.style.display = targetId === 'sec-apply' ? '' : 'none';
           if (reqSec) reqSec.style.display = targetId === 'sec-requests' ? '' : 'none';
           if (balSec) balSec.style.display = targetId === 'sec-balance' ? '' : 'none';
@@ -387,7 +387,7 @@
       });
     });
     window.addEventListener('resize', function() {
-      if (window.innerWidth >= 1024) {
+      if (window.innerWidth >= 768) {
         var applySec = document.getElementById('sec-apply');
         var reqSec = document.getElementById('sec-requests');
         var balSec = document.getElementById('sec-balance');
@@ -399,7 +399,7 @@
         if (activeBtn) activeBtn.click();
       }
     });
-    if (window.innerWidth < 1024) {
+    if (window.innerWidth < 768) {
       var reqSec = document.getElementById('sec-requests');
       var balSec = document.getElementById('sec-balance');
       if (reqSec) reqSec.style.display = 'none';

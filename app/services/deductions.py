@@ -292,6 +292,7 @@ def employee_deductions_for_period(storage: Storage, employee_id: int, period: s
 def sync_attendance_fines(storage: Storage, period: str, *, actor: str | None = None) -> int:
     """Consolidate non-zero attendance late_fines into monthly_deductions if not already present."""
     start, end = orgtime.month_bounds(period)
+    locks.assert_period_open(storage, start.isoformat())
     rows = storage.query(
         """
         SELECT a.id, a.employee_id, a.work_date, a.late_fine, a.note, e.code, e.name
@@ -303,22 +304,23 @@ def sync_attendance_fines(storage: Storage, period: str, *, actor: str | None = 
     )
     synced_count = 0
     now = utcnow_iso()
-    for r in rows:
-        existing = storage.query_one(
-            """
-            SELECT id FROM monthly_deductions
-            WHERE employee_id = ? AND work_date = ? AND category = 'late_fine'
-            """,
-            (r["employee_id"], r["work_date"]),
-        )
-        if not existing:
-            reason = f"Late arrival on {r['work_date']}" + (f" ({r['note']})" if r.get("note") else "")
-            storage.execute(
+    with storage.transaction():
+        for r in rows:
+            existing = storage.query_one(
                 """
-                INSERT INTO monthly_deductions (employee_id, period, work_date, category, amount, reason, status, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, 'late_fine', ?, ?, 'active', ?, ?, ?)
+                SELECT id FROM monthly_deductions
+                WHERE employee_id = ? AND work_date = ? AND category = 'late_fine'
                 """,
-                (r["employee_id"], period, r["work_date"], float(r["late_fine"]), reason, actor or "system_sync", now, now),
+                (r["employee_id"], r["work_date"]),
             )
-            synced_count += 1
+            if not existing:
+                reason = f"Late arrival on {r['work_date']}" + (f" ({r['note']})" if r.get("note") else "")
+                storage.execute_tx(
+                    """
+                    INSERT INTO monthly_deductions (employee_id, period, work_date, category, amount, reason, status, created_by, created_at, updated_at)
+                    VALUES (?, ?, ?, 'late_fine', ?, ?, 'active', ?, ?, ?)
+                    """,
+                    (r["employee_id"], period, r["work_date"], float(r["late_fine"]), reason, actor or "system_sync", now, now),
+                )
+                synced_count += 1
     return synced_count

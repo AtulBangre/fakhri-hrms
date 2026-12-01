@@ -146,14 +146,16 @@ def approve_loan(
 
     now = utcnow_iso()
     disbursed_date = disbursed_on or now[:10]
-    storage.execute(
+    cur = storage.execute(
         """
         UPDATE employee_loans
         SET status = 'active', disbursed_on = ?, updated_at = ?
-        WHERE id = ?
+        WHERE id = ? AND status = 'requested'
         """,
         (disbursed_date, now, loan_id),
     )
+    if cur.rowcount == 0:
+        raise employees_service.ValidationError("Loan is no longer pending approval.")
     storage.audit(
         actor=actor,
         action="approve_loan",
@@ -178,14 +180,16 @@ def reject_loan(
         raise employees_service.ValidationError(f"Loan is already {loan['status']}.")
 
     now = utcnow_iso()
-    storage.execute(
+    cur = storage.execute(
         """
         UPDATE employee_loans
         SET status = 'rejected', updated_at = ?
-        WHERE id = ?
+        WHERE id = ? AND status = 'requested'
         """,
         (now, loan_id),
     )
+    if cur.rowcount == 0:
+        raise employees_service.ValidationError("Loan is no longer pending approval.")
     storage.audit(
         actor=actor,
         action="reject_loan",
@@ -288,35 +292,35 @@ def record_repayment(
     actor: str | None = None,
 ) -> None:
     """Record an EMI repayment and adjust remaining balance."""
-    loan = storage.query_one("SELECT * FROM employee_loans WHERE id = ?", (loan_id,))
-    if not loan:
-        raise ValueError(f"Loan #{loan_id} not found.")
-
     amount = round(float(amount), 2)
     if amount <= 0:
         return
 
     now = utcnow_iso()
-    storage.execute(
-        """
-        INSERT INTO loan_repayments (loan_id, payroll_run_id, payslip_id, amount, period, repaid_at, note)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (loan_id, payroll_run_id, payslip_id, amount, period, now, note or None),
-    )
+    with storage.transaction():
+        loan = storage.query_one("SELECT * FROM employee_loans WHERE id = ?", (loan_id,))
+        if not loan:
+            raise ValueError(f"Loan #{loan_id} not found.")
+        storage.execute_tx(
+            """
+            INSERT INTO loan_repayments (loan_id, payroll_run_id, payslip_id, amount, period, repaid_at, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (loan_id, payroll_run_id, payslip_id, amount, period, now, note or None),
+        )
 
-    new_total_repaid = round(loan["total_repaid"] + amount, 2)
-    new_remaining = max(0.0, round(loan["remaining_balance"] - amount, 2))
-    new_status = "closed" if new_remaining <= 0.0 else loan["status"]
+        new_total_repaid = round(loan["total_repaid"] + amount, 2)
+        new_remaining = max(0.0, round(loan["remaining_balance"] - amount, 2))
+        new_status = "closed" if new_remaining <= 0.0 else loan["status"]
 
-    storage.execute(
-        """
-        UPDATE employee_loans
-        SET total_repaid = ?, remaining_balance = ?, status = ?, updated_at = ?
-        WHERE id = ?
-        """,
-        (new_total_repaid, new_remaining, new_status, now, loan_id),
-    )
+        storage.execute_tx(
+            """
+            UPDATE employee_loans
+            SET total_repaid = ?, remaining_balance = ?, status = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_total_repaid, new_remaining, new_status, now, loan_id),
+        )
     storage.audit(
         actor=actor,
         action="record_loan_repayment",
@@ -328,6 +332,11 @@ def record_repayment(
 
 def close_loan(storage: Storage, loan_id: int, *, actor: str | None = None, reason: str | None = None) -> None:
     """Manually close or settle a loan."""
+    loan = get_loan(storage, loan_id)
+    if not loan:
+        raise employees_service.ValidationError("Loan not found.")
+    if loan["status"] == "rejected":
+        raise employees_service.ValidationError("Rejected loans cannot be closed.")
     now = utcnow_iso()
     storage.execute(
         "UPDATE employee_loans SET status = 'closed', remaining_balance = 0, updated_at = ? WHERE id = ?",

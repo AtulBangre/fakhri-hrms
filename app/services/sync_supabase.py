@@ -215,19 +215,23 @@ def sync_database(
                 existing_pg_cols = {r[0] for r in pg_cur.fetchall()}
                 for c in cols_info:
                     if c["name"] not in existing_pg_cols:
+                        pg_cur.execute("SAVEPOINT sp_sync")
                         try:
                             pg_cur.execute(
                                 f'ALTER TABLE "{tbl}" ADD COLUMN IF NOT EXISTS "{c["name"]}" {map_type(c["type"])}'
                             )
+                            pg_cur.execute("RELEASE SAVEPOINT sp_sync")
                         except Exception:
-                            pass
+                            pg_cur.execute("ROLLBACK TO SAVEPOINT sp_sync")
 
                 count = int(signature[0] or 0)
                 if count == 0:
+                    pg_cur.execute("SAVEPOINT sp_sync")
                     try:
                         pg_cur.execute(f'TRUNCATE TABLE "{tbl}" CASCADE')
+                        pg_cur.execute("RELEASE SAVEPOINT sp_sync")
                     except Exception:
-                        pass
+                        pg_cur.execute("ROLLBACK TO SAVEPOINT sp_sync")
                     results[tbl] = 0
                     new_marks[tbl] = {"sig": signature}
                     continue
@@ -247,10 +251,12 @@ def sync_database(
                     pk_raw = pks[0].strip('"')
                     local_ids = tuple(r[0] for r in s_cur.execute(f'SELECT "{pk_raw}" FROM "{tbl}"'))
                     if local_ids:
+                        pg_cur.execute("SAVEPOINT sp_sync")
                         try:
                             pg_cur.execute(f'DELETE FROM "{tbl}" WHERE "{pk_raw}" NOT IN %s', (local_ids,))
+                            pg_cur.execute("RELEASE SAVEPOINT sp_sync")
                         except Exception:
-                            pass
+                            pg_cur.execute("ROLLBACK TO SAVEPOINT sp_sync")
 
                 cols_escaped = ", ".join(f'"{c}"' for c in col_names)
                 placeholders = ", ".join(["%s"] * len(col_names))

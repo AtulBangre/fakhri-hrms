@@ -1198,7 +1198,7 @@ def send_one(storage: Storage, settings: Settings, notification: dict[str, Any])
         )
         logger.info("notification #%s sent (%s) — %s", notification["id"], channel, receipt)
         return {"ok": True, "receipt": receipt}
-    except (SendError, ValueError, OSError) as exc:
+    except Exception as exc:
         final = attempts >= len(RETRY_BACKOFF_MINUTES) + 1
         retry_at = None if final else (
             datetime.now(timezone.utc) + timedelta(minutes=RETRY_BACKOFF_MINUTES[attempts - 1])

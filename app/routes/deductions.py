@@ -182,5 +182,8 @@ def sync_fines(
     period: str = Form(...),
 ):
     verify_form_csrf(user, csrf)
-    count = deductions_service.sync_attendance_fines(storage, period, actor=user.username)
+    try:
+        count = deductions_service.sync_attendance_fines(storage, period, actor=user.username)
+    except (ValueError, employees_service.ValidationError) as exc:
+        return redirect(f"/deductions?period={period}", err=str(exc))
     return redirect(f"/deductions?period={period}", ok=f"Synced {count} attendance fine(s) into deductions ledger.")

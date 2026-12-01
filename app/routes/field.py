@@ -65,7 +65,10 @@ def toggle_location(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
-    row = field_service.toggle_location(storage, location_id, actor=user.username)
+    try:
+        row = field_service.toggle_location(storage, location_id, actor=user.username)
+    except ValueError as exc:
+        return redirect("/locations", err=str(exc))
     return redirect("/locations", ok="Location enabled." if row["active"] else "Location disabled.")
 
 

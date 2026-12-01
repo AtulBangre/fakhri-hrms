@@ -313,15 +313,23 @@ def confirm_tds(
 
 # ------------------------------------------------------------------ gross pay
 def annual_gross_for(storage: Storage, settings: Settings, employee_id: int, fy: str) -> float:
-    """Earned gross across the FY's payslips; falls back to the salary record × 12."""
+    """Actual earned gross for months with payslips + projected monthly gross for remaining FY months."""
     months = fy_months(fy)
-    row = storage.query_one(
-        "SELECT COALESCE(SUM(earned_gross), 0) AS total, COUNT(*) AS n FROM payslips "
+    slips = storage.query(
+        "SELECT period, earned_gross FROM payslips "
         "WHERE employee_id = ? AND period BETWEEN ? AND ?",
         (employee_id, months[0], months[-1]),
-    ) or {}
-    if row.get("n"):
-        return round(float(row["total"]), 2)
+    )
+    if slips:
+        by_period = {r["period"]: float(r["earned_gross"] or 0) for r in slips}
+        total = 0.0
+        for m in months:
+            if m in by_period:
+                total += by_period[m]
+            else:
+                sal = payroll.salary_for_period(storage, employee_id, m)
+                total += float(sal.get("monthly_gross") or 0)
+        return round(total, 2)
 
     employee = employees_service.get_employee(storage, employee_id)
     if not employee:
@@ -356,9 +364,9 @@ def project(
     declared = declarations if declarations is not None else declared_totals(storage, employee["id"], fy)
 
     gross = annual_gross_for(storage, settings, employee["id"], fy)
-    basic = float(profile.get("basic_annual") or gross * 0.50)
-    hra_received = float(profile.get("hra_annual") or gross * 0.20)
-    rent = float(profile.get("annual_rent") or 0)
+    basic = float(profile["basic_annual"]) if profile.get("basic_annual") is not None else gross * 0.50
+    hra_received = float(profile["hra_annual"]) if profile.get("hra_annual") is not None else gross * 0.20
+    rent = max(0.0, float(profile.get("annual_rent") or 0))
     metro = bool(profile.get("metro"))
 
     steps: list[dict[str, Any]] = []

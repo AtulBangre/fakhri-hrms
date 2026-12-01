@@ -402,6 +402,11 @@
           credentials: "same-origin",
           redirect: "follow"
         }).then(function (response) {
+          if (!response.ok) {
+            captureBtn.disabled = false;
+            setStatus("Upload failed (HTTP " + response.status + ") — try again.", "error");
+            return;
+          }
           // The endpoint answers with a 303 back to the employee page.
           window.location.href = response.url || options.endpoint;
         }).catch(function () {
