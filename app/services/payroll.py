@@ -320,11 +320,9 @@ def compute_slip(storage: Storage, settings: Settings, employee: dict[str, Any],
             """
             SELECT COUNT(*) AS count
             FROM payslips p
-            JOIN payroll_runs r ON r.id = p.run_id
             WHERE p.employee_id = ?
               AND p.retention_amount > 0
               AND p.period < ?
-              AND r.status IN ('finalized', 'paid')
               AND p.status != 'on_hold'
             """,
             (employee["id"], period),

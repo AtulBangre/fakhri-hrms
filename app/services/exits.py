@@ -315,9 +315,7 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
         """
         SELECT MAX(p.period) AS p
         FROM payslips p
-        JOIN payroll_runs r ON r.id = p.run_id
         WHERE p.employee_id = ?
-          AND r.status IN ('finalized', 'paid')
           AND p.status != 'on_hold'
         """,
         (employee["id"],),
