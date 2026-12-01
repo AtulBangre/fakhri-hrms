@@ -227,11 +227,22 @@ def departments(storage: Storage) -> list[str]:
 
 
 def stats(storage: Storage) -> dict[str, Any]:
-    total = int(storage.scalar("SELECT COUNT(*) AS n FROM employees"))
-    active = int(storage.scalar("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'"))
-    remote = int(storage.scalar("SELECT COUNT(*) AS n FROM employees WHERE status = 'active' AND remote_work_enabled = 1"))
-    enrolled = int(storage.scalar("SELECT COUNT(*) AS n FROM employees WHERE face_id IS NOT NULL"))
-    payroll = float(storage.scalar("SELECT COALESCE(SUM(monthly_gross),0) AS n FROM employees WHERE status = 'active'"))
+    row = storage.query_one(
+        """
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS active,
+            COALESCE(SUM(CASE WHEN status = 'active' AND remote_work_enabled = 1 THEN 1 ELSE 0 END), 0) AS remote_work,
+            COALESCE(SUM(CASE WHEN face_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS face_enrolled,
+            COALESCE(SUM(CASE WHEN status = 'active' THEN monthly_gross ELSE 0 END), 0) AS monthly_payroll
+        FROM employees
+        """
+    ) or {}
+    total = int(row.get("total") or 0)
+    active = int(row.get("active") or 0)
+    remote = int(row.get("remote_work") or 0)
+    enrolled = int(row.get("face_enrolled") or 0)
+    payroll = float(row.get("monthly_payroll") or 0)
     return {
         "total": total,
         "active": active,

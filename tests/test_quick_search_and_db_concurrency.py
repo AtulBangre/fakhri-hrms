@@ -94,3 +94,135 @@ def test_leave_bulk_approve_and_reject(hr_client, storage):
     )
     assert r_rej.status_code == 303
     assert storage.query_one("SELECT status FROM leave_requests WHERE id = ?", (l2,))["status"] == "rejected"
+
+
+def test_batch_leave_balances_match_single(storage, settings):
+    from app.services import leave as leave_svc
+
+    e1 = emp_svc.create_employee(storage, {"code": "BL01", "name": "Batch Leave 1", "joined_on": "2025-01-01"})
+    e2 = emp_svc.create_employee(storage, {"code": "BL02", "name": "Batch Leave 2", "joined_on": "2025-06-01"})
+    storage.execute(
+        "INSERT INTO leave_requests (employee_id, leave_type, from_date, to_date, days, reason, status, created_at) "
+        "VALUES (?, 'paid', '2026-02-02', '2026-02-03', 2, 'Trip', 'approved', '2026-02-01T10:00:00+00:00')",
+        (e1,),
+    )
+    people = emp_svc.list_employees(storage, limit=50)
+    batched = {row["employee"]["id"]: row for row in leave_svc.balances_for_employees(storage, settings, people)}
+    for p in people:
+        single = leave_svc.balance(storage, settings, p["id"])
+        assert batched[p["id"]]["used_pl"] == single["used_pl"]
+        assert batched[p["id"]]["accrued"] == single["accrued"]
+        assert batched[p["id"]]["total_available"] == single["total_available"]
+
+
+def test_dashboard_and_scalar_returning(hr_client, storage, settings):
+    from app.services import attendance as att_svc
+
+    new_id = storage.scalar(
+        "INSERT INTO employees (code, name, department, monthly_gross, created_at, updated_at) "
+        "VALUES ('RET01', 'Returning Test', 'Ops', 30000, '2026-01-01', '2026-01-01') RETURNING id"
+    )
+    assert isinstance(new_id, int) and new_id > 0
+
+    board_full = att_svc.dashboard(storage, settings)
+    assert len(board_full["trend"]) == 7
+
+    board_fast = att_svc.dashboard(storage, settings, include_trend=False)
+    assert board_fast["trend"] == []
+    assert board_fast["counts"]["total"] == board_full["counts"]["total"]
+
+    res_dash = hr_client.get("/dashboard")
+    assert res_dash.status_code == 200
+    assert 'class="bar-col"' in res_dash.text
+
+    res_live = hr_client.get("/api/dashboard/live-scans")
+    assert res_live.status_code == 200
+    assert "counts" in res_live.json()
+
+
+def test_batch_leave_balances_fixed_carry_forward_and_exports(storage, settings):
+    from app.services import leave as leave_svc
+
+    storage.set_setting("pl_policy_mode", "fixed")
+    storage.set_setting("leave_carry_forward", "yes")
+    storage.set_setting("leave_max_carry_forward", "4")
+
+    e1 = emp_svc.create_employee(storage, {"code": "BCF1", "name": "Fixed CF 1", "joined_on": "2024-01-01"})
+    e2 = emp_svc.create_employee(storage, {"code": "BCF2", "name": "Fixed CF 2", "joined_on": "2026-06-01"})
+    storage.execute(
+        "INSERT INTO leave_requests (employee_id, leave_type, from_date, to_date, days, reason, status, created_at) "
+        "VALUES (?, 'paid', '2025-05-05', '2025-05-06', 2, 'Prev year', 'approved', '2025-05-01T10:00:00+00:00')",
+        (e1,),
+    )
+
+    people = emp_svc.list_employees(storage, limit=50)
+    batched = {row["employee"]["id"]: row for row in leave_svc.balances_for_employees(storage, settings, people)}
+    for p in people:
+        single = leave_svc.balance(storage, settings, p["id"])
+        assert batched[p["id"]]["carried_forward"] == single["carried_forward"]
+        assert batched[p["id"]]["accrued"] == single["accrued"]
+        assert batched[p["id"]]["total_available"] == single["total_available"]
+
+    csv_text = leave_svc.export_balances_csv(storage, settings)
+    assert "BCF1" in csv_text and "BCF2" in csv_text
+    xlsx_bytes = leave_svc.export_balances_xlsx(storage, settings)
+    assert xlsx_bytes[:2] == b"PK"
+
+
+def test_employees_stats_single_query_and_empty(storage):
+    empty = emp_svc.stats(storage)
+    assert empty == {
+        "total": 0,
+        "active": 0,
+        "inactive": 0,
+        "remote_work": 0,
+        "face_enrolled": 0,
+        "missing_face": 0,
+        "monthly_payroll": 0.0,
+    }
+
+    e1 = emp_svc.create_employee(
+        storage,
+        {"code": "ST01", "name": "Stats Active", "monthly_gross": 40000, "remote_work_enabled": 1},
+    )
+    e2 = emp_svc.create_employee(
+        storage,
+        {"code": "ST02", "name": "Stats Inactive", "monthly_gross": 25000, "status": "inactive"},
+    )
+    storage.execute("UPDATE employees SET face_id = 'face-st01' WHERE id = ?", (e1,))
+    assert e2 > 0
+
+    s = emp_svc.stats(storage)
+    assert s["total"] == 2
+    assert s["active"] == 1
+    assert s["inactive"] == 1
+    assert s["remote_work"] == 1
+    assert s["face_enrolled"] == 1
+    assert s["missing_face"] == 0
+    assert s["monthly_payroll"] == 40000.0
+
+
+def test_retention_fund_analytics_batched(storage):
+    from app.services import payroll as payroll_svc
+
+    empty = payroll_svc.retention_fund_analytics(storage)
+    assert empty["total_enrolled"] == 0
+    assert empty["records"] == []
+
+    emp_id = emp_svc.create_employee(
+        storage,
+        {
+            "code": "RT01",
+            "name": "Retention Person",
+            "monthly_gross": 50000,
+            "retention_enabled": 1,
+            "retention_percent": 20,
+            "retention_months": 3,
+        },
+    )
+    res = payroll_svc.retention_fund_analytics(storage)
+    assert res["total_enrolled"] == 1
+    assert res["active_plans_count"] == 1
+    assert res["records"][0]["employee_id"] == emp_id
+    assert res["records"][0]["monthly_deduct"] == 10000.0
+    assert res["records"][0]["upcoming_held"] == 30000.0

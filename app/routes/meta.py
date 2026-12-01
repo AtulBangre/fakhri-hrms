@@ -208,8 +208,10 @@ def quick_search(
     user = get_session(request)
     if user is None:
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    if not user.is_hr:
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
     term = (q or "").strip()
-    if not user.is_hr or len(term) < 1:
+    if len(term) < 1:
         return JSONResponse({"employees": []})
     like = f"%{term}%"
     rows = storage.query(

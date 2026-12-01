@@ -614,6 +614,7 @@ def list_leave(
     *,
     employee_id: int | None = None,
     status: str | None = None,
+    statuses: tuple[str, ...] | None = None,
     period: str | None = None,
     leave_type: str | None = None,
     limit: int = 300,
@@ -623,7 +624,10 @@ def list_leave(
     if employee_id:
         clauses.append("l.employee_id = ?")
         params.append(employee_id)
-    if status and status != "all":
+    if statuses:
+        clauses.append(f"l.status IN ({','.join('?' for _ in statuses)})")
+        params.extend(statuses)
+    elif status and status != "all":
         clauses.append("l.status = ?")
         params.append(status)
     if leave_type and leave_type != "all":
@@ -684,8 +688,7 @@ def list_leave(
 
 
 def pending_requests(storage: Storage, *, limit: int = 50) -> list[dict[str, Any]]:
-    rows = list_leave(storage, limit=limit * 2)
-    return [r for r in rows if r["status"] in ("pending", "pending_manager")][:limit]
+    return list_leave(storage, statuses=PENDING_STATUSES, limit=limit)
 
 
 def count_pending(storage: Storage) -> int:
@@ -764,23 +767,56 @@ def check_request_balance(storage: Storage, settings: Settings, employee_id: int
                            ignore_pending_id=ignore_pending_id, cycle_on=seg_start)
 
 
-def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: date | None = None,
-            cycle_on: date | None = None) -> dict[str, Any]:
-    """Accrued vs taken leave, counted from the joining date.
+def _bucket_days_from_rows(
+    storage: Storage,
+    leave_rows: list[dict[str, Any]],
+    leave_types: str | tuple[str, ...],
+    statuses: tuple[str, ...],
+    start: date,
+    end: date,
+) -> float:
+    types = (leave_types,) if isinstance(leave_types, str) else tuple(leave_types)
+    start_iso, end_iso = start.isoformat(), end.isoformat()
+    total = 0.0
+    for row in leave_rows:
+        if row["leave_type"] in types and row["status"] in statuses:
+            if row["from_date"] <= end_iso and row["to_date"] >= start_iso:
+                total += _days_in_window(storage, row, start, end)
+    return round(total, 2)
 
-    ``as_of`` drives paid-leave accrual (months earned so far). ``cycle_on`` picks the
-    leave year whose sick / casual / fixed paid quotas are reported: by default the
-    year of ``as_of``; a request for next year's dates passes a date in next year.
-    Used and pending days are counted by the days that fall inside that year, so a
-    leave crossing the year-end is charged to both years correctly.
-    """
+
+def _compute_balance_from_rows(
+    storage: Storage,
+    settings: Settings,
+    employee: dict[str, Any],
+    leave_rows: list[dict[str, Any]],
+    lop_att_by_month: dict[str, float],
+    *,
+    as_of: date | None = None,
+    cycle_on: date | None = None,
+    policy_cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     from datetime import timedelta
-    employee = employees_service.require_employee(storage, employee_id)
+    import calendar
+
     as_of = as_of or orgtime.today(settings)
-    pl_policy_mode = storage.get_setting("pl_policy_mode", "accrual")
-    carry_forward_enabled = storage.get_setting("leave_carry_forward", "no") == "yes"
-    cycle_type = storage.get_setting("leave_carry_forward_cycle", "financial_year")
-    max_carry_forward = storage.get_float("leave_max_carry_forward", 0.0)
+    if policy_cfg is None:
+        policy_cfg = {
+            "pl_policy_mode": storage.get_setting("pl_policy_mode", "accrual"),
+            "carry_forward_enabled": storage.get_setting("leave_carry_forward", "no") == "yes",
+            "cycle_type": storage.get_setting("leave_carry_forward_cycle", "financial_year"),
+            "max_carry_forward": storage.get_float("leave_max_carry_forward", 0.0),
+            "pl_annual_quota": storage.get_float("pl_annual_quota", 6.0),
+            "pl_accrual_per_month": storage.get_float("pl_accrual_per_month", 1.5),
+            "pl_lop_threshold_days": storage.get_int("pl_lop_threshold_days", 15),
+            "sl_annual_quota": storage.get_float("sl_annual_quota", 6.0),
+            "cl_annual_quota": storage.get_float("cl_annual_quota", 6.0),
+        }
+
+    pl_policy_mode = policy_cfg["pl_policy_mode"]
+    carry_forward_enabled = policy_cfg["carry_forward_enabled"]
+    cycle_type = policy_cfg["cycle_type"]
+    max_carry_forward = policy_cfg["max_carry_forward"]
 
     cycle_start, cycle_end = orgtime.leave_cycle_bounds(cycle_on or as_of, cycle_type)
 
@@ -794,7 +830,6 @@ def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: da
         months = 0
     else:
         months = (as_of.year - joined.year) * 12 + (as_of.month - joined.month)
-        import calendar
         max_day = calendar.monthrange(as_of.year, as_of.month)[1]
         effective_join_day = min(joined.day, max_day)
         if as_of.day >= effective_join_day:
@@ -802,100 +837,72 @@ def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: da
 
     carried_forward = 0.0
     if pl_policy_mode == "fixed":
-        annual_pl = float(custom_pl) if custom_pl is not None and str(custom_pl).strip() != "" else storage.get_float("pl_annual_quota", 6.0)
-        # Check carry-forward from previous cycle if enabled
+        annual_pl = float(custom_pl) if custom_pl is not None and str(custom_pl).strip() != "" else policy_cfg["pl_annual_quota"]
         if carry_forward_enabled and joined < cycle_start:
             prev_end = cycle_start - timedelta(days=1)
             prev_start, _ = orgtime.leave_cycle_bounds(prev_end, cycle_type)
-            prev_used = _bucket_days(storage, employee_id, "paid", ("approved",), prev_start, prev_end)
+            prev_used = _bucket_days_from_rows(storage, leave_rows, "paid", ("approved",), prev_start, prev_end)
             unused_prev = max(round(annual_pl - prev_used, 2), 0.0)
             carried_forward = min(unused_prev, max_carry_forward) if max_carry_forward > 0 else unused_prev
 
         accrued = round(annual_pl + carried_forward, 2)
         accrual = round(annual_pl / 12.0, 2)
-        used_pl = _bucket_days(storage, employee_id, "paid", ("approved",), cycle_start, cycle_end)
-        pending_pl = _bucket_days(storage, employee_id, "paid", PENDING_STATUSES, cycle_start, cycle_end)
+        used_pl = _bucket_days_from_rows(storage, leave_rows, "paid", ("approved",), cycle_start, cycle_end)
+        pending_pl = _bucket_days_from_rows(storage, leave_rows, "paid", PENDING_STATUSES, cycle_start, cycle_end)
     else:
-        accrual = float(custom_pl) if custom_pl is not None and str(custom_pl).strip() != "" else storage.get_float("pl_accrual_per_month", 1.5)
+        accrual = float(custom_pl) if custom_pl is not None and str(custom_pl).strip() != "" else policy_cfg["pl_accrual_per_month"]
         annual_pl = round(accrual * 12.0, 1)
 
-        # B23 / N9: no accrual for months with many LOP days. Approved unpaid leave is stamped on
-        # attendance as status 'leave' + leave_type 'unpaid', so one query counts both kinds,
-        # combined per month (a month with 8 absences and 8 unpaid days counts as 16).
-        threshold = storage.get_int("pl_lop_threshold_days", 15)
+        threshold = policy_cfg["pl_lop_threshold_days"]
         reduced_months = 0
         if threshold > 0:
-            # stamped LOP days per month (absences + approved unpaid leave on attendance) ...
+            joined_iso = joined.isoformat()
+            as_of_iso = as_of.isoformat()
+            joined_ym = joined_iso[:7]
+            as_of_ym = as_of_iso[:7]
             per_month: dict[str, float] = {
-                row["m"]: float(row["n"]) for row in storage.query(
-                    """
-                    SELECT strftime('%Y-%m', work_date) AS m, COUNT(*) AS n FROM attendance
-                    WHERE employee_id = ? AND work_date >= ? AND work_date <= ?
-                      AND (status = 'absent' OR (status = 'leave' AND leave_type = 'unpaid'))
-                    GROUP BY m
-                    """,
-                    (employee_id, joined.isoformat(), as_of.isoformat()),
-                )
+                m: float(cnt) for m, cnt in lop_att_by_month.items() if joined_ym <= m <= as_of_ym
             }
-            # ... and approved unpaid requests with no attendance stamped (imported / legacy rows).
-            # The larger figure per month wins, so stamped leave is never counted twice.
-            for row in storage.query(
-                """
-                SELECT strftime('%Y-%m', from_date) AS m, SUM(days) AS n FROM leave_requests
-                WHERE employee_id = ? AND status = 'approved' AND leave_type = 'unpaid'
-                  AND from_date >= ? AND from_date <= ?
-                GROUP BY m
-                """,
-                (employee_id, joined.isoformat(), as_of.isoformat()),
-            ):
-                per_month[row["m"]] = max(per_month.get(row["m"], 0.0), float(row["n"] or 0))
+            for row in leave_rows:
+                if row["status"] == "approved" and row["leave_type"] == "unpaid":
+                    fd = row["from_date"]
+                    if joined_iso <= fd <= as_of_iso:
+                        m = fd[:7]
+                        per_month[m] = max(per_month.get(m, 0.0), float(row["days"] or 0))
             reduced_months = sum(1 for days in per_month.values() if days >= threshold)
         effective_months = max(0, months - reduced_months)
 
         accrued = round(effective_months * accrual, 2)
-        used_pl = float(
-            storage.scalar(
-                "SELECT COALESCE(SUM(days),0) FROM leave_requests "
-                "WHERE employee_id = ? AND status = 'approved' AND leave_type = 'paid'",
-                (employee_id,),
-            ) or 0
+        used_pl = round(
+            sum(float(r["days"] or 0) for r in leave_rows if r["status"] == "approved" and r["leave_type"] == "paid"),
+            2,
         )
-        pending_pl = float(
-            storage.scalar(
-                "SELECT COALESCE(SUM(days),0) FROM leave_requests "
-                "WHERE employee_id = ? AND status IN ('pending','pending_manager') AND leave_type = 'paid'",
-                (employee_id,),
-            ) or 0
+        pending_pl = round(
+            sum(float(r["days"] or 0) for r in leave_rows if r["status"] in PENDING_STATUSES and r["leave_type"] == "paid"),
+            2,
         )
 
-    # Annual quotas (Sick Leave & Casual Leave) reset each cycle
-    pending_sl = _bucket_days(storage, employee_id, "sick", PENDING_STATUSES, cycle_start, cycle_end)
-    pending_cl = _bucket_days(storage, employee_id, "casual", PENDING_STATUSES, cycle_start, cycle_end)
-    used_sl = _bucket_days(storage, employee_id, "sick", ("approved",), cycle_start, cycle_end)
-    used_cl = _bucket_days(storage, employee_id, "casual", ("approved",), cycle_start, cycle_end)
+    pending_sl = _bucket_days_from_rows(storage, leave_rows, "sick", PENDING_STATUSES, cycle_start, cycle_end)
+    pending_cl = _bucket_days_from_rows(storage, leave_rows, "casual", PENDING_STATUSES, cycle_start, cycle_end)
+    used_sl = _bucket_days_from_rows(storage, leave_rows, "sick", ("approved",), cycle_start, cycle_end)
+    used_cl = _bucket_days_from_rows(storage, leave_rows, "casual", ("approved",), cycle_start, cycle_end)
 
     used_paid = round(used_pl + used_sl + used_cl, 2)
     pending_paid = round(pending_pl + pending_sl + pending_cl, 2)
 
-    used_unpaid = float(
-        storage.scalar(
-            "SELECT COALESCE(SUM(days),0) AS n FROM leave_requests "
-            "WHERE employee_id = ? AND status = 'approved' AND leave_type = 'unpaid'",
-            (employee_id,),
-        )
+    used_unpaid = round(
+        sum(float(r["days"] or 0) for r in leave_rows if r["status"] == "approved" and r["leave_type"] == "unpaid"),
+        2,
     )
-    pending = float(
-        storage.scalar(
-            "SELECT COALESCE(SUM(days),0) AS n FROM leave_requests "
-            "WHERE employee_id = ? AND status IN ('pending','pending_manager')",
-            (employee_id,),
-        )
+    pending = round(
+        sum(float(r["days"] or 0) for r in leave_rows if r["status"] in PENDING_STATUSES),
+        2,
     )
     custom_sl = employee.get("custom_sl_quota")
-    annual_sl = float(custom_sl) if custom_sl is not None and str(custom_sl).strip() != "" else storage.get_float("sl_annual_quota", 6.0)
+    annual_sl = float(custom_sl) if custom_sl is not None and str(custom_sl).strip() != "" else policy_cfg["sl_annual_quota"]
 
     custom_cl = employee.get("custom_cl_quota")
-    annual_cl = float(custom_cl) if custom_cl is not None and str(custom_cl).strip() != "" else storage.get_float("cl_annual_quota", 6.0)
+    annual_cl = float(custom_cl) if custom_cl is not None and str(custom_cl).strip() != "" else policy_cfg["cl_annual_quota"]
 
     pl_available = max(round(accrued - used_pl - pending_pl, 1), 0.0)
     sl_available = max(round(annual_sl - used_sl - pending_sl, 1), 0.0)
@@ -985,6 +992,105 @@ def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: da
     }
 
 
+def balances_for_employees(
+    storage: Storage,
+    settings: Settings,
+    employees: list[dict[str, Any]],
+    *,
+    as_of: date | None = None,
+    cycle_on: date | None = None,
+) -> list[dict[str, Any]]:
+    """Batch-compute leave balances for a list of employees in 2 queries instead of O(N) queries."""
+    if not employees:
+        return []
+    as_of = as_of or orgtime.today(settings)
+    policy_cfg = {
+        "pl_policy_mode": storage.get_setting("pl_policy_mode", "accrual"),
+        "carry_forward_enabled": storage.get_setting("leave_carry_forward", "no") == "yes",
+        "cycle_type": storage.get_setting("leave_carry_forward_cycle", "financial_year"),
+        "max_carry_forward": storage.get_float("leave_max_carry_forward", 0.0),
+        "pl_annual_quota": storage.get_float("pl_annual_quota", 6.0),
+        "pl_accrual_per_month": storage.get_float("pl_accrual_per_month", 1.5),
+        "pl_lop_threshold_days": storage.get_int("pl_lop_threshold_days", 15),
+        "sl_annual_quota": storage.get_float("sl_annual_quota", 6.0),
+        "cl_annual_quota": storage.get_float("cl_annual_quota", 6.0),
+    }
+
+    leave_by_emp: dict[int, list[dict[str, Any]]] = {}
+    for row in storage.query(
+        "SELECT id, employee_id, leave_type, from_date, to_date, days, status "
+        "FROM leave_requests WHERE status IN ('approved', 'pending', 'pending_manager')"
+    ):
+        leave_by_emp.setdefault(row["employee_id"], []).append(row)
+
+    lop_by_emp: dict[int, dict[str, float]] = {}
+    if policy_cfg["pl_policy_mode"] != "fixed" and policy_cfg["pl_lop_threshold_days"] > 0:
+        for row in storage.query(
+            """
+            SELECT employee_id, strftime('%Y-%m', work_date) AS m, COUNT(*) AS n
+            FROM attendance
+            WHERE work_date <= ? AND (status = 'absent' OR (status = 'leave' AND leave_type = 'unpaid'))
+            GROUP BY employee_id, m
+            """,
+            (as_of.isoformat(),),
+        ):
+            lop_by_emp.setdefault(row["employee_id"], {})[row["m"]] = float(row["n"] or 0)
+
+    return [
+        {
+            "employee": emp,
+            **_compute_balance_from_rows(
+                storage,
+                settings,
+                emp,
+                leave_by_emp.get(emp["id"], []),
+                lop_by_emp.get(emp["id"], {}),
+                as_of=as_of,
+                cycle_on=cycle_on,
+                policy_cfg=policy_cfg,
+            ),
+        }
+        for emp in employees
+    ]
+
+
+def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: date | None = None,
+            cycle_on: date | None = None) -> dict[str, Any]:
+    """Accrued vs taken leave, counted from the joining date.
+
+    ``as_of`` drives paid-leave accrual (months earned so far). ``cycle_on`` picks the
+    leave year whose sick / casual / fixed paid quotas are reported: by default the
+    year of ``as_of``; a request for next year's dates passes a date in next year.
+    Used and pending days are counted by the days that fall inside that year, so a
+    leave crossing the year-end is charged to both years correctly.
+    """
+    employee = employees_service.require_employee(storage, employee_id)
+    as_of = as_of or orgtime.today(settings)
+    leave_rows = storage.query(
+        "SELECT id, employee_id, leave_type, from_date, to_date, days, status "
+        "FROM leave_requests WHERE employee_id = ? AND status IN ('approved', 'pending', 'pending_manager')",
+        (employee_id,),
+    )
+    lop_att_by_month: dict[str, float] = {}
+    if storage.get_setting("pl_policy_mode", "accrual") != "fixed" and storage.get_int("pl_lop_threshold_days", 15) > 0:
+        joined = orgtime.parse_date(employee["joined_on"]) if employee.get("joined_on") else as_of.replace(day=1)
+        if as_of >= joined:
+            lop_att_by_month = {
+                row["m"]: float(row["n"]) for row in storage.query(
+                    """
+                    SELECT strftime('%Y-%m', work_date) AS m, COUNT(*) AS n FROM attendance
+                    WHERE employee_id = ? AND work_date >= ? AND work_date <= ?
+                      AND (status = 'absent' OR (status = 'leave' AND leave_type = 'unpaid'))
+                    GROUP BY m
+                    """,
+                    (employee_id, joined.isoformat(), as_of.isoformat()),
+                )
+            }
+    return _compute_balance_from_rows(
+        storage, settings, employee, leave_rows, lop_att_by_month, as_of=as_of, cycle_on=cycle_on
+    )
+
+
 def summary_for_period(storage: Storage, period: str) -> list[dict[str, Any]]:
     """Leave taken per employee for a month, split by type (approved only)."""
     start, end = orgtime.month_bounds(period)
@@ -1032,8 +1138,9 @@ def export_balances_xlsx(storage: Storage, settings: Settings) -> bytes:
     ]
 
     rows_data: list[list[Any]] = []
-    for p in people:
-        bal = balance(storage, settings, p["id"])
+    for item in balances_for_employees(storage, settings, people):
+        p = item["employee"]
+        bal = item
         pl_val = p.get("custom_pl_quota") or p.get("custom_pl_accrual")
         sl_val = p.get("custom_sl_quota")
         cl_val = p.get("custom_cl_quota")
@@ -1171,8 +1278,9 @@ def export_balances_csv(storage: Storage, settings: Settings) -> str:
     default_cl = storage.get_float("cl_annual_quota", 6.0)
     header = "Employee Code,Employee Name,Department,PL Quota,SL Quota,CL Quota,Unpaid LOP,Total Available"
     lines = [header]
-    for p in people:
-        bal = balance(storage, settings, p["id"])
+    for item in balances_for_employees(storage, settings, people):
+        p = item["employee"]
+        bal = item
         pl_val = p.get("custom_pl_quota") or p.get("custom_pl_accrual")
         sl_val = p.get("custom_sl_quota")
         cl_val = p.get("custom_cl_quota")

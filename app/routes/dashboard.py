@@ -37,7 +37,7 @@ def dashboard(
         "period": current_period,
         "label": orgtime.month_label(current_period),
         "run": run,
-        "slips": len(payroll.list_slips(storage, current_period)) if run else 0,
+        "slips": int(storage.scalar("SELECT COUNT(*) AS n FROM payslips WHERE run_id = ?", (run["id"],))) if run else 0,
         "estimated_cost": employees_service.stats(storage)["monthly_payroll"],
     }
 

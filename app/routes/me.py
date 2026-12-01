@@ -677,12 +677,17 @@ def my_loans(
             else 100.0
         )
 
+    repayments_by_loan: dict[int, list[dict]] = {}
+    if all_loans:
+        loan_ids = [l["id"] for l in all_loans]
+        placeholders = ",".join("?" for _ in loan_ids)
+        for r in storage.query(
+            f"SELECT * FROM loan_repayments WHERE loan_id IN ({placeholders}) ORDER BY repaid_at DESC",
+            loan_ids,
+        ):
+            repayments_by_loan.setdefault(r["loan_id"], []).append(dict(r))
     for l in all_loans:
-        repayments = storage.query(
-            "SELECT * FROM loan_repayments WHERE loan_id = ? ORDER BY repaid_at DESC",
-            (l["id"],),
-        )
-        l["repayments"] = [dict(r) for r in repayments]
+        l["repayments"] = repayments_by_loan.get(l["id"], [])
 
     return render(
         request,

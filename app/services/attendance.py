@@ -1033,7 +1033,7 @@ def clear_day(storage: Storage, *, employee_id: int, work_date: str, actor: str 
 
 
 # ---------------------------------------------------------------- dashboards
-def dashboard(storage: Storage, settings: Settings, day: date | None = None) -> dict:
+def dashboard(storage: Storage, settings: Settings, day: date | None = None, *, include_trend: bool = True) -> dict:
     day = day or orgtime.today(settings)
     rows = daily_rows(storage, settings, day)
     kind = orgtime.day_kind(storage, day)
@@ -1074,26 +1074,32 @@ def dashboard(storage: Storage, settings: Settings, day: date | None = None) -> 
     counts["attendance_percent"] = round(attended / working * 100, 1) if working else 0.0
 
     trend = []
-    for offset in range(6, -1, -1):
-        past = day.fromordinal(day.toordinal() - offset)
-        past_kind = orgtime.day_kind(storage, past)
-        value = int(
-            storage.scalar(
-                "SELECT COUNT(*) AS n FROM attendance WHERE work_date = ? AND status IN ('present','half_day')",
-                (past.isoformat(),),
+    if include_trend:
+        start_day = day.fromordinal(day.toordinal() - 6)
+        trend_counts = {
+            r["work_date"]: int(r["n"])
+            for r in storage.query(
+                "SELECT work_date, COUNT(*) AS n FROM attendance "
+                "WHERE work_date BETWEEN ? AND ? AND status IN ('present','half_day') "
+                "GROUP BY work_date",
+                (start_day.isoformat(), day.isoformat()),
             )
-        )
-        trend.append(
-            {
-                "day": past.isoformat(),
-                "label": past.strftime("%a"),
-                "value": value,
-                "is_off": past_kind in (orgtime.STATUS_WEEK_OFF, orgtime.STATUS_HOLIDAY),
-            }
-        )
-    peak = max((item["value"] for item in trend), default=0) or 1
-    for item in trend:
-        item["percent"] = round(item["value"] / peak * 100)
+        }
+        for offset in range(6, -1, -1):
+            past = day.fromordinal(day.toordinal() - offset)
+            past_iso = past.isoformat()
+            past_kind = orgtime.day_kind(storage, past)
+            trend.append(
+                {
+                    "day": past_iso,
+                    "label": past.strftime("%a"),
+                    "value": trend_counts.get(past_iso, 0),
+                    "is_off": past_kind in (orgtime.STATUS_WEEK_OFF, orgtime.STATUS_HOLIDAY),
+                }
+            )
+        peak = max((item["value"] for item in trend), default=0) or 1
+        for item in trend:
+            item["percent"] = round(item["value"] / peak * 100)
 
     return {
         "day": day,

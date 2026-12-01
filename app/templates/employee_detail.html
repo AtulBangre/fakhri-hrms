@@ -41,9 +41,9 @@
 </div>
 
 {% set _has_salary = (employee.monthly_gross or 0) > 0 %}
-{% set _has_face = bool(employee.face_id) %}
-{% set _has_portal = bool(ess_user) %}
-{% set _has_bank = bool(employee.bank_name) %}
+{% set _has_face = employee.face_id is not none and employee.face_id != '' %}
+{% set _has_portal = ess_user is defined and ess_user %}
+{% set _has_bank = employee.bank_name is not none and employee.bank_name != '' %}
 {% if employee.status == 'active' and not (_has_salary and _has_face and _has_portal and _has_bank) %}
   <div class="card mb-3" style="padding:.7rem 1rem;display:flex;flex-wrap:wrap;align-items:center;gap:.55rem .85rem;background:var(--bg)">
     <span class="small muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.04em">Setup checklist:</span>

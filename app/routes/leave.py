@@ -159,10 +159,7 @@ def list_page(
         storage, period=period, employee_id=employee_id, leave_type=leave_type, status=status
     )
     people = employees_service.list_employees(storage, limit=500)
-    balances = [
-        {"employee": person, **leave_service.balance(storage, settings, person["id"])}
-        for person in people
-    ]
+    balances = leave_service.balances_for_employees(storage, settings, people)
     balances.sort(key=lambda item: item["balance"])
 
     pl_policy_mode = storage.get_setting("pl_policy_mode", "accrual")

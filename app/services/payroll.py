@@ -45,12 +45,21 @@ RUN_STATUSES = ("draft", "finalized", "paid")
 
 # --------------------------------------------------------------------- runs
 def list_runs(storage: Storage) -> list[dict[str, Any]]:
-    runs = storage.query("SELECT * FROM payroll_runs ORDER BY period DESC")
+    runs = storage.query(
+        """
+        SELECT r.*, COALESCE(p.slip_count, 0) AS slip_count
+        FROM payroll_runs r
+        LEFT JOIN (
+            SELECT run_id, COUNT(*) AS slip_count
+            FROM payslips
+            GROUP BY run_id
+        ) p ON p.run_id = r.id
+        ORDER BY r.period DESC
+        """
+    )
     for run in runs:
         run["label"] = orgtime.month_label(run["period"])
-        run["slip_count"] = int(
-            storage.scalar("SELECT COUNT(*) AS n FROM payslips WHERE run_id = ?", (run["id"],))
-        )
+        run["slip_count"] = int(run["slip_count"])
     return runs
 
 
@@ -1392,6 +1401,24 @@ def retention_fund_analytics(storage: Storage) -> dict[str, Any]:
         """
     )
 
+    slips_by_emp: dict[int, list[dict[str, Any]]] = {}
+    exit_by_emp: dict[int, dict[str, Any]] = {}
+    if rows:
+        for s in storage.query(
+            """
+            SELECT p.id, p.employee_id, p.period, p.retention_amount, p.retention_month_num, r.status AS run_status
+            FROM payslips p
+            JOIN payroll_runs r ON p.run_id = r.id
+            WHERE p.retention_amount > 0 AND r.status IN ('finalized', 'paid')
+            ORDER BY p.period ASC
+            """
+        ):
+            slips_by_emp.setdefault(s["employee_id"], []).append(s)
+        for ex in storage.query(
+            "SELECT employee_id, status, last_working_day, resignation_date FROM employee_exits ORDER BY id DESC"
+        ):
+            exit_by_emp.setdefault(ex["employee_id"], ex)
+
     records = []
     total_currently_held = 0.0
     total_upcoming_held = 0.0
@@ -1408,25 +1435,13 @@ def retention_fund_analytics(storage: Storage) -> dict[str, Any]:
         monthly_deduct = round(gross * (percent / 100.0), 2)
         target_total = round(monthly_deduct * months_cfg, 2)
 
-        slips = storage.query(
-            """
-            SELECT p.id, p.period, p.retention_amount, p.retention_month_num, r.status AS run_status
-            FROM payslips p
-            JOIN payroll_runs r ON p.run_id = r.id
-            WHERE p.employee_id = ? AND p.retention_amount > 0 AND r.status IN ('finalized', 'paid')
-            ORDER BY p.period ASC
-            """,
-            (emp["id"],),
-        )
+        slips = slips_by_emp.get(emp["id"], [])
 
         held_so_far = round(sum(float(s["retention_amount"]) for s in slips), 2)
         months_completed = len(slips)
 
         # Check exit / F&F status
-        exit_row = storage.query_one(
-            "SELECT status, last_working_day, resignation_date FROM employee_exits WHERE employee_id = ? ORDER BY id DESC LIMIT 1",
-            (emp["id"],),
-        )
+        exit_row = exit_by_emp.get(emp["id"])
         is_exiting = False
         is_settled = False
         lwd = None

@@ -686,6 +686,21 @@ class Storage:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_notifications_status ON notifications(status, created_at)"
             )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_payslips_run_status ON payslips(run_id, status)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_leave_emp_status_from ON leave_requests(employee_id, status, from_date)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_loan_repayments_loan ON loan_repayments(loan_id, repaid_at)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_expenses_status ON expense_claims(status, id)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_employees_status_name ON employees(status, name)"
+            )
             self._ensure_payslip_templates_and_numbers()
             self._sync_default_shift_with_settings()
             self._make_generated_letters_nullable()
@@ -1181,10 +1196,27 @@ class Storage:
                 }
             return self._holidays_cache
 
+    @staticmethod
+    def _is_read_only_sql(sql: str) -> bool:
+        stripped = sql.lstrip()
+        first = stripped.split(None, 1)[0].upper() if stripped else ""
+        if first in ("SELECT", "PRAGMA", "EXPLAIN"):
+            return True
+        if first == "WITH":
+            upper = stripped.upper()
+            return not any(kw in upper for kw in ("INSERT", "UPDATE", "DELETE", "REPLACE"))
+        return False
+
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
-        if self._is_memory or getattr(self._tx_local, "depth", 0) > 0:
+        is_ro = self._is_read_only_sql(sql)
+        if self._is_memory or getattr(self._tx_local, "depth", 0) > 0 or not is_ro:
             with self._lock:
-                return [dict(row) for row in self._conn.execute(sql, tuple(params)).fetchall()]
+                if not is_ro:
+                    self._invalidate(sql)
+                rows = [dict(row) for row in self._conn.execute(sql, tuple(params)).fetchall()]
+                if not is_ro and getattr(self._tx_local, "depth", 0) == 0:
+                    self._conn.commit()
+                return rows
         conn = self._get_read_conn()
         return [dict(row) for row in conn.execute(sql, tuple(params)).fetchall()]
 
@@ -1304,6 +1336,7 @@ class Storage:
 
     def _indian_english_letter_templates(self) -> None:
         rows = self._conn.execute("SELECT slug, subject, body_text FROM letter_templates").fetchall()
+        changed = False
         for row in rows:
             subject, body = row["subject"] or "", row["body_text"] or ""
             new_subject, new_body = subject, body
@@ -1312,6 +1345,9 @@ class Storage:
             if (new_subject, new_body) != (subject, body):
                 self._conn.execute("UPDATE letter_templates SET subject = ?, body_text = ? WHERE slug = ?",
                                    (new_subject, new_body, row["slug"]))
+                changed = True
+        if changed and getattr(self._tx_local, "depth", 0) == 0:
+            self._conn.commit()
 
     def get_setting(self, key: str, default: str = "") -> str:
         with self._lock:
