@@ -872,9 +872,31 @@
     });
   }
 
+  function initSalaryPrivacyToggle() {
+    document.addEventListener("click", function (event) {
+      var btn = event.target.closest("[data-salary-toggle]");
+      if (!btn) return;
+      var scope = btn.closest("[data-salary-scope]") || document;
+      var revealed = btn.getAttribute("aria-pressed") === "true";
+      var next = !revealed;
+      btn.setAttribute("aria-pressed", next ? "true" : "false");
+      btn.setAttribute("aria-label", next ? "Hide salary" : "Show salary");
+      var eyeOpen = $(".eye-open", btn);
+      var eyeClosed = $(".eye-closed", btn);
+      if (eyeOpen) eyeOpen.style.display = next ? "none" : "";
+      if (eyeClosed) eyeClosed.style.display = next ? "" : "none";
+      var label = $(".salary-toggle-label", btn);
+      if (label) label.textContent = next ? "Hide Salary" : "Show Salary";
+      $$("[data-salary-mask]", scope).forEach(function (el) {
+        el.textContent = next ? (el.getAttribute("data-real") || "—") : "₹••••••";
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initDrawer();
     initCommandPalette();
+    initSalaryPrivacyToggle();
     initAlerts();
     initReasonPrompt();
     initConfirm();

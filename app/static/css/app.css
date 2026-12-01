@@ -2545,3 +2545,12 @@ td[data-label="Source"] .chip { white-space: normal; height: auto; padding-block
   border: 1px solid var(--border); border-radius: 4px; background: var(--surface);
   font-family: inherit; font-size: .7rem;
 }
+.salary-eye-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  cursor: pointer; transition: color .15s ease, border-color .15s ease, background .15s ease;
+}
+.salary-eye-btn:hover, .salary-eye-btn[aria-pressed="true"] {
+  color: var(--primary); border-color: var(--primary); background: var(--bg);
+}
