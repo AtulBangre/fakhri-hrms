@@ -40,6 +40,20 @@
   </div>
 </div>
 
+{% set _has_salary = (employee.monthly_gross or 0) > 0 %}
+{% set _has_face = bool(employee.face_id) %}
+{% set _has_portal = bool(ess_user) %}
+{% set _has_bank = bool(employee.bank_name) %}
+{% if employee.status == 'active' and not (_has_salary and _has_face and _has_portal and _has_bank) %}
+  <div class="card mb-3" style="padding:.7rem 1rem;display:flex;flex-wrap:wrap;align-items:center;gap:.55rem .85rem;background:var(--bg)">
+    <span class="small muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.04em">Setup checklist:</span>
+    <span class="chip {{ 'chip-ok' if _has_salary else 'chip-warn' }}">{{ '✓' if _has_salary else '!' }} Salary {{ 'set' if _has_salary else 'pending' }}</span>
+    <span class="chip {{ 'chip-ok' if _has_face else 'chip-warn' }}">{{ '✓' if _has_face else '!' }} Face {{ 'enrolled' if _has_face else 'not enrolled' }}</span>
+    <span class="chip {{ 'chip-ok' if _has_portal else 'chip-warn' }}">{{ '✓' if _has_portal else '!' }} Portal {{ 'active' if _has_portal else 'no login' }}</span>
+    <span class="chip {{ 'chip-ok' if _has_bank else 'chip-muted' }}">{{ '✓' if _has_bank else '•' }} Bank {{ 'added' if _has_bank else 'optional' }}</span>
+  </div>
+{% endif %}
+
 <!-- 360° Profile Tab Navigation -->
 <div class="profile-nav-tabs" role="tablist">
   <button type="button" class="profile-tab-btn active" data-tab="overview" role="tab" aria-selected="true">

@@ -197,3 +197,42 @@ def punch_photo(
     except (UploadError, ValueError):
         return Response(status_code=404)
 
+
+@router.get("/api/quick-search", include_in_schema=False)
+def quick_search(
+    request: Request,
+    q: str = "",
+    storage=Depends(get_storage),
+) -> JSONResponse:
+    """Lightweight search endpoint for the Cmd+K command palette."""
+    user = get_session(request)
+    if user is None:
+        return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    term = (q or "").strip()
+    if not user.is_hr or len(term) < 1:
+        return JSONResponse({"employees": []})
+    like = f"%{term}%"
+    rows = storage.query(
+        """
+        SELECT id, code, name, department, designation, status
+        FROM employees
+        WHERE name LIKE ? OR code LIKE ? OR department LIKE ? OR designation LIKE ?
+        ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, name COLLATE NOCASE
+        LIMIT 8
+        """,
+        (like, like, like, like),
+    )
+    employees = [
+        {
+            "id": r["id"],
+            "code": r["code"],
+            "name": r["name"],
+            "department": r["department"] or "",
+            "designation": r["designation"] or "",
+            "status": r["status"],
+            "url": f"/employees/{r['id']}",
+        }
+        for r in rows
+    ]
+    return JSONResponse({"employees": employees})
+

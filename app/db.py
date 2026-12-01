@@ -628,14 +628,19 @@ class Storage:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.db_path = Path(settings.db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._is_memory = str(settings.db_path) == ":memory:"
+        if not self._is_memory:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._tx_local = threading.local()
+        self._read_local = threading.local()
+        self._read_conns: list[sqlite3.Connection] = []
         #: Read-mostly lookups that calendar code hits once per *day*. Cleared by
         #: any write that touches the table (see ``_invalidate``).
         self._settings_cache: dict[str, str] | None = None
         self._holidays_cache: dict[str, str] | None = None
         self._data_version: int | None = None
-        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(settings.db_path) if self._is_memory else str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
@@ -671,6 +676,15 @@ class Storage:
             )
             self._conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_payslips_number ON payslips(payslip_number) WHERE payslip_number IS NOT NULL"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_payslips_emp_period ON payslips(employee_id, period)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_leave_status_from ON leave_requests(status, from_date)"
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_notifications_status ON notifications(status, created_at)"
             )
             self._ensure_payslip_templates_and_numbers()
             self._sync_default_shift_with_settings()
@@ -1076,8 +1090,29 @@ class Storage:
             self._conn.commit()
 
     # ------------------------------------------------------------- plumbing
+    def _get_read_conn(self) -> sqlite3.Connection:
+        conn = getattr(self._read_local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON;")
+            conn.execute("PRAGMA busy_timeout=10000;")
+            conn.execute("PRAGMA cache_size=-32000;")
+            conn.execute("PRAGMA mmap_size=268435456;")
+            conn.execute("PRAGMA temp_store=MEMORY;")
+            self._read_local.conn = conn
+            with self._lock:
+                self._read_conns.append(conn)
+        return conn
+
     def close(self) -> None:
         with self._lock:
+            for conn in self._read_conns:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            self._read_conns.clear()
             self._conn.close()
 
     @contextmanager
@@ -1089,12 +1124,18 @@ class Storage:
                 storage.execute_tx("...")
         """
         with self._lock:
+            depth = getattr(self._tx_local, "depth", 0)
+            self._tx_local.depth = depth + 1
             try:
                 yield self
-                self._conn.commit()
+                if depth == 0:
+                    self._conn.commit()
             except Exception:
-                self._conn.rollback()
+                if depth == 0:
+                    self._conn.rollback()
                 raise
+            finally:
+                self._tx_local.depth = depth
 
     def _invalidate(self, sql: str) -> None:
         lowered = sql.lower()
@@ -1141,8 +1182,11 @@ class Storage:
             return self._holidays_cache
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
-        with self._lock:
-            return [dict(row) for row in self._conn.execute(sql, tuple(params)).fetchall()]
+        if self._is_memory or getattr(self._tx_local, "depth", 0) > 0:
+            with self._lock:
+                return [dict(row) for row in self._conn.execute(sql, tuple(params)).fetchall()]
+        conn = self._get_read_conn()
+        return [dict(row) for row in conn.execute(sql, tuple(params)).fetchall()]
 
     def query_one(self, sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | None:
         rows = self.query(sql, params)

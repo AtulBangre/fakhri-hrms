@@ -118,6 +118,11 @@
     <div class="topbar-actions">
       {% if user %}
         {% if user.is_hr or user.is_employee %}
+          <button type="button" class="cmd-trigger" id="cmdPaletteBtn" aria-label="Quick search (Ctrl+K)" title="Quick search (Ctrl+K / Cmd+K)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span class="cmd-trigger-text">Quick jump…</span>
+            <kbd class="cmd-kbd">⌘K</kbd>
+          </button>
           <div class="bell-wrap">
             <button class="icon-btn" id="bellBtn" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="inboxPanel">{{ icon('bell') }}<em class="bell-badge hidden" id="bellBadge"></em></button>
             <div class="inbox-panel hidden" id="inboxPanel">
@@ -341,6 +346,22 @@
       });
     })();
   </script>
+{% endif %}
+
+{% if user and (user.is_hr or user.is_employee) %}
+  <dialog id="cmdPaletteDialog" class="cmd-dialog no-print" aria-label="Quick search">
+    <div class="cmd-head">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input type="search" id="cmdPaletteInput" class="cmd-input" placeholder="{{ 'Search pages or employees (name, code, dept)…' if user.is_hr else 'Jump to any page…' }}" autocomplete="off" spellcheck="false">
+      <button type="button" class="cmd-close" id="cmdPaletteClose" aria-label="Close">Esc</button>
+    </div>
+    <div class="cmd-list" id="cmdPaletteList" role="listbox"></div>
+    <div class="cmd-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+      <span><kbd>↵</kbd> Open</span>
+      <span><kbd>Esc</kbd> Close</span>
+    </div>
+  </dialog>
 {% endif %}
 
 <script src="/static/js/pwa.js?v={{ asset_version }}" defer></script>

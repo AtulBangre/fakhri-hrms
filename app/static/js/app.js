@@ -714,8 +714,167 @@
     });
   }
 
+  function initCommandPalette() {
+    var dialog = $("#cmdPaletteDialog");
+    var input = $("#cmdPaletteInput");
+    var list = $("#cmdPaletteList");
+    var btn = $("#cmdPaletteBtn");
+    var closeBtn = $("#cmdPaletteClose");
+    if (!dialog || !input || !list) return;
+
+    var navItems = [];
+    var navRoot = $("aside.sidebar nav.nav") || $("aside.drawer nav.nav");
+    if (navRoot) {
+      var section = "Pages";
+      Array.prototype.slice.call(navRoot.children).forEach(function (el) {
+        if (el.classList.contains("nav-section")) {
+          section = el.textContent.trim();
+        } else if (el.tagName === "A") {
+          var labelEl = el.querySelector("span");
+          navItems.push({
+            kind: "page",
+            section: section,
+            title: labelEl ? labelEl.textContent.trim() : el.textContent.trim(),
+            href: el.getAttribute("href"),
+          });
+        }
+      });
+    }
+
+    var activeIdx = 0;
+    var currentResults = [];
+    var searchTimer = null;
+    var abortCtrl = null;
+
+    function render(employees) {
+      var q = input.value.trim().toLowerCase();
+      var matchedPages = navItems.filter(function (item) {
+        if (!q) return true;
+        return item.title.toLowerCase().indexOf(q) !== -1 || item.section.toLowerCase().indexOf(q) !== -1;
+      }).slice(0, q ? 8 : 12);
+
+      currentResults = [];
+      var html = "";
+      if (employees && employees.length) {
+        html += '<div class="cmd-group">Employees</div>';
+        employees.forEach(function (emp) {
+          var idx = currentResults.length;
+          currentResults.push(emp.url);
+          var sub = [emp.code, emp.department, emp.designation].filter(Boolean).join(" · ");
+          html += '<a class="cmd-item" data-cmd-idx="' + idx + '" href="' + window.escapeHtml(emp.url) + '">' +
+            '<span>' + window.escapeHtml(emp.name) + '</span>' +
+            '<span class="cmd-item-sub">' + window.escapeHtml(sub) + '</span>' +
+          '</a>';
+        });
+      }
+      if (matchedPages.length) {
+        html += '<div class="cmd-group">' + (q ? 'Matching pages' : 'Quick navigation') + '</div>';
+        matchedPages.forEach(function (page) {
+          var idx = currentResults.length;
+          currentResults.push(page.href);
+          html += '<a class="cmd-item" data-cmd-idx="' + idx + '" href="' + window.escapeHtml(page.href) + '">' +
+            '<span>' + window.escapeHtml(page.title) + '</span>' +
+            '<span class="cmd-item-sub">' + window.escapeHtml(page.section) + '</span>' +
+          '</a>';
+        });
+      }
+      if (!currentResults.length) {
+        html = '<div class="cmd-empty">No matching pages or employees found.</div>';
+      }
+      list.innerHTML = html;
+      activeIdx = 0;
+      highlight();
+    }
+
+    function highlight() {
+      var items = $$(".cmd-item", list);
+      items.forEach(function (el, i) {
+        el.classList.toggle("is-active", i === activeIdx);
+      });
+      if (items[activeIdx]) {
+        items[activeIdx].scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function openPalette() {
+      input.value = "";
+      render([]);
+      if (typeof dialog.showModal === "function") {
+        if (!dialog.open) dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+      input.focus();
+    }
+
+    function closePalette() {
+      if (typeof dialog.close === "function" && dialog.open) dialog.close();
+      else dialog.removeAttribute("open");
+    }
+
+    if (btn) btn.addEventListener("click", openPalette);
+    if (closeBtn) closeBtn.addEventListener("click", closePalette);
+    dialog.addEventListener("click", function (event) {
+      if (event.target === dialog) closePalette();
+    });
+
+    input.addEventListener("input", function () {
+      var q = input.value.trim();
+      render([]);
+      if (searchTimer) clearTimeout(searchTimer);
+      if (abortCtrl) abortCtrl.abort();
+      if (q.length < 2) return;
+      searchTimer = setTimeout(function () {
+        abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        fetch("/api/quick-search?q=" + encodeURIComponent(q), {
+          credentials: "same-origin",
+          signal: abortCtrl ? abortCtrl.signal : undefined,
+        })
+          .then(function (r) { return r.ok ? r.json() : { employees: [] }; })
+          .then(function (data) { render((data && data.employees) || []); })
+          .catch(function () {});
+      }, 140);
+    });
+
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (currentResults.length) {
+          activeIdx = (activeIdx + 1) % currentResults.length;
+          highlight();
+        }
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (currentResults.length) {
+          activeIdx = (activeIdx - 1 + currentResults.length) % currentResults.length;
+          highlight();
+        }
+      } else if (event.key === "Enter") {
+        if (currentResults[activeIdx]) {
+          event.preventDefault();
+          window.location.href = currentResults[activeIdx];
+        }
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (dialog.open) closePalette(); else openPalette();
+      } else if (event.key === "/" && !dialog.open) {
+        var tag = (document.activeElement && document.activeElement.tagName) || "";
+        var editable = document.activeElement && document.activeElement.isContentEditable;
+        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !editable) {
+          event.preventDefault();
+          openPalette();
+        }
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initDrawer();
+    initCommandPalette();
     initAlerts();
     initReasonPrompt();
     initConfirm();
