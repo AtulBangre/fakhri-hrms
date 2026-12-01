@@ -173,22 +173,24 @@
 <div class="payslip-settings-grid">
   <div>
     <div class="card" style="margin-bottom:1rem">
-      <h2 style="margin-top:0">Payslip Templates</h2>
-      <p class="muted" style="font-size:.85rem;margin-top:0">New payroll runs automatically use the <strong>Default</strong> template.</p>
-      <div style="display:flex;flex-direction:column;gap:.5rem">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.35rem">
+        <h2 style="margin:0">Payslip Templates</h2>
+      </div>
+      <p class="muted" style="font-size:.84rem;margin:0 0 .75rem">New payroll runs automatically use the <strong>Default</strong> template.</p>
+      <div style="display:flex;flex-direction:column;gap:.55rem">
         {% for t in templates %}
-          <div style="padding:.65rem .75rem;border:1px solid var(--border);border-radius:10px;background:{% if selected_tpl and selected_tpl.id == t.id %}#fdf2f2{% else %}#fff{% endif %}">
+          <div class="tpl-card-item {{ 'is-selected' if selected_tpl and selected_tpl.id == t.id }}">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
-              <a href="/payslips?tab=settings&edit_template={{ t.id }}" style="font-weight:700;text-decoration:none;color:inherit">
-                <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{{ t.brand_color }};margin-right:6px"></span>
-                {{ t.name }}
+              <a href="/payslips?tab=settings&edit_template={{ t.id }}" style="font-weight:700;text-decoration:none;color:inherit;display:flex;align-items:center;gap:.45rem">
+                <span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:{{ t.brand_color }};flex-shrink:0"></span>
+                <span>{{ t.name }}</span>
               </a>
               {% if t.is_default %}
                 <span class="chip ok">Default</span>
               {% endif %}
             </div>
-            <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.5rem">
-              <a class="btn btn-sm" href="/payslips?tab=settings&edit_template={{ t.id }}">Edit</a>
+            <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.6rem">
+              <a class="btn btn-sm {{ 'btn-primary' if selected_tpl and selected_tpl.id == t.id else '' }}" href="/payslips?tab=settings&edit_template={{ t.id }}">{{ 'Editing' if selected_tpl and selected_tpl.id == t.id else 'Edit' }}</a>
               {% if not t.is_default %}
                 <form method="post" action="/payslips/templates/{{ t.id }}/default" style="display:inline">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -202,7 +204,7 @@
               {% if not t.is_default %}
                 <form method="post" action="/payslips/templates/{{ t.id }}/delete" style="display:inline" onsubmit="return confirm('Delete this template?');">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button type="submit" class="btn btn-sm">Delete</button>
+                  <button type="submit" class="btn btn-sm btn-danger">Delete</button>
                 </form>
               {% endif %}
             </div>
@@ -211,26 +213,28 @@
       </div>
 
       <hr style="margin:1rem 0;border:0;border-top:1px solid var(--border)">
-      <h3 style="margin:0 0 .5rem;font-size:.95rem">Create New Template</h3>
-      <form method="post" action="/payslips/templates/create" style="display:flex;flex-direction:column;gap:.55rem">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <label>
-          <span class="lbl">Template Name</span>
-          <input type="text" name="name" required placeholder="e.g. Executive / Compact">
-        </label>
-        <label>
-          <span class="lbl">Subtitle</span>
-          <input type="text" name="subtitle" value="Salary slip (computer-generated)">
-        </label>
-        <label>
-          <span class="lbl">Brand Color</span>
-          <input type="color" name="brand_color" value="#991b1b" style="height:36px;padding:2px">
-        </label>
-        <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem">
-          <input type="checkbox" name="make_default" value="1"> Set as default immediately
-        </label>
-        <button type="submit" class="btn btn-primary">Create Template</button>
-      </form>
+      <details class="tpl-create-box">
+        <summary class="btn" style="width:100%;justify-content:center">+ Create New Template</summary>
+        <form method="post" action="/payslips/templates/create" style="display:flex;flex-direction:column;gap:.55rem;margin-top:.85rem">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <label>
+            <span class="lbl">Template Name</span>
+            <input type="text" name="name" required placeholder="e.g. Executive / Compact">
+          </label>
+          <label>
+            <span class="lbl">Subtitle</span>
+            <input type="text" name="subtitle" value="Salary slip (computer-generated)">
+          </label>
+          <label>
+            <span class="lbl">Brand Color</span>
+            <input type="color" name="brand_color" value="#991b1b" style="height:36px;padding:2px">
+          </label>
+          <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem">
+            <input type="checkbox" name="make_default" value="1"> Set as default immediately
+          </label>
+          <button type="submit" class="btn btn-primary">Create Template</button>
+        </form>
+      </details>
     </div>
 
     <div class="card">
@@ -238,17 +242,17 @@
       <p class="muted" style="font-size:.83rem">
         Tokens: <code>{SEQ}</code>, <code>{SEQ:4}</code> (zero-padded), <code>{YYYY}</code>, <code>{YY}</code>, <code>{MM}</code>, <code>{FY}</code>, <code>{EMP}</code>.
       </p>
-      <form method="post" action="/payslips/numbering" style="display:flex;flex-direction:column;gap:.65rem">
+      <form method="post" action="/payslips/numbering" style="display:flex;flex-direction:column;gap:.65rem" id="numbering-form">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <label>
           <span class="lbl">Number Format</span>
-          <input type="text" name="payslip_number_format" value="{{ numbering.format }}" required placeholder="e.g. FIS-{YYYY}-{SEQ:4}">
+          <input type="text" name="payslip_number_format" id="num-fmt-input" value="{{ numbering.format }}" required placeholder="e.g. FIS-{YYYY}-{SEQ:4}">
         </label>
         <label>
           <span class="lbl">Next Sequence Number</span>
-          <input type="number" min="1" name="payslip_number_next_seq" value="{{ numbering.next_seq }}" required>
+          <input type="number" min="1" name="payslip_number_next_seq" id="num-seq-input" value="{{ numbering.next_seq }}" required>
         </label>
-        <div class="muted" style="font-size:.83rem">Next preview: <strong>{{ sample_number }}</strong></div>
+        <div class="muted" style="font-size:.83rem">Next preview: <strong id="num-sample-preview">{{ sample_number }}</strong></div>
         <button type="submit" class="btn btn-primary">Save Numbering</button>
       </form>
     </div>
@@ -257,12 +261,14 @@
   <div>
     {% if selected_tpl %}
     <div class="card" style="margin-bottom:1rem">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
-        <h2 style="margin:0">Editing: {{ selected_tpl.name }}</h2>
-        <div style="display:flex;gap:.5rem">
-          <a class="btn btn-sm" target="_blank" href="/payslips/preview?template_id={{ selected_tpl.id }}">Open Preview</a>
-          <a class="btn btn-sm" target="_blank" href="/payslips/preview.pdf?template_id={{ selected_tpl.id }}">Preview PDF</a>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.85rem">
+        <div>
+          <h2 style="margin:0">Editing: {{ selected_tpl.name }}</h2>
+          <div class="small muted">Changes update the live preview below automatically. Click Save to apply.</div>
         </div>
+        {% if selected_tpl.is_default %}
+          <span class="chip ok">Active Default</span>
+        {% endif %}
       </div>
       <form id="tpl-editor-form" method="post" action="/payslips/templates/{{ selected_tpl.id }}/update" enctype="multipart/form-data">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -277,29 +283,37 @@
           </label>
           <label>
             <span class="lbl">Brand Color</span>
-            <input type="color" name="brand_color" value="{{ selected_tpl.brand_color }}" style="height:38px;padding:2px">
-          </label>
-          <label>
-            <span class="lbl">Company Logo (PNG/JPG/WEBP)</span>
-            <input type="file" name="logo" accept=".png,.jpg,.jpeg,.webp">
+            <input type="color" name="brand_color" value="{{ selected_tpl.brand_color }}" style="height:38px;padding:2px;width:100%">
           </label>
         </div>
 
-        {% if selected_tpl.logo_filename %}
-          <div style="display:flex;align-items:center;gap:.75rem;margin:.6rem 0">
-            <img src="/payslips/logo/{{ selected_tpl.logo_filename }}" alt="Logo" style="height:36px;border:1px solid var(--border);border-radius:6px;padding:2px;background:#fff">
-            <label style="display:flex;align-items:center;gap:.35rem;font-size:.85rem">
-              <input type="checkbox" name="clear_logo" value="1"> Remove uploaded logo
+        <div style="margin-top:.85rem">
+          <span class="lbl" style="display:block;margin-bottom:.35rem">Company Logo (PNG / JPG / WEBP · updates live in preview)</span>
+          <div class="tpl-logo-box">
+            {% if selected_tpl.logo_filename %}
+              <img id="tpl-logo-thumb" class="tpl-logo-thumb" src="/payslips/logo/{{ selected_tpl.logo_filename }}" data-saved-src="/payslips/logo/{{ selected_tpl.logo_filename }}" alt="Logo">
+              <span id="tpl-logo-placeholder" class="tpl-logo-placeholder" style="display:none">LOGO</span>
+            {% else %}
+              <img id="tpl-logo-thumb" class="tpl-logo-thumb" src="" data-saved-src="" alt="Logo" style="display:none">
+              <span id="tpl-logo-placeholder" class="tpl-logo-placeholder">LOGO</span>
+            {% endif %}
+            <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;flex:1;min-width:180px">
+              <input id="tpl-logo-input" type="file" name="logo" accept=".png,.jpg,.jpeg,.webp" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">
+              <label for="tpl-logo-input" class="btn btn-sm">Choose Logo</label>
+              <span id="tpl-logo-name" class="small muted">{{ selected_tpl.logo_filename or 'No logo uploaded' }}</span>
+            </div>
+            <label id="tpl-clear-logo-wrap" style="display:{{ 'flex' if selected_tpl.logo_filename else 'none' }};align-items:center;gap:.35rem;font-size:.83rem;color:var(--danger);cursor:pointer">
+              <input type="checkbox" name="clear_logo" id="tpl-clear-logo" value="1"> Remove logo
             </label>
           </div>
-        {% endif %}
+        </div>
 
-        <label style="display:block;margin-top:.75rem">
+        <label style="display:block;margin-top:.85rem">
           <span class="lbl">Footer Note (leave blank for standard note)</span>
           <input type="text" name="footer_note" value="{{ selected_tpl.footer_note or '' }}" placeholder="Computer-generated payslip...">
         </label>
 
-        <h3 style="margin:1rem 0 .5rem;font-size:.95rem">Visibility &amp; Section Toggles (Per Template)</h3>
+        <h3 style="margin:1rem 0 .5rem;font-size:.95rem">Visibility &amp; Section Toggles</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.5rem">
           {% set toggles = [
             ('show_logo', 'Show company logo'),
@@ -316,22 +330,29 @@
             ('show_verification_code', 'Show verification code on slip'),
           ] %}
           {% for key, label in toggles %}
-            <label style="display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;border:1px solid var(--border);border-radius:8px;font-size:.86rem">
+            <label class="tpl-toggle-card">
               <input type="checkbox" name="{{ key }}" value="1"{% if selected_tpl[key] %} checked{% endif %}>
               <span>{{ label }}</span>
             </label>
           {% endfor %}
         </div>
 
-        <div style="display:flex;gap:.6rem;margin-top:1rem;flex-wrap:wrap">
+        <div style="display:flex;gap:.6rem;margin-top:1.1rem;flex-wrap:wrap;align-items:center">
           <button type="submit" class="btn btn-primary">Save Template Settings</button>
-          <button type="button" class="btn" id="refresh-preview-btn">Refresh Live Preview</button>
+          <a class="btn" href="/payslips?tab=settings&edit_template={{ selected_tpl.id }}">Reset Changes</a>
         </div>
       </form>
     </div>
 
     <div class="card">
-      <h3 style="margin-top:0">Live Template Preview</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
+        <h3 style="margin:0">Live Template Preview</h3>
+        <div style="display:flex;gap:.45rem;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" id="refresh-preview-btn">Refresh Preview</button>
+          <a class="btn btn-sm" id="open-preview-html-btn" target="_blank" href="/payslips/preview?template_id={{ selected_tpl.id }}">Full View</a>
+          <a class="btn btn-sm btn-primary" id="open-preview-pdf-btn" target="_blank" href="/payslips/preview.pdf?template_id={{ selected_tpl.id }}">Download Sample PDF</a>
+        </div>
+      </div>
       <iframe id="tpl-preview-frame"
               class="payslip-preview-frame"
               src="/payslips/preview?template_id={{ selected_tpl.id }}"></iframe>
@@ -345,8 +366,18 @@
   const btn = document.getElementById('refresh-preview-btn');
   const form = document.getElementById('tpl-editor-form');
   const frame = document.getElementById('tpl-preview-frame');
-  if (!btn || !form || !frame) return;
-  function updatePreview(){
+  const htmlLink = document.getElementById('open-preview-html-btn');
+  const pdfLink = document.getElementById('open-preview-pdf-btn');
+  const logoInput = document.getElementById('tpl-logo-input');
+  const logoThumb = document.getElementById('tpl-logo-thumb');
+  const logoPlaceholder = document.getElementById('tpl-logo-placeholder');
+  const logoName = document.getElementById('tpl-logo-name');
+  const clearLogo = document.getElementById('tpl-clear-logo');
+  const clearLogoWrap = document.getElementById('tpl-clear-logo-wrap');
+  let pendingLogoDataUrl = null;
+  let debounceTimer = null;
+
+  function buildParams(){
     const params = new URLSearchParams();
     params.set('template_id', '{{ selected_tpl.id if selected_tpl else "" }}');
     const sub = form.querySelector('input[name="subtitle"]');
@@ -358,12 +389,136 @@
     form.querySelectorAll('input[type="checkbox"][name^="show_"]').forEach(cb => {
       params.set(cb.name, cb.checked ? '1' : '0');
     });
-    frame.src = '/payslips/preview?' + params.toString();
+    return params;
   }
-  btn.addEventListener('click', updatePreview);
-  form.querySelectorAll('input[type="checkbox"][name^="show_"]').forEach(cb => {
-    cb.addEventListener('change', updatePreview);
-  });
+
+  function applyLiveLogoToIframe(){
+    if (!frame || !frame.contentDocument) return;
+    const docEl = frame.contentDocument;
+    const barRow = docEl.querySelector('.doc-bar-row');
+    const showLogoCb = form.querySelector('input[name="show_logo"]');
+    const showLogo = !showLogoCb || showLogoCb.checked;
+    const existingLogo = docEl.querySelector('.doc-logo');
+    const removed = clearLogo && clearLogo.checked;
+    const activeSrc = removed ? '' : (pendingLogoDataUrl || (logoThumb ? logoThumb.getAttribute('data-saved-src') : ''));
+
+    if (!showLogo || !activeSrc) {
+      if (existingLogo) existingLogo.style.display = 'none';
+      return;
+    }
+    if (existingLogo) {
+      existingLogo.src = activeSrc;
+      existingLogo.style.display = '';
+    } else if (barRow) {
+      const img = docEl.createElement('img');
+      img.className = 'doc-logo';
+      img.alt = '';
+      img.src = activeSrc;
+      barRow.insertBefore(img, barRow.firstChild);
+    }
+  }
+
+  function updatePreview(){
+    if (!form || !frame) return;
+    const qs = buildParams().toString();
+    frame.src = '/payslips/preview?' + qs;
+    if (htmlLink) htmlLink.href = '/payslips/preview?' + qs;
+    if (pdfLink) pdfLink.href = '/payslips/preview.pdf?' + qs;
+  }
+
+  if (frame) {
+    frame.addEventListener('load', applyLiveLogoToIframe);
+  }
+  if (form && frame) {
+    if (btn) btn.addEventListener('click', updatePreview);
+    form.querySelectorAll('input[type="checkbox"][name^="show_"]').forEach(cb => {
+      cb.addEventListener('change', updatePreview);
+    });
+    const colInput = form.querySelector('input[name="brand_color"]');
+    if (colInput) {
+      colInput.addEventListener('input', function(){
+        if (frame.contentDocument) {
+          const art = frame.contentDocument.querySelector('.doc');
+          if (art) art.style.setProperty('--doc-brand', colInput.value);
+        }
+      });
+      colInput.addEventListener('change', updatePreview);
+    }
+    ['subtitle', 'footer_note'].forEach(name => {
+      const el = form.querySelector('input[name="' + name + '"]');
+      if (!el) return;
+      el.addEventListener('input', function(){
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(updatePreview, 350);
+      });
+    });
+  }
+
+  if (logoInput) {
+    logoInput.addEventListener('change', function(){
+      const file = logoInput.files && logoInput.files[0];
+      if (!file) return;
+      if (clearLogo) clearLogo.checked = false;
+      if (clearLogoWrap) clearLogoWrap.style.display = 'flex';
+      if (logoName) logoName.textContent = file.name + ' (unsaved — click Save to keep)';
+      const reader = new FileReader();
+      reader.onload = function(ev){
+        pendingLogoDataUrl = ev.target && ev.target.result ? String(ev.target.result) : null;
+        if (pendingLogoDataUrl && logoThumb) {
+          logoThumb.src = pendingLogoDataUrl;
+          logoThumb.style.display = '';
+          if (logoPlaceholder) logoPlaceholder.style.display = 'none';
+        }
+        applyLiveLogoToIframe();
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  if (clearLogo) {
+    clearLogo.addEventListener('change', function(){
+      if (clearLogo.checked) {
+        if (logoThumb) logoThumb.style.display = 'none';
+        if (logoPlaceholder) logoPlaceholder.style.display = 'inline-flex';
+        if (logoName) logoName.textContent = 'Logo will be removed on Save';
+      } else {
+        const src = pendingLogoDataUrl || (logoThumb ? logoThumb.getAttribute('data-saved-src') : '');
+        if (src && logoThumb) {
+          logoThumb.src = src;
+          logoThumb.style.display = '';
+          if (logoPlaceholder) logoPlaceholder.style.display = 'none';
+        }
+        if (logoName) logoName.textContent = (logoInput && logoInput.files && logoInput.files[0]) ? logoInput.files[0].name : '{{ selected_tpl.logo_filename or "No logo uploaded" }}';
+      }
+      applyLiveLogoToIframe();
+    });
+  }
+
+  const fmtInput = document.getElementById('num-fmt-input');
+  const seqInput = document.getElementById('num-seq-input');
+  const numPreview = document.getElementById('num-sample-preview');
+  if (fmtInput && seqInput && numPreview) {
+    function updateNumPreview(){
+      const now = new Date();
+      const yyyy = String(now.getFullYear());
+      const yy = yyyy.slice(-2);
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const fyStart = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+      const fy = fyStart + '-' + String(fyStart + 1).slice(-2);
+      const seqVal = Math.max(1, parseInt(seqInput.value || '1', 10) || 1);
+      let out = (fmtInput.value || '{SEQ}')
+        .replace(/\{SEQ:(\d+)\}/g, (_, w) => String(seqVal).padStart(parseInt(w, 10) || 1, '0'))
+        .replace(/\{SEQ\}/g, String(seqVal))
+        .replace(/\{YYYY\}/g, yyyy)
+        .replace(/\{YY\}/g, yy)
+        .replace(/\{MM\}/g, mm)
+        .replace(/\{FY\}/g, fy)
+        .replace(/\{EMP\}/g, 'EMP014');
+      numPreview.textContent = out;
+    }
+    fmtInput.addEventListener('input', updateNumPreview);
+    seqInput.addEventListener('input', updateNumPreview);
+  }
 })();
 </script>
 {% endif %}
