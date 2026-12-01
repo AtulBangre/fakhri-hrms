@@ -73,9 +73,11 @@ def dashboard(
     settings=Depends(get_settings_dep),
 ):
     employee = _me(storage, user)
-    today = orgtime.today(settings)
+    now_dt = orgtime.local_now(settings)
+    today = now_dt.date()
+    work_day = orgtime.work_date_for(storage, employee, now_dt)
     period = orgtime.period_of(today)
-    row = attendance_service.get_row(storage, employee["id"], today)
+    row = attendance_service.get_row(storage, employee["id"], work_day)
     summary = attendance_service.employee_month_summary(storage, settings, employee["id"], period)
     balance = leave_service.balance(storage, settings, employee["id"])
 
@@ -120,10 +122,9 @@ def dashboard(
     worked_pct = 0.0
     current_worked_label = "0h 0m"
     if row and row.get("check_in") and not row.get("check_out") and row.get("status") != "leave":
-        now_dt = orgtime.local_now(settings)
         ci_clock = orgtime.parse_clock(row["check_in"])
         if ci_clock:
-            ci_dt = datetime.combine(now_dt.date(), ci_clock).replace(tzinfo=settings.tz)
+            ci_dt = datetime.combine(work_day, ci_clock).replace(tzinfo=settings.tz)
             elapsed_seconds = max(0, int((now_dt - ci_dt).total_seconds()))
             elapsed_mins = elapsed_seconds // 60
             worked_pct = min(100.0, max(0.0, round((elapsed_mins / shift_minutes) * 100, 1)))

@@ -1123,15 +1123,30 @@
   // 2. 1-Click Copy Helper
   function copyToClipboard(text, el) {
     if (!text) return;
-    navigator.clipboard.writeText(text).then(function() {
+    var done = function() {
       var orig = el.innerHTML;
       el.textContent = text + " ✓ Copied!";
-      setTimeout(function() {
-        el.innerHTML = orig;
-      }, 1800);
-    }).catch(function(err) {
-      console.error("Copy failed", err);
-    });
+      setTimeout(function() { el.innerHTML = orig; }, 1800);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function(err) {
+        console.error("Copy failed", err);
+      });
+      return;
+    }
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      done();
+    } catch (err) {
+      console.error("Copy fallback failed", err);
+    }
   }
 
   // 3. Salary Effective Month helpers

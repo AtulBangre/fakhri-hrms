@@ -670,7 +670,12 @@ def set_salary(
         "ORDER BY effective_from DESC, id DESC LIMIT 1",
         (employee_id, today_str),
     )
-    current_gross = float(active_rev["monthly_gross"]) if active_rev else monthly_gross
+    if active_rev is not None:
+        current_gross = float(active_rev["monthly_gross"])
+    else:
+        existing_emp = get_employee(storage, employee_id)
+        existing_gross = float((existing_emp or {}).get("monthly_gross") or 0)
+        current_gross = existing_gross if existing_gross > 0 else monthly_gross
     storage.execute(
         "UPDATE employees SET monthly_gross = ?, updated_at = ? WHERE id = ?",
         (current_gross, now, employee_id),

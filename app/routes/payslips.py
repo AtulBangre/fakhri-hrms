@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
+from .. import uploads
 from ..auth import SessionUser, current_user, get_session, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
 from ..pdf import payslip_branding, payslip_document, render_document_pdf
@@ -271,18 +272,18 @@ async def update_payslip_template(
     verify_form_csrf(user, csrf)
     logo_filename: str | None = None
     if logo is not None and logo.filename:
-        ext = Path(logo.filename).suffix.lower()
-        if ext not in ALLOWED_LOGO_EXTS:
-            return redirect("/payslips", tab="settings", edit_template=template_id,
-                            err="Logo must be PNG, JPG, or WEBP.")
-        content = await logo.read()
-        if len(content) > MAX_LOGO_BYTES:
-            return redirect("/payslips", tab="settings", edit_template=template_id,
-                            err="Logo file size must be under 2 MB.")
+        try:
+            content = uploads.read_capped(logo.file, limit=MAX_LOGO_BYTES)
+        except uploads.UploadError as exc:
+            return redirect("/payslips", tab="settings", edit_template=template_id, err=str(exc))
         if content:
+            sniffed = uploads.sniff(content)
+            if sniffed is None or sniffed[0] not in ("image/png", "image/jpeg", "image/webp"):
+                return redirect("/payslips", tab="settings", edit_template=template_id,
+                                err="Logo must be a valid PNG, JPG, or WEBP image.")
             branding_dir = Path(settings.data_dir) / "uploads" / "branding"
             branding_dir.mkdir(parents=True, exist_ok=True)
-            logo_filename = f"tpl-{template_id}-{secrets.token_hex(6)}{ext}"
+            logo_filename = f"tpl-{template_id}-{secrets.token_hex(6)}{sniffed[1]}"
             (branding_dir / logo_filename).write_bytes(content)
 
     flags = {

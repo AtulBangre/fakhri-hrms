@@ -309,18 +309,20 @@
             </dialog>
           {% endif %}
         {% else %}
-          <tr><td colspan="11" class="empty-state">No payslips in this run.</td></tr>
+          <tr><td colspan="13" class="empty-state">No payslips in this run.</td></tr>
         {% endfor %}
         </tbody>
         {% if slips %}
         <tfoot>
           <tr class="total-row">
-            <td>Total</td>
-            <td class="num">{{ totals.employees }} employees</td>
+            <td></td>
+            <td>Total ({{ totals.employees }} employees)</td>
+            <td></td>
+            <td class="num">{{ totals.gross | money }}</td>
             <td class="num">{{ totals.present_days | number }}</td>
             <td class="num">{{ totals.paid_leave_days | number }}</td>
             <td class="num">{{ totals.lop_days | number }}</td>
-            <td class="num">{{ totals.gross | money }}</td>
+            <td class="num"></td>
             <td class="num">{{ totals.bonus | money }}</td>
             <td class="num">{{ totals.tds | money }}</td>
             <td class="num">{{ totals.deductions | money }}</td>

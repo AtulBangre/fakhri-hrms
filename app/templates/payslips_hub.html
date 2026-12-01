@@ -16,12 +16,12 @@
 {% if ok %}<div class="alert alert-ok">{{ ok }}</div>{% endif %}
 {% if err %}<div class="alert alert-err">{{ err }}</div>{% endif %}
 
-<div class="tabs" style="margin-bottom:1rem">
-  <a class="tab{% if tab == 'list' %} active{% endif %}" href="/payslips?tab=list">
-    All Payslips <span class="badge">{{ hub.total }}</span>
+<div class="ios-segmented-control" style="margin-bottom:1rem;display:inline-flex;flex-wrap:wrap">
+  <a class="seg-btn{% if tab == 'list' %} active{% endif %}" href="/payslips?tab=list">
+    All Payslips <span class="chip">{{ hub.total }}</span>
   </a>
-  <a class="tab{% if tab == 'settings' %} active{% endif %}" href="/payslips?tab=settings">
-    Payslip Settings &amp; Templates <span class="badge">{{ templates | length }}</span>
+  <a class="seg-btn{% if tab == 'settings' %} active{% endif %}" href="/payslips?tab=settings">
+    Payslip Settings &amp; Templates <span class="chip">{{ templates | length }}</span>
   </a>
 </div>
 
@@ -106,7 +106,7 @@
 <div class="card">
   {% if hub['items'] %}
   <div class="table-wrap">
-    <table class="data-table">
+    <table class="data stack">
       <thead>
         <tr>
           <th>Payslip No.</th>
@@ -123,21 +123,21 @@
       <tbody>
         {% for row in hub['items'] %}
         <tr>
-          <td>
+          <td data-label="Payslip No.">
             <strong>{{ row.payslip_number or row.id }}</strong>
             <div class="muted" style="font-size:.78rem">{{ (row.finalized_at or row.updated_at or row.created_at or '')[:10] }}</div>
           </td>
-          <td>
+          <td data-label="Employee">
             <a href="/employees/{{ row.employee_id }}"><strong>{{ row.emp_name }}</strong></a>
             <div class="muted" style="font-size:.78rem">{{ row.emp_code }} · {{ row.department or '—' }}</div>
           </td>
-          <td>{{ row.period }}</td>
-          <td><span class="badge">{{ row.template_name or 'Standard Corporate' }}</span></td>
-          <td class="num">{{ row.earned_gross | money }}</td>
-          <td class="num">{{ row.total_deductions | money }}</td>
-          <td class="num"><strong>{{ row.net_pay | money }}</strong></td>
-          <td><span class="badge badge-{{ row.status }}">{{ row.status | status_label }}</span></td>
-          <td style="white-space:nowrap">
+          <td data-label="Period">{{ row.period }}</td>
+          <td data-label="Template"><span class="chip">{{ row.template_name or 'Standard Corporate' }}</span></td>
+          <td data-label="Gross" class="num">{{ row.earned_gross | money }}</td>
+          <td data-label="Deductions" class="num">{{ row.total_deductions | money }}</td>
+          <td data-label="Net Pay" class="num"><strong>{{ row.net_pay | money }}</strong></td>
+          <td data-label="Status"><span class="chip {{ 'ok' if row.status in ('finalized','paid') else ('bad' if row.status == 'on_hold' else 'warn') }}">{{ row.status | status_label }}</span></td>
+          <td data-label="Actions" style="white-space:nowrap">
             <a class="btn btn-sm" href="/payroll/slip/{{ row.id }}">View</a>
             <a class="btn btn-sm btn-primary" href="/payroll/slip/{{ row.id }}.pdf" download>PDF</a>
             <a class="btn btn-sm" href="/verify-payslip?number={{ row.payslip_number or row.id }}" title="Verify">Verify</a>
@@ -184,24 +184,24 @@
                 {{ t.name }}
               </a>
               {% if t.is_default %}
-                <span class="badge badge-finalized">Default</span>
+                <span class="chip ok">Default</span>
               {% endif %}
             </div>
             <div style="display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.5rem">
               <a class="btn btn-sm" href="/payslips?tab=settings&edit_template={{ t.id }}">Edit</a>
               {% if not t.is_default %}
                 <form method="post" action="/payslips/templates/{{ t.id }}/default" style="display:inline">
-                  <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                   <button type="submit" class="btn btn-sm btn-primary">Set Default</button>
                 </form>
               {% endif %}
               <form method="post" action="/payslips/templates/{{ t.id }}/duplicate" style="display:inline">
-                <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm">Duplicate</button>
               </form>
               {% if not t.is_default %}
                 <form method="post" action="/payslips/templates/{{ t.id }}/delete" style="display:inline" onsubmit="return confirm('Delete this template?');">
-                  <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                   <button type="submit" class="btn btn-sm">Delete</button>
                 </form>
               {% endif %}
@@ -213,7 +213,7 @@
       <hr style="margin:1rem 0;border:0;border-top:1px solid var(--border)">
       <h3 style="margin:0 0 .5rem;font-size:.95rem">Create New Template</h3>
       <form method="post" action="/payslips/templates/create" style="display:flex;flex-direction:column;gap:.55rem">
-        <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <label>
           <span class="lbl">Template Name</span>
           <input type="text" name="name" required placeholder="e.g. Executive / Compact">
@@ -239,7 +239,7 @@
         Tokens: <code>{SEQ}</code>, <code>{SEQ:4}</code> (zero-padded), <code>{YYYY}</code>, <code>{YY}</code>, <code>{MM}</code>, <code>{FY}</code>, <code>{EMP}</code>.
       </p>
       <form method="post" action="/payslips/numbering" style="display:flex;flex-direction:column;gap:.65rem">
-        <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <label>
           <span class="lbl">Number Format</span>
           <input type="text" name="payslip_number_format" value="{{ numbering.format }}" required placeholder="e.g. FIS-{YYYY}-{SEQ:4}">
@@ -265,7 +265,7 @@
         </div>
       </div>
       <form id="tpl-editor-form" method="post" action="/payslips/templates/{{ selected_tpl.id }}/update" enctype="multipart/form-data">
-        <input type="hidden" name="_csrf" value="{{ user.csrf_token }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem">
           <label>
             <span class="lbl">Template Name</span>

@@ -320,7 +320,12 @@ def compute_slip(storage: Storage, settings: Settings, employee: dict[str, Any],
             """
             SELECT COUNT(*) AS count
             FROM payslips p
-            WHERE p.employee_id = ? AND p.retention_amount > 0 AND p.period < ?
+            JOIN payroll_runs r ON r.id = p.run_id
+            WHERE p.employee_id = ?
+              AND p.retention_amount > 0
+              AND p.period < ?
+              AND r.status IN ('finalized', 'paid')
+              AND p.status != 'on_hold'
             """,
             (employee["id"], period),
         )
@@ -492,7 +497,7 @@ def repair_legacy_arrears(storage: Storage) -> dict[str, int]:
     return fixed
 
 
-def _record_arrears(storage: Storage, run_id: int, slip: dict[str, Any]) -> None:
+def _record_arrears(storage: Storage, run_id: int, slip: dict[str, Any], *, in_tx: bool = False) -> None:
     """Book the arrears a finalised payslip pays, so later runs never pay them again."""
     if not float(slip.get("arrears") or 0):
         return
@@ -503,8 +508,9 @@ def _record_arrears(storage: Storage, run_id: int, slip: dict[str, Any]) -> None
     except ValueError:
         detail = []
     now = utcnow_iso()
+    exec_fn = storage.execute_tx if in_tx else storage.execute
     for item in detail:
-        storage.execute(
+        exec_fn(
             "INSERT INTO salary_arrears_paid (employee_id, for_period, amount, paid_run_id, paid_slip_id, created_at) "
             "VALUES (?,?,?,?,?,?)",
             (slip["employee_id"], item["period"], float(item["amount"]), run_id, slip["id"], now),
@@ -922,35 +928,38 @@ def set_run_status(storage: Storage, period: str, status: str, *, actor: str | N
 
     column = "finalized_at" if status == "finalized" else "paid_at"
     now_ts = utcnow_iso()
-    storage.execute(
-        f"UPDATE payroll_runs SET status = ?, {column} = ? WHERE id = ?", (status, now_ts, run["id"])
-    )
-    if status == "finalized":
-        storage.execute(
-            "UPDATE payslips SET status = 'finalized', finalized_at = ?, finalized_by = ? "
-            "WHERE run_id = ? AND status != 'on_hold'",
-            (now_ts, actor, run["id"]),
+    loan_slips: list[dict[str, Any]] = []
+    with storage.transaction():
+        storage.execute_tx(
+            f"UPDATE payroll_runs SET status = ?, {column} = ? WHERE id = ?", (status, now_ts, run["id"])
         )
-        for slip in storage.query(
-            "SELECT * FROM payslips WHERE run_id = ? AND loan_id IS NOT NULL AND status = 'finalized'", (run["id"],)
-        ):
-            _record_loan_recovery(storage, run["id"], slip, actor=actor)
-        for slip in storage.query(
-            "SELECT * FROM payslips WHERE run_id = ? AND arrears > 0 AND status = 'finalized'", (run["id"],)
-        ):
-            _record_arrears(storage, run["id"], slip)
-    elif status == "paid":
-        storage.execute(
-            "UPDATE payslips SET status = 'paid' WHERE run_id = ? AND status = 'finalized'",
-            (run["id"],),
+        if status == "finalized":
+            storage.execute_tx(
+                "UPDATE payslips SET status = 'finalized', finalized_at = ?, finalized_by = ? "
+                "WHERE run_id = ? AND status != 'on_hold'",
+                (now_ts, actor, run["id"]),
+            )
+            loan_slips = storage.query(
+                "SELECT * FROM payslips WHERE run_id = ? AND loan_id IS NOT NULL AND status = 'finalized'", (run["id"],)
+            )
+            for slip in storage.query(
+                "SELECT * FROM payslips WHERE run_id = ? AND arrears > 0 AND status = 'finalized'", (run["id"],)
+            ):
+                _record_arrears(storage, run["id"], slip, in_tx=True)
+        elif status == "paid":
+            storage.execute_tx(
+                "UPDATE payslips SET status = 'paid' WHERE run_id = ? AND status = 'finalized'",
+                (run["id"],),
+            )
+        # a reimbursement only counts as paid once its payslip is actually released
+        storage.execute_tx(
+            "UPDATE expense_claims SET status = 'paid', note = COALESCE(note, ?) "
+            "WHERE payroll_run_id = ? AND status = 'approved' AND employee_id IN "
+            "(SELECT employee_id FROM payslips WHERE run_id = ? AND status IN ('finalized','paid'))",
+            (f"reimbursed in {orgtime.month_label(period)} payroll", run["id"], run["id"]),
         )
-    # a reimbursement only counts as paid once its payslip is actually released
-    storage.execute(
-        "UPDATE expense_claims SET status = 'paid', note = COALESCE(note, ?) "
-        "WHERE payroll_run_id = ? AND status = 'approved' AND employee_id IN "
-        "(SELECT employee_id FROM payslips WHERE run_id = ? AND status IN ('finalized','paid'))",
-        (f"reimbursed in {orgtime.month_label(period)} payroll", run["id"], run["id"]),
-    )
+    for slip in loan_slips:
+        _record_loan_recovery(storage, run["id"], slip, actor=actor)
     storage.audit(actor=actor, action=f"payroll_{status}", entity="payroll_run", entity_id=run["id"],
                   detail=period)
     refreshed = get_run(storage, period)
@@ -1034,24 +1043,35 @@ def set_slip_status(
     finalized_by = actor if status == "finalized" else (slip.get("finalized_by") if status == "paid" else None)
     hold_reason = reason if status == "on_hold" else (slip.get("hold_reason") if status == "on_hold" else None)
 
-    storage.execute(
-        """
-        UPDATE payslips
-        SET status = ?, finalized_at = ?, finalized_by = ?, hold_reason = ?, updated_at = ?
-        WHERE id = ?
-        """,
-        (status, finalized_at, finalized_by, hold_reason, now, slip_id),
-    )
-    if run_final:
-        # keep the loan ledger in step with what this payslip actually releases
-        if status == "finalized":
-            refreshed_slip = storage.query_one("SELECT * FROM payslips WHERE id = ?", (slip_id,))
-            _record_loan_recovery(storage, run["id"], refreshed_slip, actor=actor)
-            _record_arrears(storage, run["id"], refreshed_slip)
-        else:
-            with storage.transaction():
+    with storage.transaction():
+        storage.execute_tx(
+            """
+            UPDATE payslips
+            SET status = ?, finalized_at = ?, finalized_by = ?, hold_reason = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (status, finalized_at, finalized_by, hold_reason, now, slip_id),
+        )
+        if run_final:
+            if status == "finalized":
+                refreshed_slip = storage.query_one("SELECT * FROM payslips WHERE id = ?", (slip_id,))
+                _record_arrears(storage, run["id"], refreshed_slip, in_tx=True)
+                storage.execute_tx(
+                    "UPDATE expense_claims SET status = 'paid', note = COALESCE(note, ?) "
+                    "WHERE payroll_run_id = ? AND employee_id = ? AND status = 'approved'",
+                    (f"reimbursed in {orgtime.month_label(slip['period'])} payroll", run["id"], slip["employee_id"]),
+                )
+            elif status == "on_hold":
                 _reverse_loan_recoveries(storage, run["id"], slip_id)
                 _reverse_arrears(storage, run["id"], slip_id)
+                storage.execute_tx(
+                    "UPDATE expense_claims SET status = 'approved' "
+                    "WHERE payroll_run_id = ? AND employee_id = ? AND status = 'paid'",
+                    (run["id"], slip["employee_id"]),
+                )
+    if run_final and status == "finalized":
+        refreshed_slip = storage.query_one("SELECT * FROM payslips WHERE id = ?", (slip_id,))
+        _record_loan_recovery(storage, run["id"], refreshed_slip, actor=actor)
     storage.audit(
         actor=actor,
         action="payslip_status",

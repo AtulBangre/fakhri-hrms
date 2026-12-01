@@ -547,8 +547,12 @@ def edit_page(
     if employee is None:
         return redirect("/employees", err="Employee not found.")
     today = orgtime.today(storage.settings)
+    today_iso = today.isoformat()
     history = employees_service.salary_history(storage, employee_id)
-    latest_salary = history[0] if history else {}
+    latest_salary = next(
+        (r for r in history if (r.get("effective_from") or "") <= today_iso),
+        history[0] if history else {},
+    )
     salary_form = {
         "monthly_gross": str(employee.get("monthly_gross") or ""),
         "basic": str(latest_salary.get("basic") or ""),
@@ -816,8 +820,12 @@ def update(
         if monthly_gross.strip():
             new_gross = _as_float(monthly_gross)
             if new_gross > 0:
+                today_iso = orgtime.today(storage.settings).isoformat()
                 history = employees_service.salary_history(storage, employee_id)
-                latest = history[0] if history else {}
+                latest = next(
+                    (r for r in history if (r.get("effective_from") or "") <= today_iso),
+                    history[0] if history else {},
+                )
                 gross_changed = abs(float(latest.get("monthly_gross") or 0) - new_gross) > 0.01
                 structure_changed = (
                     abs(float(latest.get("basic") or 0) - _as_float(basic)) > 0.01

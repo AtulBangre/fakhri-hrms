@@ -784,7 +784,11 @@ def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: da
 
     cycle_start, cycle_end = orgtime.leave_cycle_bounds(cycle_on or as_of, cycle_type)
 
-    custom_pl = employee.get("custom_pl_quota") or employee.get("custom_pl_accrual")
+    custom_pl = next(
+        (v for v in (employee.get("custom_pl_quota"), employee.get("custom_pl_accrual"))
+         if v is not None and str(v).strip() != ""),
+        None,
+    )
     joined = orgtime.parse_date(employee["joined_on"]) if employee.get("joined_on") else as_of.replace(day=1)
     if as_of < joined:
         months = 0

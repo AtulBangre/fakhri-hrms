@@ -312,7 +312,16 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
 
     # 1. salary for every month payroll has not covered yet, up to the LWD (EXIT-01)
     last_paid = storage.scalar(
-        "SELECT MAX(period) AS p FROM payslips WHERE employee_id = ?", (employee["id"],), None
+        """
+        SELECT MAX(p.period) AS p
+        FROM payslips p
+        JOIN payroll_runs r ON r.id = p.run_id
+        WHERE p.employee_id = ?
+          AND r.status IN ('finalized', 'paid')
+          AND p.status != 'on_hold'
+        """,
+        (employee["id"],),
+        None,
     )
     months: list[str] = []
     if last_paid and last_paid < period:

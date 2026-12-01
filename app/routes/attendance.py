@@ -147,7 +147,13 @@ def mark(
 ):
     verify_form_csrf(user, csrf)
     target = return_day or work_date
-    parsed_fine = float(late_fine) if late_fine.strip() else None
+    safe_return = _local(return_url) if return_url else ""
+    try:
+        parsed_fine = float(late_fine) if late_fine.strip() else None
+    except ValueError:
+        if safe_return:
+            return redirect(safe_return, err="Invalid fine amount.")
+        return redirect("/attendance", err="Invalid fine amount.", day=target)
     try:
         attendance_service.mark_manual(
             storage, employee_id=employee_id, work_date=work_date, status=status,
@@ -158,16 +164,16 @@ def mark(
             early_leave=bool(early_leave), allow_negative=bool(allow_negative),
         )
     except employees_service.ValidationError as exc:
-        if return_url:
-            return redirect(return_url, err=str(exc))
+        if safe_return:
+            return redirect(safe_return, err=str(exc))
         return redirect("/attendance", err=str(exc), day=target)
     employee = employees_service.get_employee(storage, employee_id)
     notify.push_employee(storage, settings, employee_id, "HR updated your attendance",
                          f"{orgtime.human_date(work_date)} is now marked {orgtime.STATUS_LABELS.get(status, status)}.",
                          "/me/attendance", category="attendance_manual")
     msg = f"{employee['name'] if employee else 'Employee'} marked {orgtime.STATUS_LABELS.get(status, status)} on {work_date}."
-    if return_url:
-        return redirect(return_url, ok=msg)
+    if safe_return:
+        return redirect(safe_return, ok=msg)
     return redirect("/attendance", day=target, ok=msg)
 
 
@@ -183,15 +189,16 @@ def waive_fine_route(
     return_url: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    safe_return = _local(return_url) if return_url else ""
     try:
         attendance_service.waive_fine(storage, employee_id=employee_id, work_date=work_date, reason=reason, actor=user.username)
     except Exception as exc:
-        if return_url:
-            return redirect(return_url, err=str(exc))
+        if safe_return:
+            return redirect(safe_return, err=str(exc))
         return redirect("/attendance", day=work_date, err=str(exc))
     msg = f"Late fine waived for {work_date}."
-    if return_url:
-        return redirect(return_url, ok=msg)
+    if safe_return:
+        return redirect(safe_return, ok=msg)
     return redirect("/attendance", day=work_date, ok=msg)
 
 

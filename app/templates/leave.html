@@ -778,7 +778,7 @@
     </div>
     <div style="padding:1.25rem">
       <!-- Balance metrics cards -->
-      <div id="lh-balance-grid" style="display:grid;grid-template-columns:repeat(4, 1fr);gap:0.6rem;margin-bottom:1.25rem">
+      <div id="lh-balance-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));gap:0.6rem;margin-bottom:1.25rem">
         <div style="background:var(--subtle);border:1px solid var(--border);border-radius:var(--radius);padding:0.6rem;text-align:center">
           <div style="font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase">Paid Leave (PL)</div>
           <div id="lh-bal-pl" style="font-size:1.2rem;font-weight:800;color:var(--text);margin-top:2px">0 / 0</div>
@@ -929,6 +929,11 @@ function switchLeaveTab(tabName) {
       })
       .then(function(resp) {
         clearInterval(timer);
+        if (!resp.ok) {
+          return resp.text().then(function(txt) {
+            throw new Error('Import failed (HTTP ' + resp.status + '): ' + txt.slice(0, 140));
+          });
+        }
         progressBar.style.width = '100%';
         progressPct.textContent = '100%';
         progressStatus.textContent = 'Processing complete!';
