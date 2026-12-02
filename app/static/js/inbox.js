@@ -117,6 +117,73 @@
     }
   }
 
+  var bannerChecked = false;
+
+  function removePushBanner() {
+    var existing = document.getElementById("pushPromptBanner");
+    if (existing) existing.remove();
+  }
+
+  function maybeShowPushBanner() {
+    if (bannerChecked) return;
+    bannerChecked = true;
+    if (!window.isSecureContext || !pushSupported() || !state.pushKey) return;
+    if (Notification.permission === "denied") return;
+    var main = document.getElementById("main");
+    if (!main) return;
+
+    currentSubscription().then(function (subscription) {
+      if (subscription) {
+        // Re-sync existing subscription once per browser session in case the user switched accounts.
+        try {
+          if (!sessionStorage.getItem("hrms_push_synced")) {
+            sessionStorage.setItem("hrms_push_synced", "1");
+            post("/api/push/subscribe", subscription.toJSON()).catch(function () {});
+          }
+        } catch (e) {}
+        removePushBanner();
+        return;
+      }
+      try {
+        var until = Number(localStorage.getItem("hrms_push_banner_dismissed_until") || "0");
+        if (until && Date.now() < until) return;
+      } catch (e) {}
+
+      if (document.getElementById("pushPromptBanner")) return;
+      var bar = document.createElement("div");
+      bar.id = "pushPromptBanner";
+      bar.className = "push-prompt-banner no-print";
+      bar.innerHTML =
+        '<div class="push-prompt-text">' +
+          '<strong>Enable phone notifications</strong>' +
+          '<span>Get leave, attendance &amp; payslip alerts even when the app is closed.</span>' +
+        '</div>' +
+        '<div class="push-prompt-actions">' +
+          '<button type="button" class="btn btn-sm btn-primary" data-push-enable>Enable</button>' +
+          '<button type="button" class="btn btn-sm" data-push-dismiss aria-label="Dismiss">Later</button>' +
+        '</div>';
+      bar.querySelector("[data-push-enable]").addEventListener("click", function () {
+        var btn = this;
+        btn.disabled = true;
+        btn.textContent = "Enabling…";
+        turnOn().then(function () {
+          currentSubscription().then(function (sub) {
+            if (sub) removePushBanner();
+            else {
+              btn.disabled = false;
+              btn.textContent = "Enable";
+            }
+          });
+        });
+      });
+      bar.querySelector("[data-push-dismiss]").addEventListener("click", function () {
+        try { localStorage.setItem("hrms_push_banner_dismissed_until", String(Date.now() + 7 * 86400 * 1000)); } catch (e) {}
+        removePushBanner();
+      });
+      main.insertBefore(bar, main.firstChild);
+    }).catch(function () {});
+  }
+
   function refresh() {
     return fetch("/api/inbox", { credentials: "same-origin" })
       .then(function (response) { return response.ok ? response.json() : null; })
@@ -128,6 +195,7 @@
         renderBadge();
         if (!panel.classList.contains("hidden")) renderList();
         announce(data.items);
+        maybeShowPushBanner();
       })
       .catch(function () { /* offline: try again on the next tick */ });
   }
@@ -168,7 +236,7 @@
 
   function turnOn() {
     pushMessage("Waiting for your permission…");
-    Notification.requestPermission().then(function (permission) {
+    return Notification.requestPermission().then(function (permission) {
       if (permission !== "granted") { renderPush(); return null; }
       return navigator.serviceWorker.ready.then(function (registration) {
         return registration.pushManager.subscribe({
@@ -178,6 +246,7 @@
         return post("/api/push/subscribe", subscription.toJSON());
       }).then(function (response) {
         if (!response.ok) throw new Error("rejected");
+        removePushBanner();
         return post("/api/push/test");
       }).then(renderPush);
     }).catch(function () {
