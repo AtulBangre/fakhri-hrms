@@ -78,13 +78,19 @@
 
       {# confirmation card: filled in by kiosk.js from the scan response, never by the server page #}
       <div class="kiosk-card" id="card" hidden>
-        <div class="card-tick" aria-hidden="true">✓</div>
-        <div class="card-punch" id="cardPunch">IN</div>
-        <div class="card-avatar" id="cardAvatar" aria-hidden="true"></div>
-        <div class="card-name" id="cardName"></div>
-        <div class="card-meta" id="cardMeta"></div>
-        <div class="card-when" id="cardWhen"></div>
-        <div class="card-late" id="cardLate" hidden></div>
+        <div class="kiosk-card-top">
+          <div class="card-status-pill">
+            <span class="card-tick" aria-hidden="true">✓</span>
+            <span class="card-punch" id="cardPunch">CHECKED IN</span>
+          </div>
+          <div class="card-avatar" id="cardAvatar" aria-hidden="true"></div>
+        </div>
+        <div class="kiosk-card-bottom">
+          <div class="card-name" id="cardName"></div>
+          <div class="card-meta" id="cardMeta"></div>
+          <div class="card-when" id="cardWhen"></div>
+          <div class="card-late" id="cardLate" hidden></div>
+        </div>
       </div>
 
       <div class="kiosk-live" id="liveDot" hidden><i></i> live</div>

@@ -145,6 +145,18 @@
     } catch (error) { /* sound is a nicety */ }
   }
 
+  function speak(text) {
+    if (!soundOn || !text) return;
+    try {
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      var utter = new SpeechSynthesisUtterance(String(text));
+      utter.lang = "en-IN";
+      utter.rate = 1.0;
+      window.speechSynthesis.speak(utter);
+    } catch (error) { /* speech is optional */ }
+  }
+
   /* ---------------------------------------------------------------- feedback */
   function nowClock() {
     return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -184,7 +196,7 @@
     window.clearTimeout(cardTimer);
     clearFlash();
     card.className = "kiosk-card" + (info.punch === "OUT" ? " out" : "");
-    cardPunch.textContent = info.punch;
+    cardPunch.textContent = info.punch === "OUT" ? "CHECKED OUT" : "CHECKED IN";
     if (info.avatar_url) {
       var img = document.createElement("img");
       img.src = info.avatar_url;
@@ -198,8 +210,18 @@
     cardName.textContent = info.name || "";
     cardMeta.textContent = [info.code, info.designation, info.department].filter(Boolean).join(" · ");
     cardWhen.textContent = info.time + " · " + info.date;
-    cardLate.textContent = info.late || "";
-    cardLate.hidden = !info.late;
+    if (info.late) {
+      cardLate.textContent = info.late;
+      cardLate.classList.remove("is-ontime");
+      cardLate.hidden = false;
+    } else if (info.punch === "IN") {
+      cardLate.textContent = "On Time";
+      cardLate.classList.add("is-ontime");
+      cardLate.hidden = false;
+    } else {
+      cardLate.textContent = "";
+      cardLate.hidden = true;
+    }
     card.hidden = false;
     cardTimer = window.setTimeout(hideCard, HOLD_CARD_MS);
     return true;
@@ -360,22 +382,30 @@
         pausedUntil = Date.now() + HOLD_ERROR_MS;
         return;
       case "check_in":
-      case "check_out":
+      case "check_out": {
+        var first = (name || "").trim().split(/\s+/)[0];
+        var voiceMsg = body.action === "check_out"
+          ? (first ? "Goodbye " + first + ", checked out" : "Checked out")
+          : (first ? "Welcome " + first + ", checked in" : "Checked in");
         if (showCard(body.card)) {
           beep("ok");
+          speak(voiceMsg);
           pausedUntil = Date.now() + HOLD_CARD_MS;
           break;
         }
         if (body.action === "check_out") {
           show("ok", "OUT" + (name ? " · " + name : ""), (body.check_out || nowClock()).slice(0, 5), HOLD_SUCCESS_MS);
           beep("ok");
+          speak(voiceMsg);
           pausedUntil = Date.now() + HOLD_SUCCESS_MS;
           break;
         }
         show("ok", "IN" + (name ? " · " + name : ""), (body.check_in || nowClock()).slice(0, 5), HOLD_SUCCESS_MS);
         beep("ok");
+        speak(voiceMsg);
         pausedUntil = Date.now() + HOLD_SUCCESS_MS;
         break;
+      }
       case "duplicate":
         show("warn", "Already scanned", "wait a moment", HOLD_NOTICE_MS);
         beep("warn");
@@ -384,11 +414,13 @@
       case "too_early":
         show("warn", "Too early to check out", "try after " + (body.checkout_after || ""), HOLD_NOTICE_MS);
         beep("warn");
+        speak("Too early to check out");
         pausedUntil = Date.now() + HOLD_NOTICE_MS;
         break;
       case "already_done":
         show("warn", "Already done today", (body.check_out || "").slice(0, 5), HOLD_NOTICE_MS);
         beep("warn");
+        speak("Already marked today");
         pausedUntil = Date.now() + HOLD_NOTICE_MS;
         break;
       case "blocked":
@@ -659,6 +691,9 @@
       soundBtn.classList.toggle("is-on", soundOn);
       soundIco.textContent = soundOn ? "🔔" : "🔕";
       soundLbl.textContent = soundOn ? "Sound" : "Muted";
+      if (!soundOn && "speechSynthesis" in window) {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+      }
       if (soundOn) beep("warn");
     });
 
