@@ -238,3 +238,21 @@ def quick_search(
     ]
     return JSONResponse({"employees": employees})
 
+
+@router.get("/download/android-app", include_in_schema=False)
+def download_android_app(settings=Depends(get_settings_dep)) -> Response:
+    """Serve the local Android APK if present, otherwise redirect to the latest public GitHub Release APK."""
+    from fastapi.responses import RedirectResponse
+
+    local_apk = Path(settings.data_dir) / "fakhri-hrms.apk"
+    if local_apk.is_file():
+        return FileResponse(
+            local_apk,
+            media_type="application/vnd.android.package-archive",
+            filename="fakhri-hrms.apk",
+        )
+    return RedirectResponse(
+        "https://github.com/AtulBangre/fakhri-hrms/releases/download/android-latest/app-debug.apk",
+        status_code=302,
+    )
+

@@ -72,3 +72,17 @@ def test_fcm_payload_android_data_only_and_ios_caf():
         category="attendance_check_out",
     )
     assert ios_msg["message"]["apns"]["payload"]["aps"]["sound"] == "checkout.caf"
+
+
+def test_android_download_route_and_cta_present(client, ess_client):
+    r_dl = client.get("/download/android-app", follow_redirects=False)
+    assert r_dl.status_code in (200, 302)
+
+    r_login = client.get("/login")
+    assert r_login.status_code == 200
+    assert "data-android-apk-cta" in r_login.text
+    assert "/download/android-app" in r_login.text
+
+    r_me = ess_client.get("/me")
+    assert r_me.status_code == 200
+    assert "data-android-apk-cta" in r_me.text

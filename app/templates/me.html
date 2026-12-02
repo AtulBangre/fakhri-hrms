@@ -149,6 +149,19 @@
   </a>
 {% endif %}
 
+<div data-android-apk-cta class="card mb-3" style="display:none;padding:.75rem 1rem;border-color:var(--primary);background:linear-gradient(135deg,#fff5f5 0%,#fff 100%)">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap">
+    <div style="min-width:180px;flex:1">
+      <strong style="font-size:.92rem;display:block">Install Fakhri HRMS Android App</strong>
+      <span class="small muted">Get instant check-in/out &amp; leave voice notifications even on lock screen.</span>
+    </div>
+    <div style="display:flex;gap:.45rem;align-items:center">
+      <a class="btn btn-sm btn-primary" href="/download/android-app">Download APK</a>
+      <button type="button" class="btn btn-sm" data-apk-dismiss>Later</button>
+    </div>
+  </div>
+</div>
+
 {% if recognition and recognition.candidate %}
   {% set my = recognition.candidate %}
   {% set is_top3 = my.rank <= 3 %}
