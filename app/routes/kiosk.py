@@ -82,6 +82,13 @@ def _card(employee: dict, outcome, settings) -> dict | None:
             late += " · half day"
         elif outcome.late_fine:
             late += f" · ₹{outcome.late_fine:g} fine"
+    from ..services import celebrations as celebrations_service
+
+    celebration = (
+        celebrations_service.today_celebration_for_employee(employee, now.date())
+        if outcome.action == "check_in"
+        else None
+    )
     return {
         "punch": "IN" if outcome.action == "check_in" else "OUT",
         "name": employee.get("name"),
@@ -93,6 +100,7 @@ def _card(employee: dict, outcome, settings) -> dict | None:
         "time": clock.strftime("%I:%M %p").lstrip("0") if clock else stamp,
         "date": now.strftime("%A, %d %b %Y"),
         "late": late,
+        "celebration": celebration,
     }
 
 

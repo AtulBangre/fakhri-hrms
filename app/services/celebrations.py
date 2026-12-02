@@ -46,6 +46,53 @@ def _ordinal(n: int) -> str:
     return f"{n}{suffix}"
 
 
+def today_celebration_for_employee(employee: dict[str, Any], today: date) -> dict[str, Any] | None:
+    """Return celebration greeting metadata if ``today`` is the employee's birthday or anniversary."""
+    if not employee:
+        return None
+    full_name = (employee.get("name") or "").strip()
+    first = full_name.split()[0] if full_name else "there"
+
+    dob_occ = _occurrence(employee.get("date_of_birth"), today.year)
+    if dob_occ == today:
+        return {
+            "kind": "birthday",
+            "icon": KIND_ICONS["birthday"],
+            "title": f"Happy Birthday, {first}!",
+            "message": "Wishing you a wonderful year ahead!",
+            "voice_text": f"Happy Birthday {first}!",
+        }
+
+    ann_occ = _occurrence(employee.get("anniversary"), today.year)
+    if ann_occ == today:
+        return {
+            "kind": "anniversary",
+            "icon": KIND_ICONS["anniversary"],
+            "title": f"Happy Wedding Anniversary, {first}!",
+            "message": "Wishing you both endless joy together!",
+            "voice_text": f"Happy Wedding Anniversary {first}!",
+        }
+
+    join_raw = employee.get("joined_on")
+    join_occ = _occurrence(join_raw, today.year)
+    if join_occ == today and join_raw:
+        try:
+            years = today.year - date.fromisoformat(str(join_raw)[:10]).year
+        except ValueError:
+            years = 0
+        if years >= 1:
+            ord_y = _ordinal(years)
+            return {
+                "kind": "work",
+                "icon": "🏆",
+                "title": f"Happy {ord_y} Work Anniversary, {first}!",
+                "message": f"Thank you for {years} wonderful year{'s' if years != 1 else ''} with us!",
+                "voice_text": f"Happy {ord_y} Work Anniversary {first}!",
+            }
+
+    return None
+
+
 def list_celebrations(
     storage: Storage,
     *,

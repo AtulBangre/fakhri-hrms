@@ -45,6 +45,9 @@
   var cardMeta = $("cardMeta");
   var cardWhen = $("cardWhen");
   var cardLate = $("cardLate");
+  var cardCelebration = $("cardCelebration");
+  var fireworksCanvas = $("fireworksCanvas");
+  var fireworksRaf = null;
 
   function isRushHour() {
     if (!cfg.shiftStart && !cfg.shiftEnd) return false;
@@ -223,12 +226,101 @@
       cardLate.hidden = true;
     }
     card.hidden = false;
-    cardTimer = window.setTimeout(hideCard, HOLD_CARD_MS);
+    if (cardCelebration) {
+      if (info.celebration && info.celebration.title) {
+        cardCelebration.innerHTML = "";
+        var st = document.createElement("strong");
+        st.textContent = (info.celebration.icon ? info.celebration.icon + " " : "") + info.celebration.title;
+        var sp = document.createElement("span");
+        sp.textContent = info.celebration.message || "";
+        cardCelebration.appendChild(st);
+        cardCelebration.appendChild(sp);
+        cardCelebration.hidden = false;
+        launchFireworks();
+      } else {
+        cardCelebration.hidden = true;
+        stopFireworks();
+      }
+    }
+    cardTimer = window.setTimeout(hideCard, info.celebration ? HOLD_CARD_MS + 1500 : HOLD_CARD_MS);
     return true;
+  }
+
+  function stopFireworks() {
+    if (fireworksRaf) {
+      window.cancelAnimationFrame(fireworksRaf);
+      fireworksRaf = null;
+    }
+    if (fireworksCanvas) {
+      fireworksCanvas.hidden = true;
+      var ctx = fireworksCanvas.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, fireworksCanvas.width, fireworksCanvas.height);
+    }
+  }
+
+  function launchFireworks() {
+    if (!fireworksCanvas) return;
+    stopFireworks();
+    var rect = card.getBoundingClientRect();
+    var w = fireworksCanvas.width = Math.max(320, rect.width || window.innerWidth);
+    var h = fireworksCanvas.height = Math.max(480, rect.height || window.innerHeight);
+    fireworksCanvas.hidden = false;
+    var ctx = fireworksCanvas.getContext("2d");
+    var colors = ["#f59e0b", "#ef4444", "#10b981", "#3b82f6", "#ec4899", "#eab308", "#a855f7"];
+    var particles = [];
+
+    function burst(cx, cy, count) {
+      for (var i = 0; i < count; i++) {
+        var angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
+        var speed = 2.2 + Math.random() * 5.2;
+        particles.push({
+          x: cx, y: cy,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 1.2,
+          size: 3 + Math.random() * 3.5,
+          color: colors[i % colors.length],
+          alpha: 1,
+          decay: 0.012 + Math.random() * 0.012,
+        });
+      }
+    }
+
+    burst(w * 0.25, h * 0.24, 34);
+    burst(w * 0.75, h * 0.22, 34);
+    window.setTimeout(function () { if (!card.hidden) burst(w * 0.5, h * 0.18, 42); }, 450);
+    window.setTimeout(function () { if (!card.hidden) burst(w * 0.3, h * 0.32, 28); }, 950);
+
+    function frame() {
+      ctx.clearRect(0, 0, w, h);
+      var alive = false;
+      for (var i = 0; i < particles.length; i++) {
+        var p = particles[i];
+        if (p.alpha <= 0) continue;
+        alive = true;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.11;
+        p.vx *= 0.985;
+        p.alpha -= p.decay;
+        ctx.globalAlpha = Math.max(0, p.alpha);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      if (alive && !card.hidden) {
+        fireworksRaf = window.requestAnimationFrame(frame);
+      } else {
+        stopFireworks();
+      }
+    }
+    fireworksRaf = window.requestAnimationFrame(frame);
   }
 
   function hideCard() {
     window.clearTimeout(cardTimer);
+    stopFireworks();
     card.hidden = true;
   }
 
@@ -384,9 +476,10 @@
       case "check_in":
       case "check_out": {
         var first = (name || "").trim().split(/\s+/)[0];
+        var celebVoice = (body.card && body.card.celebration && body.card.celebration.voice_text) ? (" " + body.card.celebration.voice_text) : "";
         var voiceMsg = body.action === "check_out"
           ? (first ? "Goodbye " + first + ", checked out" : "Checked out")
-          : (first ? "Welcome " + first + ", checked in" : "Checked in");
+          : ((first ? "Welcome " + first + ", checked in." : "Checked in.") + celebVoice);
         if (showCard(body.card)) {
           beep("ok");
           speak(voiceMsg);

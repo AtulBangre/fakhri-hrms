@@ -1621,6 +1621,21 @@ table.register tfoot td { font-weight: 600; background: var(--subtle); }
 .kiosk-card .card-late.is-ontime {
   background: #dcfce7; border-color: #22c55e; color: #166534;
 }
+.kiosk-fireworks {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 5;
+}
+.kiosk-card-top, .kiosk-card-bottom { position: relative; z-index: 2; }
+.card-celebration {
+  margin-top: .55rem; padding: .65rem 1.05rem; border-radius: 14px;
+  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+  border: 1.5px solid #f59e0b; color: #78350f;
+  max-width: min(92%, 380px);
+  box-shadow: 0 6px 18px rgba(245, 158, 11, .18);
+  animation: kiosk-pop .28s ease-out;
+}
+.card-celebration strong { display: block; font-size: 1rem; font-weight: 700; color: #92400e; }
+.card-celebration span { display: block; font-size: .84rem; margin-top: .15rem; color: #78350f; }
 
 /* -- "verifying" HUD (tap mode) --------------------------------------------- */
 .kiosk-hud {

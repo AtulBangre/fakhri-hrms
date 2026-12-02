@@ -122,3 +122,18 @@ def test_inbox_clear_and_announcement_push(hr_client, ess_credentials, storage):
     inbox_after = emp_client.get("/api/inbox").json()
     assert inbox_after["items"] == []
     assert inbox_after["unread"] == 0
+
+
+def test_today_celebration_for_employee():
+    from datetime import date
+    from app.services import celebrations
+
+    today = date(2026, 12, 2)
+    bday = celebrations.today_celebration_for_employee({"name": "Kuldeep Maurya", "date_of_birth": "1996-12-02"}, today)
+    assert bday is not None and bday["kind"] == "birthday" and "Kuldeep" in bday["voice_text"]
+
+    work = celebrations.today_celebration_for_employee({"name": "Aarav Sharma", "joined_on": "2024-12-02"}, today)
+    assert work is not None and work["kind"] == "work" and "2nd Work Anniversary" in work["title"]
+
+    none_celeb = celebrations.today_celebration_for_employee({"name": "New Joiner", "joined_on": "2026-12-02"}, today)
+    assert none_celeb is None

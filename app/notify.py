@@ -436,9 +436,14 @@ def push_hr(storage: Storage, settings: Settings, title: str, body: str, url: st
 
 def push_punch(storage: Storage, settings: Settings, employee: dict[str, Any], outcome: Any) -> None:
     """Confirm a completed check-in or check-out to the employee."""
+    from .services import celebrations as celebrations_service
+
     if outcome.action == "check_in":
         title = f"Checked in at {(outcome.check_in or '')[:5]}"
         body = f"You are {outcome.late_minutes} minutes late." if outcome.late_minutes else "Have a good day at work."
+        celeb = celebrations_service.today_celebration_for_employee(employee, orgtime.today(settings))
+        if celeb:
+            body = f"{celeb['icon']} {celeb['title']} {body}"
     elif outcome.action == "check_out":
         title = f"Checked out at {(outcome.check_out or '')[:5]}"
         body = "Attendance for today is complete."

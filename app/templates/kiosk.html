@@ -78,6 +78,7 @@
 
       {# confirmation card: filled in by kiosk.js from the scan response, never by the server page #}
       <div class="kiosk-card" id="card" hidden>
+        <canvas class="kiosk-fireworks" id="fireworksCanvas" hidden></canvas>
         <div class="kiosk-card-top">
           <div class="card-status-pill">
             <span class="card-tick" aria-hidden="true">✓</span>
@@ -90,6 +91,7 @@
           <div class="card-meta" id="cardMeta"></div>
           <div class="card-when" id="cardWhen"></div>
           <div class="card-late" id="cardLate" hidden></div>
+          <div class="card-celebration" id="cardCelebration" hidden></div>
         </div>
       </div>
 
