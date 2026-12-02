@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "238954105741",
+    "project_id": "fakhri-hrms",
+    "storage_bucket": "fakhri-hrms.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:238954105741:android:206011c273717404024bc4",
+        "android_client_info": {
+          "package_name": "com.fakhriitservices.hrms"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDh9mOvGFPMWyADUimtHysNHpCMGBoXa7A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
