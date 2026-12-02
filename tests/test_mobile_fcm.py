@@ -86,3 +86,39 @@ def test_android_download_route_and_cta_present(client, ess_client):
     r_me = ess_client.get("/me")
     assert r_me.status_code == 200
     assert "data-android-apk-cta" in r_me.text
+
+
+def test_inbox_clear_and_announcement_push(hr_client, ess_credentials, storage):
+    from fastapi.testclient import TestClient
+
+    csrf_hr = csrf_of(hr_client, "/announcements")
+    r_ann = hr_client.post(
+        "/announcements",
+        data={
+            "_csrf": csrf_hr,
+            "title": "Office Closed Tomorrow",
+            "body": "Holiday declared.",
+            "level": "info",
+            "audience": "all",
+        },
+        follow_redirects=False,
+    )
+    assert r_ann.status_code == 303
+
+    emp_client = TestClient(hr_client.app)
+    r_login = emp_client.post(
+        "/login",
+        data={"username": ess_credentials["username"], "password": ess_credentials["password"]},
+        follow_redirects=False,
+    )
+    assert r_login.status_code == 303
+
+    inbox_before = emp_client.get("/api/inbox").json()
+    assert any(item["title"] == "Office Closed Tomorrow" for item in inbox_before["items"])
+
+    csrf_emp = csrf_of(emp_client, "/me")
+    r_clear = emp_client.post("/api/inbox/clear", headers={"X-CSRF-Token": csrf_emp})
+    assert r_clear.status_code == 200
+    inbox_after = emp_client.get("/api/inbox").json()
+    assert inbox_after["items"] == []
+    assert inbox_after["unread"] == 0

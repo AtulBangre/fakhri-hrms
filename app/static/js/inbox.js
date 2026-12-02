@@ -14,6 +14,7 @@
   var panel = document.getElementById("inboxPanel");
   var list = document.getElementById("inboxList");
   var pushArea = document.getElementById("inboxPush");
+  var clearBtn = document.getElementById("inboxClearBtn");
   var toast = document.getElementById("inboxToast");
   var csrfMeta = document.querySelector('meta[name="csrf-token"]');
   var POLL_MS = 45000;
@@ -266,6 +267,31 @@
   }
 
   function renderPush() {
+    var isNativeApk = !!(
+      window.Capacitor &&
+      typeof window.Capacitor.isNativePlatform === "function" &&
+      window.Capacitor.isNativePlatform()
+    );
+    if (isNativeApk) {
+      pushArea.textContent = "";
+      var appNote = document.createElement("div");
+      appNote.className = "small muted grow";
+      appNote.textContent = "Mobile app alerts are active.";
+      pushArea.appendChild(appNote);
+      pushButton("Test", false, function () { post("/api/push/test").catch(function () {}); });
+      var voiceOn = true;
+      try { voiceOn = localStorage.getItem("hrms_mobile_voice") !== "0"; } catch (e) {}
+      pushButton(voiceOn ? "Voice: ON" : "Voice: OFF", false, function () {
+        var next = !voiceOn;
+        post("/api/mobile/voice-preference", { voice_enabled: next }).then(function (r) {
+          if (r && r.ok) {
+            try { localStorage.setItem("hrms_mobile_voice", next ? "1" : "0"); } catch (e) {}
+            renderPush();
+          }
+        }).catch(function () {});
+      });
+      return Promise.resolve();
+    }
     if (!window.isSecureContext) {
       pushMessage("Phone and computer alerts need the secure (https) address of this app.");
       return Promise.resolve();
@@ -345,6 +371,18 @@
         post("/api/push/unsubscribe", { endpoint: subscription.endpoint }, true);
         return subscription.unsubscribe();
       }).then(leave, leave);
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", function () {
+      post("/api/inbox/clear").then(function (r) {
+        if (!r || !r.ok) return;
+        state.items = [];
+        state.unread = 0;
+        renderBadge();
+        renderList();
+      }).catch(function () {});
     });
   }
 

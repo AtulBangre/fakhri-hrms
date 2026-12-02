@@ -126,7 +126,10 @@
           <div class="bell-wrap">
             <button class="icon-btn" id="bellBtn" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="inboxPanel">{{ icon('bell') }}<em class="bell-badge hidden" id="bellBadge"></em></button>
             <div class="inbox-panel hidden" id="inboxPanel">
-              <div class="inbox-head"><strong>Notifications</strong></div>
+              <div class="inbox-head" style="display:flex;align-items:center;justify-content:space-between;gap:.5rem">
+                <strong>Notifications</strong>
+                <button type="button" class="btn btn-sm" id="inboxClearBtn" style="padding:2px 8px;font-size:.75rem">Clear all</button>
+              </div>
               <div class="inbox-list" id="inboxList"></div>
               <div class="inbox-push" id="inboxPush"></div>
             </div>

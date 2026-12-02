@@ -73,6 +73,12 @@ def mark_seen(payload: SeenRequest, user: SessionUser = Depends(_member_with_csr
     return {"ok": True}
 
 
+@router.post("/inbox/clear")
+def clear_all_inbox(user: SessionUser = Depends(_member_with_csrf), storage=Depends(get_storage)):
+    notify.clear_inbox(storage, user.id)
+    return {"ok": True}
+
+
 @router.post("/push/subscribe")
 async def subscribe(request: Request, user: SessionUser = Depends(_member_with_csrf), storage=Depends(get_storage)):
     try:

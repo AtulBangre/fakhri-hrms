@@ -75,13 +75,27 @@ def create_announcement(
     if also_whatsapp:
         channels.append("whatsapp")
 
-    message = "Announcement published."
+    # Always notify active portal users via Bell + Web/Mobile Push for live announcements.
+    aud = (audience or "all").strip().lower()
+    if aud == "employees":
+        role_sql = "role = 'employee'"
+    elif aud == "hr":
+        role_sql = "role = 'hr'"
+    else:
+        role_sql = "role IN ('employee', 'hr')"
+    target_users = storage.query(f"SELECT id, role FROM users WHERE active = 1 AND {role_sql}")
+    pushed_count = 0
+    for tu in target_users:
+        target_url = "/me" if tu["role"] == "employee" else "/announcements"
+        if notify.push_user(storage, settings, tu["id"], title, body, target_url, category="announcement"):
+            pushed_count += 1
+
+    message = f"Announcement published (notified {pushed_count} user(s))."
     if channels:
         queued = announcement_service.broadcast(storage, settings, announcement, channels=channels)
         message += f" Queued {queued.get('email', 0)} email(s) and {queued.get('whatsapp', 0)} WhatsApp message(s)."
-        if send_now:
-            notify.wake()
-            message += " Sending now in the background."
+    if pushed_count or (channels and send_now):
+        notify.wake()
     return redirect("/announcements", ok=message)
 
 

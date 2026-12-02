@@ -452,11 +452,33 @@ def push_punch(storage: Storage, settings: Settings, employee: dict[str, Any], o
 INBOX_SIZE = 30
 
 
+def inbox_cleared_after(storage: Storage, user_id: int) -> int:
+    try:
+        return int(storage.get_setting(f"inbox_cleared:{int(user_id)}", "0") or 0)
+    except ValueError:
+        return 0
+
+
+def clear_inbox(storage: Storage, user_id: int, last_id: int | None = None) -> None:
+    if last_id is None:
+        last_id = int(
+            storage.scalar(
+                "SELECT COALESCE(MAX(id), 0) FROM notifications WHERE channel = 'push' AND recipient = ?",
+                (f"user:{int(user_id)}",),
+            )
+            or 0
+        )
+    if last_id > inbox_cleared_after(storage, user_id):
+        storage.set_setting(f"inbox_cleared:{int(user_id)}", str(int(last_id)))
+    mark_inbox_seen(storage, user_id, last_id)
+
+
 def inbox_rows(storage: Storage, user_id: int) -> list[dict[str, Any]]:
+    cleared = inbox_cleared_after(storage, user_id)
     return storage.query(
         "SELECT id, subject, body, meta, created_at FROM notifications "
-        "WHERE channel = 'push' AND recipient = ? ORDER BY id DESC LIMIT ?",
-        (f"user:{int(user_id)}", INBOX_SIZE),
+        "WHERE channel = 'push' AND recipient = ? AND id > ? ORDER BY id DESC LIMIT ?",
+        (f"user:{int(user_id)}", cleared, INBOX_SIZE),
     )
 
 
