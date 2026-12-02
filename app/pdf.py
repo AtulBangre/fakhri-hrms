@@ -616,10 +616,28 @@ class PayslipPDF(UnicodeFontsMixin, FPDF):
         text_x = MARGIN
         if self.show_logo and self.logo_path and Path(self.logo_path).is_file():
             try:
+                from PIL import Image
+
+                with Image.open(self.logo_path) as im:
+                    img_w, img_h = im.size
+                if img_w > 0 and img_h > 0:
+                    scale = min(44.0 / img_w, 13.0 / img_h)
+                    draw_w = img_w * scale
+                    draw_h = img_h * scale
+                else:
+                    draw_w, draw_h = 14.0, 14.0
+                box_w = draw_w + 4.0
+                box_h = 16.0
                 self.set_fill_color(255, 255, 255)
-                self.rect(MARGIN, 4, 16, 16, style="F")
-                self.image(self.logo_path, x=MARGIN + 1, y=5, w=14, h=14)
-                text_x = MARGIN + 20
+                self.rect(MARGIN, 4, box_w, box_h, style="F")
+                self.image(
+                    self.logo_path,
+                    x=MARGIN + 2.0,
+                    y=4.0 + (box_h - draw_h) / 2.0,
+                    w=draw_w,
+                    h=draw_h,
+                )
+                text_x = MARGIN + box_w + 4.0
             except Exception:
                 pass
         avail_w = PAGE_W - MARGIN - text_x

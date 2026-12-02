@@ -219,3 +219,44 @@ def test_all_payslips_hub_and_verification(hr_client: TestClient, storage, staff
     # Employees page has Verify Payslip quick search button & modal
     emp_page = hr_client.get("/employees").text
     assert "Verify Payslip" in emp_page and "verifyPayslipModal" in emp_page
+
+
+def test_wide_logo_pdf_renders_cleanly(tmp_path):
+    from PIL import Image
+
+    logo_file = tmp_path / "wide_logo.png"
+    Image.new("RGBA", (360, 100), (153, 27, 27, 255)).save(logo_file)
+
+    doc = pdf.payslip_document(
+        {
+            "id": 99,
+            "payslip_number": "FIS-2026-0099",
+            "employee_code": "EMP099",
+            "employee_name": "Wide Logo User",
+            "department": "Engineering",
+            "designation": "Developer",
+            "joined_on": "2024-01-01",
+            "period": "2026-11",
+            "basis_days": 30,
+            "present_days": 30,
+            "paid_leave_days": 0,
+            "lop_days": 0,
+            "monthly_gross": 50000,
+            "earned_gross": 50000,
+            "net_pay": 48000,
+            "status": "finalized",
+        },
+        org_name="Fakhri IT Services",
+        period_label="November 2026",
+        branding={
+            "brand": "#991b1b",
+            "subtitle": "Salary slip",
+            "show_logo": True,
+            "show_org_name": False,
+            "logo_path": str(logo_file),
+            "logo_url": "/payslips/logo/wide_logo.png",
+        },
+    )
+    rendered = pdf.render_document_pdf(doc)
+    assert rendered.startswith(b"%PDF")
+    assert len(rendered) > 1500

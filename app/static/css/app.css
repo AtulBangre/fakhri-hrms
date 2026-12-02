@@ -2390,7 +2390,7 @@ td[data-label="Source"] .chip { white-space: normal; height: auto; padding-block
 .doc * { box-sizing: border-box; }
 .doc-bar { background: var(--doc-brand); color: #fff; margin: 0 -14mm; height: 24mm; padding: 4mm 14mm 0; display: flex; align-items: center; }
 .doc-bar-row { display: flex; align-items: center; gap: 4mm; width: 100%; min-width: 0; }
-.doc-logo { width: 14mm; height: 14mm; object-fit: contain; background: #fff; border-radius: 2mm; padding: 1mm; flex-shrink: 0; }
+.doc-logo { height: 14mm; width: auto; max-width: 48mm; object-fit: contain; background: #fff; border-radius: 2mm; padding: 1.2mm 2.5mm; flex-shrink: 0; }
 .doc-bar-text { min-width: 0; flex: 1; }
 .doc-org { font-size: 16pt; font-weight: 700; line-height: 7mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .doc-subtitle { font-size: 9pt; line-height: 5mm; }
