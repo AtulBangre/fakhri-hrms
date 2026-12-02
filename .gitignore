@@ -21,6 +21,8 @@ data/*.txt
 .env
 .env.*
 .env.production
+*firebase-adminsdk*.json
+firebase-service-account.json
 
 # Generated icons can be rebuilt with `python cli.py make-icons`
 # (kept in git on purpose so the PWA works after a clone without running it)
