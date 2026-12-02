@@ -101,3 +101,64 @@ def test_push(
                      "This device will now receive HRMS alerts.", "/", category="push_test")
     notify.wake()
     return {"ok": True}
+
+
+class MobileDeviceRequest(BaseModel):
+    token: str
+    platform: str = "android"
+    device_name: str = ""
+    voice_enabled: bool = True
+
+
+class MobileUnregisterRequest(BaseModel):
+    token: str
+
+
+class MobileVoiceRequest(BaseModel):
+    voice_enabled: bool
+
+
+@router.post("/mobile/register-device")
+def register_mobile_device(
+    payload: MobileDeviceRequest,
+    user: SessionUser = Depends(_member_with_csrf),
+    storage=Depends(get_storage),
+):
+    from .. import fcm
+
+    try:
+        fcm.register_device(
+            storage,
+            user.id,
+            platform=payload.platform,
+            token=payload.token,
+            device_name=payload.device_name,
+            voice_enabled=payload.voice_enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True}
+
+
+@router.post("/mobile/unregister-device")
+def unregister_mobile_device(
+    payload: MobileUnregisterRequest,
+    user: SessionUser = Depends(_member_with_csrf),
+    storage=Depends(get_storage),
+):
+    from .. import fcm
+
+    fcm.unregister_device(storage, payload.token, user_id=user.id)
+    return {"ok": True}
+
+
+@router.post("/mobile/voice-preference")
+def set_mobile_voice_preference(
+    payload: MobileVoiceRequest,
+    user: SessionUser = Depends(_member_with_csrf),
+    storage=Depends(get_storage),
+):
+    from .. import fcm
+
+    fcm.set_voice_preference(storage, user.id, payload.voice_enabled)
+    return {"ok": True, "voice_enabled": payload.voice_enabled}

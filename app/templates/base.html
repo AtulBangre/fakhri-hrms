@@ -370,6 +370,7 @@
 {% if user and (user.is_hr or user.is_employee) %}
   <div class="inbox-toast hidden no-print" id="inboxToast" role="status"></div>
   <script src="/static/js/inbox.js?v={{ asset_version }}" defer></script>
+  <script src="/static/js/native-bridge.js?v={{ asset_version }}" defer></script>
 {% endif %}
 {% block scripts %}{% endblock %}
 </body>

@@ -1136,28 +1136,47 @@ def _send_meta_whatsapp(settings: Settings, row: dict[str, Any]) -> str:
 
 
 def _send_push(storage: Storage, settings: Settings, row: dict[str, Any]) -> str:
-    """Deliver to each device of one login. No device is fine: the bell still has it."""
-    from . import push
+    """Deliver to each web-push & native mobile device of one login. No device is fine: the bell still has it."""
+    from . import fcm, push
 
     user_id = int(row["recipient"].split(":", 1)[1])
     user = storage.query_one("SELECT active FROM users WHERE id = ?", (user_id,))
     if not user or not user["active"]:
         return "login is not active"
-    devices = push.subscriptions(storage, user_id)
-    if not devices:
+    web_devices = push.subscriptions(storage, user_id)
+    mobile_devices = fcm.devices_for_user(storage, user_id) if fcm.is_configured(settings) else []
+    if not web_devices and not mobile_devices:
         return "saved to inbox; no device registered"
     try:
         url = json.loads(row.get("meta") or "{}").get("url") or "/"
     except ValueError:
         url = "/"
-    payload = {"id": row["id"], "title": row["subject"] or "Notification", "body": row["body"], "url": url}
+    title = row["subject"] or "Notification"
+    body = row["body"] or ""
+    payload = {"id": row["id"], "title": title, "body": body, "url": url}
     delivered, errors = 0, []
-    for device in devices:
+    for device in web_devices:
         try:
             push.send(settings, device, payload)
             delivered += 1
         except push.PushGone:
             push.unsubscribe(storage, user_id, device["endpoint"])
+        except Exception as exc:
+            errors.append(str(exc))
+    for mdev in mobile_devices:
+        try:
+            fcm.send_to_device(
+                settings,
+                mdev,
+                notif_id=row["id"],
+                title=title,
+                body=body,
+                url=url,
+                category=row.get("category") or "system",
+            )
+            delivered += 1
+        except fcm.TokenGone:
+            fcm.unregister_device(storage, mdev["token"], user_id=user_id)
         except Exception as exc:
             errors.append(str(exc))
     if errors and not delivered:

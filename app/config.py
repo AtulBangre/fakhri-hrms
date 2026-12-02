@@ -159,6 +159,8 @@ class Settings:
     notify_push: bool = field(default_factory=lambda: _env_bool("HRMS_NOTIFY_PUSH", True))
     #: Contact the browser push services can reach the sender at.
     push_subject: str = field(default_factory=lambda: _env("HRMS_PUSH_SUBJECT", "mailto:hr@fakhriitservices.com"))
+    #: Path to Firebase service account JSON for native Android/iOS FCM push.
+    firebase_credentials_path: str = field(default_factory=lambda: _env("HRMS_FIREBASE_CREDENTIALS", ""))
     #: Birthday and anniversary wishes to employees, and reminders to HR.
     notify_celebrations: bool = field(default_factory=lambda: _env_bool("HRMS_NOTIFY_CELEBRATIONS", True))
     #: Local hour from which each day's wishes and reminders go out.

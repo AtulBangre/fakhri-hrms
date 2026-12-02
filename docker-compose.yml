@@ -68,6 +68,7 @@ services:
       HRMS_WAHA_URL: "http://waha:3000"
       HRMS_WAHA_API_KEY: "${HRMS_WAHA_API_KEY:-}"
       HRMS_WHATSAPP_PROVIDER: "${HRMS_WHATSAPP_PROVIDER:-console}"
+      HRMS_FIREBASE_CREDENTIALS: "${HRMS_FIREBASE_CREDENTIALS:-/app/data/firebase-service-account.json}"
       HRMS_DATA_DIR: /app/data
       PORT: "8100"
       WORKERS: "1"

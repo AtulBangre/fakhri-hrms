@@ -1,0 +1,74 @@
+"""Tests for mobile device registration, voice preferences, and FCM payload building."""
+
+from __future__ import annotations
+
+from app import fcm
+from tests.helpers import csrf_of
+
+
+def test_mobile_device_register_reassign_and_unregister(hr_client, ess_client, storage):
+    # Unauthenticated/missing CSRF is rejected
+    r_no_csrf = hr_client.post("/api/mobile/register-device", json={"token": "tok-1", "platform": "android"})
+    assert r_no_csrf.status_code == 403
+
+    csrf_hr = csrf_of(hr_client, "/dashboard")
+    r_reg = hr_client.post(
+        "/api/mobile/register-device",
+        headers={"X-CSRF-Token": csrf_hr},
+        json={"token": "shared-phone-tok", "platform": "android", "device_name": "Pixel 8"},
+    )
+    assert r_reg.status_code == 200
+    assert r_reg.json()["ok"] is True
+
+    # Shared phone: employee logs in and registers the same token -> reassigned cleanly
+    csrf_emp = csrf_of(ess_client, "/me")
+    r_emp = ess_client.post(
+        "/api/mobile/register-device",
+        headers={"X-CSRF-Token": csrf_emp},
+        json={"token": "shared-phone-tok", "platform": "android", "device_name": "Pixel 8"},
+    )
+    assert r_emp.status_code == 200
+    rows = storage.query("SELECT user_id FROM mobile_devices WHERE token = ?", ("shared-phone-tok",))
+    assert len(rows) == 1
+
+    # Voice preference toggle
+    r_pref = ess_client.post(
+        "/api/mobile/voice-preference",
+        headers={"X-CSRF-Token": csrf_emp},
+        json={"voice_enabled": False},
+    )
+    assert r_pref.status_code == 200
+    assert r_pref.json()["voice_enabled"] is False
+
+    # Unregister on logout
+    r_unreg = ess_client.post(
+        "/api/mobile/unregister-device",
+        headers={"X-CSRF-Token": csrf_emp},
+        json={"token": "shared-phone-tok"},
+    )
+    assert r_unreg.status_code == 200
+    assert storage.query("SELECT id FROM mobile_devices WHERE token = ?", ("shared-phone-tok",)) == []
+
+
+def test_fcm_payload_android_data_only_and_ios_caf():
+    android_msg = fcm.build_message(
+        {"token": "a-tok", "platform": "android", "voice_enabled": 1},
+        notif_id=101,
+        title="Checked in at 10:05",
+        body="Have a good day at work.",
+        url="/me",
+        category="attendance_check_in",
+    )
+    assert "notification" not in android_msg["message"]  # must be data-only for killed-app TTS
+    assert android_msg["message"]["android"]["priority"] == "HIGH"
+    assert android_msg["message"]["data"]["speak_text"] == "Checked in at 10:05. Have a good day at work."
+
+    ios_msg = fcm.build_message(
+        {"token": "i-tok", "platform": "ios", "voice_enabled": 1},
+        notif_id=102,
+        title="Checked out at 18:30",
+        body="Attendance for today is complete.",
+        url="/me",
+        category="attendance_check_out",
+    )
+    assert ios_msg["message"]["apns"]["payload"]["aps"]["sound"] == "checkout.caf"

@@ -615,6 +615,18 @@ CREATE TABLE IF NOT EXISTS monthly_deductions (
 );
 CREATE INDEX IF NOT EXISTS idx_deductions_period ON monthly_deductions(period, status);
 CREATE INDEX IF NOT EXISTS idx_deductions_emp ON monthly_deductions(employee_id, period);
+
+CREATE TABLE IF NOT EXISTS mobile_devices (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    platform      TEXT NOT NULL CHECK (platform IN ('android', 'ios')),
+    token         TEXT NOT NULL UNIQUE,
+    device_name   TEXT,
+    voice_enabled INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mobile_devices_user ON mobile_devices(user_id);
 """
 
 

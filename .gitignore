@@ -28,3 +28,12 @@ data/*.txt
 # Scratch
 *.log
 .DS_Store
+
+# Mobile Capacitor build artifacts
+mobile/node_modules/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/ios/App/Pods/
+mobile/ios/App/build/
+

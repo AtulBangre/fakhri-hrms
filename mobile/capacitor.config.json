@@ -1,0 +1,24 @@
+{
+  "appId": "com.fakhriitservices.hrms",
+  "appName": "Fakhri HRMS",
+  "webDir": "www",
+  "server": {
+    "url": "https://hrms.fakhriitservices.com",
+    "cleartext": false,
+    "allowNavigation": ["hrms.fakhriitservices.com"]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    },
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "backgroundColor": "#991b1b"
+    }
+  }
+}
