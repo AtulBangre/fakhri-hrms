@@ -1,29 +1,50 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Fakhri HRMS</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Fakhri HRMS — Select Workspace</title>
   <style>
-    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #f8fafc; color: #0f172a; padding: 24px; text-align: center; }
-    .box { max-width: 360px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px 22px;
-      box-shadow: 0 10px 30px rgba(15, 23, 42, .08); }
-    .mark { width: 54px; height: 54px; border-radius: 14px; background: #991b1b; color: #fff;
-      font-weight: 800; font-size: 24px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px; }
-    h1 { margin: 0 0 8px; font-size: 1.15rem; }
-    p { margin: 0 0 18px; font-size: .9rem; color: #475569; line-height: 1.45; }
-    button { background: #991b1b; color: #fff; border: 0; border-radius: 10px; padding: 11px 22px;
-      font-size: .95rem; font-weight: 600; cursor: pointer; width: 100%; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; background:#140c0e; color:#f4f4f5; font-family:system-ui,-apple-system,sans-serif; padding:20px; }
+    .card { width:100%; max-width:380px; background:#1f1316; border:1px solid rgba(255,255,255,.12); border-radius:16px; padding:24px; }
+    h1 { margin:0 0 6px; font-size:20px; }
+    p { margin:0 0 18px; color:#a1a1aa; font-size:13px; }
+    input { width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,.16); background:#140c0e; color:#fff; font-size:15px; }
+    button { margin-top:14px; width:100%; padding:12px; border:none; border-radius:10px; background:#8b1e32; color:#fff; font-weight:600; font-size:15px; cursor:pointer; }
+    .preset { background:transparent; border:1px solid rgba(255,255,255,.2); margin-top:10px; }
   </style>
 </head>
 <body>
-  <div class="box">
-    <div class="mark">F</div>
-    <h1>Unable to reach Fakhri HRMS</h1>
-    <p>Please check your internet connection and tap Retry to open your workspace.</p>
-    <button type="button" onclick="window.location.href='https://hrms.fakhriitservices.com'">Retry Connection</button>
+  <div class="card">
+    <h1>Fakhri HRMS</h1>
+    <p>Enter your company workspace code (e.g. <code>acme</code>) or custom domain (e.g. <code>hr.company.com</code>)</p>
+    <input id="slug" placeholder="company-code or hr.company.com" autocapitalize="none" autocomplete="off" />
+    <button onclick="go(document.getElementById('slug').value)">Continue to Workspace</button>
+    <button class="preset" onclick="go('fakhri')">Fakhri IT Services (Primary)</button>
   </div>
+  <script>
+    const BASE = "hrms.fakhriitservices.com";
+    const saved = localStorage.getItem("hrms_workspace_url") || localStorage.getItem("hrms_workspace_slug");
+    if (saved && !location.search.includes("switch=1")) {
+      const target = saved.startsWith("http") ? saved : ("https://" + saved + "." + BASE);
+      location.replace(target);
+    }
+    function go(raw) {
+      const val = String(raw || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      if (!val || val.length < 3) { alert("Enter a valid workspace code or domain."); return; }
+      let targetUrl = "";
+      if (val.includes(".")) {
+        if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(val)) { alert("Enter a valid domain name."); return; }
+        targetUrl = "https://" + val;
+      } else {
+        const slug = val.replace(/[^a-z0-9-]/g, "");
+        if (slug.length < 3) { alert("Enter a valid 3+ character workspace code."); return; }
+        localStorage.setItem("hrms_workspace_slug", slug);
+        targetUrl = "https://" + slug + "." + BASE;
+      }
+      localStorage.setItem("hrms_workspace_url", targetUrl);
+      location.href = targetUrl;
+    }
+  </script>
 </body>
 </html>

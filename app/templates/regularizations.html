@@ -24,7 +24,7 @@
   </div>
 
   {% if status == 'pending' and rows %}
-  <form id="bulkForm" method="post" action="/attendance/regularizations/bulk">
+  <form id="bulkForm" method="post" action="/attendance/regularizations/bulk" data-confirm="Apply this action to all selected regularization requests?">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="bulk-bar">
       <span><strong data-bulk-count>0</strong> selected</span>

@@ -81,6 +81,11 @@ def cycle_page(
     except appraisal.ValidationError as exc:
         return redirect("/appraisals", err=str(exc))
     rows = appraisal.cycle_appraisals(storage, cycle_id)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            rows = filter_by_dept_scope(rows, scope)
     distribution = {score: 0 for score in range(1, 6)}
     for row in rows:
         if row["final_rating"] is not None:
@@ -137,6 +142,8 @@ def review_page(
         row = appraisal.get_appraisal(storage, appraisal_id)
     except appraisal.ValidationError as exc:
         return redirect("/appraisals", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(row["employee_id"]))
     history = [item for item in appraisal.for_employee(storage, row["employee_id"]) if item["id"] != appraisal_id]
     return render(
         request, "appraisal_review.html", active="appraisals", user=user, row=row, history=history,
@@ -154,6 +161,12 @@ async def save_review(
 ):
     form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
+    try:
+        target_row = appraisal.get_appraisal(storage, appraisal_id)
+    except appraisal.ValidationError as exc:
+        return redirect("/appraisals", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(target_row["employee_id"]))
     complete = form.get("complete") == "1"
     try:
         row = appraisal.review(

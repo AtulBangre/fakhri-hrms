@@ -264,37 +264,49 @@ def submit_my_face(
     except FaceServiceError:
         pass
     try:
+        from ..uploads import enforce_storage_quota
+        enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(photo))
         account_service.submit_face_request(storage, settings, employee=employee, photo=photo, requested_by=user.id)
     except (UploadError, ValueError) as exc:
         return redirect("/me/face", err=str(exc))
     return redirect("/me/face", ok="Photo sent. HR will review it.")
 
 
+from ..rbac import check_employee_dept_scope, filter_by_dept_scope, get_user_dept_scope, require_staff_permission
+
+
 # --------------------------------------------------- HR: approve the requests
-@router.get("/profile-requests")
+@router.get("/profile-requests", dependencies=[Depends(require_staff_permission("employees.manage"))])
 def profile_requests(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
 ):
+    pending = account_service.pending_changes(storage)
+    decided = storage.query(
+        """
+        SELECT r.*, e.name AS employee_name, e.code AS employee_code, e.department AS department
+        FROM profile_change_requests r JOIN employees e ON e.id = r.employee_id
+        WHERE r.status != 'pending' ORDER BY r.decided_at DESC, r.id DESC LIMIT 25
+        """
+    )
+    if user.role == "staff":
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            pending = filter_by_dept_scope(pending, scope)
+            decided = filter_by_dept_scope(decided, scope)
     return render(
         request,
         "profile_requests.html",
         active="profile-requests",
         user=user,
-        pending=account_service.pending_changes(storage),
-        decided=storage.query(
-            """
-            SELECT r.*, e.name AS employee_name, e.code AS employee_code
-            FROM profile_change_requests r JOIN employees e ON e.id = r.employee_id
-            WHERE r.status != 'pending' ORDER BY r.decided_at DESC, r.id DESC LIMIT 25
-            """
-        ),
+        pending=pending,
+        decided=decided,
         fields=account_service.FIELD_LABELS,
     )
 
 
-@router.get("/profile-requests/{request_id}/photo")
+@router.get("/profile-requests/{request_id}/photo", dependencies=[Depends(require_staff_permission("employees.manage"))])
 def face_request_photo(
     request_id: int,
     user: SessionUser = Depends(require_hr),
@@ -303,11 +315,12 @@ def face_request_photo(
 ):
     """The submitted photo, for HR to compare with the employee. HR only."""
     row = storage.query_one(
-        "SELECT new_value FROM profile_change_requests WHERE id = ? AND field = ? AND status = 'pending'",
+        "SELECT employee_id, new_value FROM profile_change_requests WHERE id = ? AND field = ? AND status = 'pending'",
         (request_id, account_service.FACE_FIELD),
     )
     if row is None:
         return redirect("/profile-requests", err="That photo is no longer available.")
+    check_employee_dept_scope(storage, user, int(row["employee_id"]))
     try:
         path = path_for(settings, account_service.FACE_UPLOAD_KIND, row["new_value"])
     except UploadError as exc:
@@ -315,7 +328,7 @@ def face_request_photo(
     return FileResponse(path, headers={"Cache-Control": "no-store"})
 
 
-@router.post("/profile-requests/{request_id}/{decision}")
+@router.post("/profile-requests/{request_id}/{decision}", dependencies=[Depends(require_staff_permission("employees.manage"))])
 def decide_profile_request(
     request: Request,
     request_id: int,
@@ -330,6 +343,9 @@ def decide_profile_request(
     verify_form_csrf(user, csrf)
     if decision not in ("approve", "reject"):
         return redirect("/profile-requests", err="Unknown decision.")
+    req_row = storage.query_one("SELECT employee_id FROM profile_change_requests WHERE id = ?", (request_id,))
+    if req_row is not None:
+        check_employee_dept_scope(storage, user, int(req_row["employee_id"]))
     try:
         row = account_service.decide(
             storage, settings, request_id=request_id, approve=decision == "approve",

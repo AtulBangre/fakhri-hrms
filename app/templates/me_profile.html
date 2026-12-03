@@ -98,7 +98,7 @@
                   {{ item.old_value or '—' }} → {{ item.new_value if not item.masked else '•••• ' ~ item.new_value[-4:] }}
                 </span>
               </div>
-              <form method="post" action="/me/profile/request/{{ item.id }}/cancel">
+              <form method="post" action="/me/profile/request/{{ item.id }}/cancel" data-confirm="Withdraw this profile change request?">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <button class="btn btn-sm" type="submit">Withdraw</button>
               </form>

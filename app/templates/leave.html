@@ -212,7 +212,7 @@
       <span class="small">Employees requested these from their own login</span>
     </div>
     <div class="card-body" style="padding:0" data-bulk>
-      <form id="leaveBulkForm" method="post" action="/leave/bulk">
+      <form id="leaveBulkForm" method="post" action="/leave/bulk" data-confirm="Apply this action to all selected leave requests?">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="period" value="{{ period }}">
         <div class="bulk-bar" style="padding:.6rem 1rem;border-bottom:1px solid #f4e0bd;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">

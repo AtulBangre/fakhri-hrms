@@ -87,13 +87,19 @@
   function initLogoutCleanup() {
     document.addEventListener("submit", function (event) {
       var form = event.target;
-      if (!form || !form.getAttribute) return;
+      if (!form || !form.getAttribute || form.dataset.logoutCleaned === "1") return;
       if ((form.getAttribute("action") || "").indexOf("/logout") !== -1) {
         var tok = "";
         try { tok = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) {}
         if (tok) {
-          postJson("/api/mobile/unregister-device", { token: tok }, true).catch(function () {});
-          try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+          event.preventDefault();
+          form.dataset.logoutCleaned = "1";
+          postJson("/api/mobile/unregister-device", { token: tok }, true)
+            .catch(function () {})
+            .finally(function () {
+              try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+              form.submit();
+            });
         }
       }
     });

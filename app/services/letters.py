@@ -216,8 +216,8 @@ def build_employee_context(storage: Storage, employee_id: int, custom_data: dict
         "pan": emp.get("pan") or "",
         "uan": emp.get("uan") or "",
         "bank_name": emp.get("bank_name") or "",
-        "bank_account": emp.get("bank_account") or "",
-        "ifsc": emp.get("bank_ifsc") or "",
+        "bank_account": emp.get("account_number") or emp.get("bank_account") or "",
+        "ifsc": emp.get("ifsc") or emp.get("bank_ifsc") or "",
     }
     if custom_data:
         for k, v in custom_data.items():

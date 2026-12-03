@@ -376,6 +376,7 @@
 
   if (clearBtn) {
     clearBtn.addEventListener("click", function () {
+      if (!window.confirm("Clear all notifications from your inbox?")) return;
       post("/api/inbox/clear").then(function (r) {
         if (!r || !r.ok) return;
         state.items = [];

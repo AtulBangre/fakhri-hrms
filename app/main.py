@@ -54,6 +54,20 @@ SECURITY_HEADERS = {
     ),
 }
 
+PLATFORM_SECURITY_HEADERS = {
+    **SECURITY_HEADERS,
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: blob: https://*.razorpay.com; "
+        "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; "
+        "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; "
+        "object-src 'none'; base-uri 'self'; form-action 'self' https: http:; frame-ancestors 'self'"
+    ),
+}
+
 
 def _configure_logging(settings: Settings) -> None:
     logging.basicConfig(
@@ -79,20 +93,41 @@ async def lifespan(app: FastAPI):
 
     app.state.storage = Storage(settings)
     app.state.face = FaceService(settings)
-    app.state.notifier = NotificationWorker(app.state.storage, settings)
+    master_db = None
+    tenant_pool = None
+    if settings.saas_mode:
+        from .platform.master_db import MasterStorage
+        from .platform.routes import create_platform_app
+        from .tenant_pool import TenantStoragePool
+
+        master_db = MasterStorage(settings.data_dir / "master.db")
+        tenant_pool = TenantStoragePool(settings, max_open_dbs=settings.pool_max_dbs)
+        app.state.master_db = master_db
+        app.state.tenant_pool = tenant_pool
+        app.state.platform_app = create_platform_app(settings, master_db)
+        app.state.platform_app.state.tenant_pool = tenant_pool
+    app.state.notifier = NotificationWorker(
+        app.state.storage,
+        settings,
+        master_db=master_db,
+        tenant_pool=tenant_pool,
+    )
     app.state.notifier.start()
-    app.state.supabase_sync = SupabaseSyncWorker(app.state.storage, settings)
-    app.state.supabase_sync.start()
+    if not settings.saas_mode:
+        app.state.supabase_sync = SupabaseSyncWorker(app.state.storage, settings)
+        app.state.supabase_sync.start()
+        created = ensure_default_users(app.state.storage, settings)
+        try:  # one-time clean-up of arrears written by the previous release (idempotent)
+            from .services import payroll as payroll_service
 
-    created = ensure_default_users(app.state.storage, settings)
-    try:  # one-time clean-up of arrears written by the previous release (idempotent)
-        from .services import payroll as payroll_service
-
-        repaired = payroll_service.repair_legacy_arrears(app.state.storage)
-        if repaired["drafts"] or repaired["booked"]:
-            logger.warning("Repaired legacy arrears: %s", repaired)
-    except Exception:  # pragma: no cover - a repair problem must never stop the app
-        logger.exception("legacy arrears repair failed; continuing")
+            repaired = payroll_service.repair_legacy_arrears(app.state.storage)
+            if repaired["drafts"] or repaired["booked"]:
+                logger.warning("Repaired legacy arrears: %s", repaired)
+        except Exception:  # pragma: no cover - a repair problem must never stop the app
+            logger.exception("legacy arrears repair failed; continuing")
+    else:
+        app.state.supabase_sync = None
+        created = []
     health = app.state.face.health()
 
     logger.info("=" * 70)
@@ -122,9 +157,13 @@ async def lifespan(app: FastAPI):
     finally:
         if hasattr(app.state.face, "close"):
             app.state.face.close()
-        if hasattr(app.state, "supabase_sync"):
+        if getattr(app.state, "supabase_sync", None) is not None:
             app.state.supabase_sync.stop()
         app.state.notifier.stop()
+        if hasattr(app.state, "tenant_pool"):
+            app.state.tenant_pool.close_all()
+        if hasattr(app.state, "master_db"):
+            app.state.master_db.close()
         app.state.storage.close()
         logger.info("HRMS stopped")
 
@@ -148,6 +187,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.add_middleware(GZipMiddleware, minimum_size=1000)
 
+    if settings.saas_mode:
+        from starlette.responses import PlainTextResponse
+        from .tenant_resolver import check_tenant_active, normalize_host, resolve_host_target
+
+        class SaaSRoutingMiddleware:
+            def __init__(self, inner_app):
+                self.inner_app = inner_app
+
+            async def __call__(self, scope, receive, send):
+                if scope["type"] != "http":
+                    await self.inner_app(scope, receive, send)
+                    return
+
+                headers = dict(scope.get("headers") or [])
+                raw_host = headers.get(b"host", b"").decode("latin-1")
+                path = scope.get("path", "")
+
+                master = getattr(app.state, "master_db", None)
+                if master is None:
+                    await self.inner_app(scope, receive, send)
+                    return
+
+                target_kind, tenant = resolve_host_target(master, raw_host, settings)
+                if target_kind == "platform":
+                    await app.state.platform_app(scope, receive, send)
+                    return
+
+                if path in ("/healthz", "/internal/caddy-allow-domain") or path.startswith("/static/"):
+                    await self.inner_app(scope, receive, send)
+                    return
+
+                if target_kind == "unknown" or tenant is None:
+                    resp = PlainTextResponse("Organization not found.", status_code=404)
+                    await resp(scope, receive, send)
+                    return
+
+                allowed, code, msg = check_tenant_active(tenant)
+                if not allowed:
+                    resp = PlainTextResponse(msg, status_code=code)
+                    await resp(scope, receive, send)
+                    return
+
+                t_storage, t_settings = app.state.tenant_pool.get(tenant)
+                state = scope.setdefault("state", {})
+                state["tenant"] = tenant
+                state["tenant_slug"] = tenant["slug"]
+                state["tenant_storage"] = t_storage
+                state["tenant_settings"] = t_settings
+                await self.inner_app(scope, receive, send)
+
+        app.add_middleware(SaaSRoutingMiddleware)
+
+        @app.get("/internal/caddy-allow-domain", include_in_schema=False)
+        def caddy_allow_domain(domain: str = ""):
+            clean = normalize_host(domain)
+            base = normalize_host(settings.base_domain)
+            if clean == normalize_host(settings.platform_host) or clean == base or clean.endswith(f".{base}"):
+                return PlainTextResponse("ok", status_code=200)
+            master = getattr(app.state, "master_db", None)
+            if master is not None and master.get_tenant_by_domain(clean) is not None:
+                return PlainTextResponse("ok", status_code=200)
+            return PlainTextResponse("Domain not registered", status_code=404)
+
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.middleware("http")
@@ -157,10 +259,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
         # Same policy the Caddy proxy sets, so a deployment without it is covered too (SEC-07).
-        for name, value in SECURITY_HEADERS.items():
+        hdrs = PLATFORM_SECURITY_HEADERS if (settings.saas_mode and getattr(request.state, "tenant_slug", None) is None) else SECURITY_HEADERS
+        for name, value in hdrs.items():
             response.headers.setdefault(name, value)
         elapsed_ms = (time.perf_counter() - started) * 1000
         response.headers["X-Processing-Time-Ms"] = f"{elapsed_ms:.1f}"
+        if settings.saas_mode:
+            import json as _json
+
+            logger.info(
+                _json.dumps(
+                    {
+                        "request_id": request.state.request_id,
+                        "tenant_slug": getattr(request.state, "tenant_slug", None) or "platform",
+                        "method": request.method,
+                        "path": request.url.path,
+                        "status": response.status_code,
+                        "duration_ms": round(elapsed_ms, 1),
+                    }
+                )
+            )
         if elapsed_ms > 2000:  # find what makes the app feel stuck
             logger.warning("slow request %.0f ms %s %s -> %s", elapsed_ms, request.method,
                            request.url.path, response.status_code)
@@ -214,12 +332,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             target = (parsed.path or "/") + "?" + urlencode(query)
             return RedirectResponse(target, status_code=303)
         session = get_session(request)
+        eff_settings = getattr(request.state, "tenant_settings", None) or settings
         return templates.TemplateResponse(
             request, "error.html",
-            {"request": request, "active": "", "user": session, "org_name": settings.org_name, "brand": BRAND,
+            {"request": request, "active": "", "user": session, "org_name": eff_settings.org_name, "brand": BRAND,
              "code": 400, "title": "Something is missing", "detail": message, "ok_message": None,
              "err_message": None, "csrf_token": session.csrf if session else "", "today": None,
-             "settings": settings},
+             "settings": eff_settings},
             status_code=400,
         )
 
@@ -229,11 +348,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path.startswith(("/api/", "/static/")) or "application/json" in request.headers.get("accept", ""):
             return JSONResponse({"error": {"message": detail}, "detail": detail}, status_code=403)
         session = get_session(request)
+        eff_settings = getattr(request.state, "tenant_settings", None) or settings
         return templates.TemplateResponse(
             request, "error.html",
-            {"request": request, "active": "", "user": session, "org_name": settings.org_name, "brand": BRAND,
+            {"request": request, "active": "", "user": session, "org_name": eff_settings.org_name, "brand": BRAND,
              "code": 403, "title": "Not allowed", "detail": detail, "ok_message": None, "err_message": None,
-             "csrf_token": session.csrf if session else "", "today": None, "settings": settings},
+             "csrf_token": session.csrf if session else "", "today": None, "settings": eff_settings},
             status_code=403,
         )
 
@@ -242,6 +362,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path.startswith(("/api/", "/static/")):
             return JSONResponse({"error": {"message": "Not found"}}, status_code=404)
         session = get_session(request)
+        eff_settings = getattr(request.state, "tenant_settings", None) or settings
         return templates.TemplateResponse(
             request,
             "error.html",
@@ -249,7 +370,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "request": request,
                 "active": "",
                 "user": session,
-                "org_name": settings.org_name,
+                "org_name": eff_settings.org_name,
                 "brand": BRAND,
                 "code": 404,
                 "title": "Page not found",
@@ -258,36 +379,126 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "err_message": None,
                 "csrf_token": session.csrf if session else "",
                 "today": None,
-                "settings": settings,
+                "settings": eff_settings,
             },
             status_code=404,
         )
 
+    from .services import employees as employees_service
+
+    @app.exception_handler(employees_service.ValidationError)
+    async def employee_validation_error(request: Request, exc: employees_service.ValidationError):
+        detail = str(exc) or "Requested employee record is unavailable."
+        if request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"error": {"message": detail}, "detail": detail}, status_code=400)
+        session = get_session(request)
+        eff_settings = getattr(request.state, "tenant_settings", None) or settings
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {
+                "request": request,
+                "active": "",
+                "user": session,
+                "org_name": eff_settings.org_name,
+                "brand": BRAND,
+                "code": 400,
+                "title": "Record unavailable",
+                "detail": detail,
+                "ok_message": None,
+                "err_message": None,
+                "csrf_token": session.csrf if session else "",
+                "today": None,
+                "settings": eff_settings,
+            },
+            status_code=400,
+        )
+
+    from fastapi import Depends
+    from .entitlements import require_module
+    from .rate_limit import rate_limit_tenant
+    from .rbac import require_staff_permission
+
     app.include_router(auth_routes.router)
     app.include_router(meta.router)
     app.include_router(dashboard.router)
-    app.include_router(employees.router)
-    app.include_router(regularizations.router)
-    app.include_router(attendance.router)
-    app.include_router(leave.router)
-    app.include_router(payroll.router)
+    app.include_router(
+        employees.router,
+        dependencies=[Depends(require_staff_permission("employees.view"))],
+    )
+    app.include_router(
+        regularizations.router,
+        dependencies=[Depends(require_module("attendance")), Depends(require_staff_permission("attendance.manage"))],
+    )
+    app.include_router(
+        attendance.router,
+        dependencies=[Depends(require_module("attendance")), Depends(require_staff_permission("attendance.view"))],
+    )
+    app.include_router(
+        leave.router,
+        dependencies=[Depends(require_module("attendance")), Depends(require_staff_permission("leave.manage"))],
+    )
+    app.include_router(
+        payroll.router,
+        dependencies=[
+            Depends(require_module("payroll")),
+            Depends(require_staff_permission("payroll.manage")),
+            Depends(rate_limit_tenant("payroll", limit=25, window_seconds=60)),
+        ],
+    )
     app.include_router(payslips.router)
-    app.include_router(deductions.router)
+    app.include_router(
+        deductions.router,
+        dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payroll.manage"))],
+    )
     app.include_router(me.router)
     app.include_router(account.router)
-    app.include_router(engagement.router)
+    app.include_router(
+        engagement.router,
+        dependencies=[Depends(require_staff_permission("announcements.manage"))],
+    )
     app.include_router(records.router)
-    app.include_router(tax.router)
-    app.include_router(exits.router)
-    app.include_router(appraisals.router)
-    app.include_router(celebrations.router)
-    app.include_router(field.router)
-    app.include_router(admin.router)
-    app.include_router(kiosk.router)
-    app.include_router(ai_hr.router)
+    app.include_router(
+        tax.router,
+        dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("tax_exits.manage"))],
+    )
+    app.include_router(
+        exits.router,
+        dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("tax_exits.manage"))],
+    )
+    app.include_router(
+        appraisals.router,
+        dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("appraisals.manage"))],
+    )
+    app.include_router(
+        celebrations.router,
+        dependencies=[Depends(require_staff_permission("announcements.manage"))],
+    )
+    app.include_router(
+        field.router,
+        dependencies=[Depends(require_module("biometric_kiosk"))],
+    )
+    app.include_router(
+        admin.router,
+        dependencies=[Depends(require_staff_permission("settings.manage"))],
+    )
+    app.include_router(
+        kiosk.router,
+        dependencies=[Depends(require_module("biometric_kiosk"))],
+    )
+    app.include_router(
+        ai_hr.router,
+        dependencies=[Depends(rate_limit_tenant("ai_hr", limit=40, window_seconds=60))],
+    )
     app.include_router(inbox.router)
-    app.include_router(letters.router)
-    app.include_router(loans.router)
+    app.include_router(
+        letters.router,
+        dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("letters_docs.manage"))],
+    )
+    app.include_router(
+        loans.router,
+        dependencies=[Depends(require_module("loans_expenses")), Depends(require_staff_permission("loans_expenses.manage"))],
+    )
     app.include_router(passkeys.router)
 
     return app

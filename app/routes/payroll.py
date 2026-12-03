@@ -58,6 +58,12 @@ def index(
     runs = payroll.list_runs(storage)
     run = payroll.get_run(storage, period)
     slips = payroll.slips_for_run(storage, run["id"]) if run else []
+    if slips and user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_rbac
+
+        scope = get_user_rbac(storage, user.id)["dept_scope"]
+        if scope:
+            slips = filter_by_dept_scope(slips, scope)
     unmarked = (
         attendance_service.unmarked_working_days(storage, settings, period)
         if not run or run["status"] == "draft" else []
@@ -223,6 +229,10 @@ def update_slip(
     period: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    slip_row = payroll.get_slip(storage, slip_id)
+    if slip_row is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(slip_row["employee_id"]))
     try:
         payroll.update_slip(
             storage, slip_id, bonus=_as_float(bonus), advance=_as_float(advance),
@@ -252,6 +262,8 @@ def payslip_pdf(
     slip = payroll.get_slip(storage, slip_id)
     if slip is None:
         return redirect("/payroll", err="Payslip not found.")
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     data = render_payslip(
         slip, settings=settings,
         org_name=storage.get_setting("org_name", settings.org_name),
@@ -277,6 +289,8 @@ def view_slip(
     slip = payroll.get_slip(storage, slip_id)
     if slip is None:
         return redirect("/payroll", err="Payslip not found.")
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     run = payroll.get_run(storage, slip["period"])
     label = orgtime.month_label(slip["period"])
     org_name = storage.get_setting("org_name", settings.org_name)

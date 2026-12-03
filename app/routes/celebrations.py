@@ -47,6 +47,14 @@ def celebrations_page(
     stats = celebrations_service.celebration_stats(storage, today)
     missing = celebrations_service.missing_dob_employees(storage)
     dept_list = employees_service.departments(storage)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            allowed = {d.strip().lower() for d in scope if d and d.strip()}
+            items = filter_by_dept_scope(items, scope)
+            missing = filter_by_dept_scope(missing, scope)
+            dept_list = [d for d in dept_list if str(d or "").strip().lower() in allowed]
 
     # Quick presets
     month_start = today.replace(day=1)

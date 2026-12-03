@@ -22,6 +22,7 @@ from datetime import date, datetime
 import csv
 import io
 import json
+import math
 import re
 import xml.etree.ElementTree as ET
 import xml.sax.saxutils
@@ -1125,7 +1126,12 @@ def export_balances_xlsx(storage: Storage, settings: Settings) -> bytes:
     """Generate styled Excel (.xlsx) file with leave quotas and balances for all active employees."""
     escape = xml.sax.saxutils.escape
     people = employees_service.list_employees(storage, status="active", limit=1000)
-    default_pl = storage.get_float("pl_annual_quota", 6.0)
+    pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
+    default_pl = (
+        storage.get_float("pl_accrual_per_month", 0.5)
+        if pl_mode == "accrual"
+        else storage.get_float("pl_annual_quota", 6.0)
+    )
     default_sl = storage.get_float("sl_annual_quota", 6.0)
     default_cl = storage.get_float("cl_annual_quota", 6.0)
 
@@ -1276,7 +1282,12 @@ def export_balances_xlsx(storage: Storage, settings: Settings) -> bytes:
 def export_balances_csv(storage: Storage, settings: Settings) -> str:
     """Export leave quotas for all active employees as a clean, editable CSV ready for re-import."""
     people = employees_service.list_employees(storage, status="active", limit=1000)
-    default_pl = storage.get_float("pl_annual_quota", 6.0)
+    pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
+    default_pl = (
+        storage.get_float("pl_accrual_per_month", 0.5)
+        if pl_mode == "accrual"
+        else storage.get_float("pl_annual_quota", 6.0)
+    )
     default_sl = storage.get_float("sl_annual_quota", 6.0)
     default_cl = storage.get_float("cl_annual_quota", 6.0)
     header = "Employee Code,Employee Name,Department,PL Quota,SL Quota,CL Quota,Unpaid LOP,Total Available"
@@ -1309,7 +1320,12 @@ def export_balances_csv(storage: Storage, settings: Settings) -> str:
 def get_balances_template_csv(storage: Storage) -> str:
     """Downloadable sample template pre-filled with all active employees to update their quotas."""
     people = employees_service.list_employees(storage, status="active", limit=1000)
-    default_pl = storage.get_float("pl_annual_quota", 6.0)
+    pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
+    default_pl = (
+        storage.get_float("pl_accrual_per_month", 0.5)
+        if pl_mode == "accrual"
+        else storage.get_float("pl_annual_quota", 6.0)
+    )
     default_sl = storage.get_float("sl_annual_quota", 6.0)
     default_cl = storage.get_float("cl_annual_quota", 6.0)
     header = "Employee Code,Employee Name,Department,PL Quota,SL Quota,CL Quota,Unpaid LOP"
@@ -1440,7 +1456,12 @@ def import_balances_data(storage: Storage, rows: list[list[str]], *, actor: str 
     col_cl: int | None = None
     col_lop: int | None = None  # recognised so it is never mistaken for PL; not imported
 
-    default_pl = storage.get_float("pl_annual_quota", 6.0)
+    pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
+    default_pl = (
+        storage.get_float("pl_accrual_per_month", 0.5)
+        if pl_mode == "accrual"
+        else storage.get_float("pl_annual_quota", 6.0)
+    )
     default_sl = storage.get_float("sl_annual_quota", 6.0)
     default_cl = storage.get_float("cl_annual_quota", 6.0)
     defaults = {
@@ -1504,8 +1525,8 @@ def import_balances_data(storage: Storage, rows: list[list[str]], *, actor: str 
                 if col_val != "":
                     try:
                         val = float(col_val)
-                        if val < 0:
-                            errors.append(f"Row {row_idx} ({code}): {label} cannot be negative ({val:g}).")
+                        if not math.isfinite(val) or val < 0:
+                            errors.append(f"Row {row_idx} ({code}): {label} must be a finite non-negative number.")
                             row_has_error = True
                             break
                         updates[db_field] = val

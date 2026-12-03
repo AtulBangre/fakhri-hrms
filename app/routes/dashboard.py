@@ -88,7 +88,11 @@ def live_scans(
     }
 
 
-@router.get("/audit")
+from ..entitlements import require_module
+from ..rbac import require_staff_permission
+
+
+@router.get("/audit", dependencies=[Depends(require_module("ai_cloud")), Depends(require_staff_permission("audit.view"))])
 def audit_log(
     request: Request,
     user: SessionUser = Depends(require_hr),

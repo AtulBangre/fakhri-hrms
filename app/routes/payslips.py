@@ -96,7 +96,11 @@ def _preview_doc(request: Request, storage: Any, settings: Any, template_id: int
     )
 
 
-@router.get("/payslips")
+from ..entitlements import require_module
+from ..rbac import require_staff_permission
+
+
+@router.get("/payslips", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def payslips_hub(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -130,6 +134,11 @@ def payslips_hub(
         page=page,
         per_page=per_page,
     )
+    if user.role == "staff" and hub.get("rows"):
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            hub["rows"] = filter_by_dept_scope(hub["rows"], scope)
     selected_tpl = None
     if edit_template is not None:
         selected_tpl = tpl_svc.get_template(storage, edit_template)
@@ -168,7 +177,7 @@ def payslips_hub(
     )
 
 
-@router.get("/payslips/preview")
+@router.get("/payslips/preview", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def payslips_preview_html(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -186,7 +195,7 @@ def payslips_preview_html(
     )
 
 
-@router.get("/payslips/preview.pdf")
+@router.get("/payslips/preview.pdf", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def payslips_preview_pdf(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -217,7 +226,7 @@ def payslip_logo(
     return FileResponse(path)
 
 
-@router.post("/payslips/templates/create")
+@router.post("/payslips/templates/create", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def create_payslip_template(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
@@ -242,7 +251,7 @@ def create_payslip_template(
     return redirect("/payslips", tab="settings", edit_template=tpl["id"], ok=f"Template '{tpl['name']}' created.")
 
 
-@router.post("/payslips/templates/{template_id}/update")
+@router.post("/payslips/templates/{template_id}/update", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 async def update_payslip_template(
     request: Request,
     template_id: int,
@@ -281,8 +290,11 @@ async def update_payslip_template(
             if sniffed is None or sniffed[0] not in ("image/png", "image/jpeg", "image/webp"):
                 return redirect("/payslips", tab="settings", edit_template=template_id,
                                 err="Logo must be a valid PNG, JPG, or WEBP image.")
-            branding_dir = Path(settings.data_dir) / "uploads" / "branding"
-            branding_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                uploads.enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(content))
+            except uploads.UploadError as exc:
+                return redirect("/payslips", tab="settings", edit_template=template_id, err=str(exc))
+            branding_dir = uploads.upload_dir(settings, "branding")
             logo_filename = f"tpl-{template_id}-{secrets.token_hex(6)}{sniffed[1]}"
             (branding_dir / logo_filename).write_bytes(content)
 
@@ -318,7 +330,7 @@ async def update_payslip_template(
     return redirect("/payslips", tab="settings", edit_template=tpl["id"], ok=f"Template '{tpl['name']}' saved.")
 
 
-@router.post("/payslips/templates/{template_id}/default")
+@router.post("/payslips/templates/{template_id}/default", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def set_default_payslip_template(
     template_id: int,
     user: SessionUser = Depends(require_hr),
@@ -333,7 +345,7 @@ def set_default_payslip_template(
     return redirect("/payslips", tab="settings", edit_template=tpl["id"], ok=f"'{tpl['name']}' is now the default template.")
 
 
-@router.post("/payslips/templates/{template_id}/duplicate")
+@router.post("/payslips/templates/{template_id}/duplicate", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def duplicate_payslip_template(
     template_id: int,
     user: SessionUser = Depends(require_hr),
@@ -348,7 +360,7 @@ def duplicate_payslip_template(
     return redirect("/payslips", tab="settings", edit_template=tpl["id"], ok=f"Template duplicated as '{tpl['name']}'.")
 
 
-@router.post("/payslips/templates/{template_id}/delete")
+@router.post("/payslips/templates/{template_id}/delete", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def delete_payslip_template(
     template_id: int,
     user: SessionUser = Depends(require_hr),
@@ -363,7 +375,7 @@ def delete_payslip_template(
     return redirect("/payslips", tab="settings", ok="Template deleted.")
 
 
-@router.post("/payslips/numbering")
+@router.post("/payslips/numbering", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
 def save_payslip_numbering(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),

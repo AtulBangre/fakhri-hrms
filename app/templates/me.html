@@ -149,13 +149,15 @@
   </a>
 {% endif %}
 
+{% set _memods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
+{% if 'omnichannel_apk' in _memods %}
 <div data-android-apk-cta class="apk-cta-card mb-3" style="display:none;margin-top:0">
   <div class="apk-cta-row">
     <span class="apk-cta-icon" aria-hidden="true">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85-.29-.15-.65-.06-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67c-.19-.29-.55-.38-.84-.22-.3.16-.42.54-.26.85l1.84 3.18C3.58 11.03 1.72 13.79 1.5 17h21c-.22-3.21-2.08-5.97-4.9-7.52zM7 14.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
     </span>
     <div class="apk-cta-text">
-      <strong>Install Fakhri HRMS Android App</strong>
+      <strong>Install {{ org_name }} Android App</strong>
       <span>Get instant check-in/out &amp; leave voice notifications even on lock screen.</span>
     </div>
     <div class="apk-cta-actions">
@@ -167,6 +169,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 
 {% if recognition and recognition.candidate %}
   {% set my = recognition.candidate %}
@@ -374,26 +377,36 @@
       </span>
       <span class="me-app-label">Apply Leave</span>
     </a>
+    {% if 'payroll' in _memods %}
     <a class="me-app-item" href="/me/payslips">
       <span class="me-app-icon bg-ios-payslip">{{ icon('file') }}</span>
       <span class="me-app-label">Payslips</span>
     </a>
+    {% endif %}
+    {% if 'loans_expenses' in _memods %}
     <a class="me-app-item" href="/me/loans">
       <span class="me-app-icon bg-ios-loan">{{ icon('wallet') }}</span>
       <span class="me-app-label">Loans</span>
     </a>
+    {% endif %}
+    {% if 'payroll' in _memods %}
     <a class="me-app-item" href="/me/tax">
       <span class="me-app-icon bg-ios-tax">{{ icon('calculator') }}</span>
       <span class="me-app-label">Income Tax</span>
     </a>
+    {% endif %}
+    {% if 'loans_expenses' in _memods %}
     <a class="me-app-item" href="/me/expenses">
       <span class="me-app-icon bg-ios-expense">{{ icon('receipt') }}</span>
       <span class="me-app-label">Expenses</span>
     </a>
+    {% endif %}
+    {% if 'performance_docs' in _memods %}
     <a class="me-app-item" href="/me/appraisal">
       <span class="me-app-icon bg-ios-appraisal">{{ icon('star') }}</span>
       <span class="me-app-label">Appraisal</span>
     </a>
+    {% endif %}
     <a class="me-app-item" href="/me/profile">
       <span class="me-app-icon bg-ios-profile">{{ icon('user') }}</span>
       <span class="me-app-label">Profile</span>
@@ -457,6 +470,7 @@
   </div>
 
   <div class="me-col">
+    {% if 'payroll' in _memods %}
     <!-- Apple Wallet Pass Payslip Card -->
     <section class="me-wallet-pass me-order-3" data-salary-scope>
       <div class="me-wallet-head">
@@ -492,6 +506,7 @@
         </div>
       {% endif %}
     </section>
+    {% endif %}
 
     <!-- Multi-Segment Leave Balance Meter -->
     <div class="card mb-3 me-order-2">
@@ -534,6 +549,7 @@
       </div>
     </div>
 
+    {% if 'loans_expenses' in _memods %}
     <!-- Active Loan & Advances Card -->
     <div class="card mb-3 me-order-4">
       <div class="card-head">
@@ -564,6 +580,7 @@
         {% endif %}
       </div>
     </div>
+    {% endif %}
 
     <!-- My Details Card -->
     <div class="card me-order-5">

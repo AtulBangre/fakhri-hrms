@@ -41,6 +41,8 @@ SCRYPT_P = 1
 DK_LEN = 32
 
 ROLE_HR = "hr"
+ROLE_ADMIN = "admin"
+ROLE_STAFF = "staff"
 ROLE_KIOSK = "kiosk"
 ROLE_EMPLOYEE = "employee"
 
@@ -81,10 +83,12 @@ class SessionUser:
     employee_id: int | None = None
     exp: int = 0
     session_version: int = 0
+    tenant_slug: str | None = None
+    support_mode: bool = False
 
     @property
     def is_hr(self) -> bool:
-        return self.role == ROLE_HR
+        return self.role in (ROLE_HR, ROLE_ADMIN, ROLE_STAFF)
 
     @property
     def is_kiosk(self) -> bool:
@@ -125,6 +129,8 @@ def create_session_token(user: dict[str, Any], settings: Settings, *, lifetime_s
         "csrf": csrf,
         "exp": int(time.time()) + int(lifetime_seconds),
         "sv": int(user.get("session_version") or 0),
+        "ts": user.get("tenant_slug"),
+        "sm": bool(user.get("support_mode", False)),
     }
     encoded = _b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     token = f"{encoded}.{_sign(encoded, settings.secret_key)}"
@@ -138,6 +144,8 @@ def create_session_token(user: dict[str, Any], settings: Settings, *, lifetime_s
         csrf=csrf,
         exp=payload["exp"],
         session_version=payload["sv"],
+        tenant_slug=payload.get("ts"),
+        support_mode=bool(payload.get("sm", False)),
     )
     return token, session
 
@@ -164,6 +172,8 @@ def read_session_token(token: str | None, settings: Settings) -> SessionUser | N
         csrf=payload.get("csrf", ""),
         exp=int(payload["exp"]),
         session_version=int(payload.get("sv", 0)),
+        tenant_slug=payload.get("ts"),
+        support_mode=bool(payload.get("sm", False)),
     )
 
 
@@ -207,10 +217,13 @@ def get_session(request: Request) -> SessionUser | None:
     """
     if hasattr(request.state, "session_checked"):
         return request.state.session_checked
-    settings: Settings = request.app.state.settings
+    settings: Settings = getattr(request.state, "tenant_settings", None) or request.app.state.settings
     session = read_session_token(request.cookies.get(settings.session_cookie), settings)
+    active_slug = getattr(request.state, "tenant_slug", None)
+    if session is not None and active_slug and session.tenant_slug != active_slug:
+        session = None
     if session is not None:
-        storage = getattr(request.app.state, "storage", None)
+        storage = getattr(request.state, "tenant_storage", None) or getattr(request.app.state, "storage", None)
         row = storage.query_one(
             "SELECT active, session_version FROM users WHERE id = ?", (session.id,)
         ) if storage is not None else None
@@ -255,7 +268,7 @@ def require_hr_or_kiosk(request: Request) -> SessionUser:
     """The gate scanner. An employee login must not be able to open it unless remote work is enabled."""
     session = current_user(request)
     if session.is_employee:
-        storage = getattr(request.app.state, "storage", None)
+        storage = getattr(request.state, "tenant_storage", None) or getattr(request.app.state, "storage", None)
         if storage is not None and session.employee_id:
             emp = storage.query_one("SELECT remote_work_enabled FROM employees WHERE id = ?", (session.employee_id,))
             if emp and emp.get("remote_work_enabled"):

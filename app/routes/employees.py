@@ -6,7 +6,7 @@ import math
 
 import json
 from datetime import date
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from urllib.parse import urlencode
 
@@ -53,6 +53,13 @@ def _month_presets(today: date) -> dict[str, str]:
 
 router = APIRouter(prefix="/employees", tags=["employees"])
 
+
+def _require_emp_access(storage, user: SessionUser, employee_id: int, perm: str | None = None) -> None:
+    from ..rbac import check_employee_dept_scope, user_has_permission
+    if perm and user.role == "staff" and not user_has_permission(storage, user, perm):
+        raise HTTPException(status_code=403, detail=f"Permission '{perm}' is required.")
+    check_employee_dept_scope(storage, user, employee_id)
+
 ALLOWED_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/bmp")
 MAX_FACE_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB
 PER_PAGE = 50
@@ -91,6 +98,12 @@ def list_page(
         storage, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status, limit=PER_PAGE, offset=pager["offset"],
         sort=sort, direction=direction,
     )
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_rbac
+
+        scope = get_user_rbac(storage, user.id)["dept_scope"]
+        if scope:
+            people = filter_by_dept_scope(people, scope)
     shifts = storage.query("SELECT * FROM shifts ORDER BY is_default DESC, name ASC")
     export_query = urlencode(
         {k: v for k, v in (("q", q or ""), ("department", department or ""), ("status", status or "all"), ("shift_id", shift_id or ""), ("work_mode", work_mode or "")) if v}
@@ -279,15 +292,39 @@ async def bulk_upload(
 ):
     """Bulk import employees and past 18-month disbursed salaries from CSV."""
     from ..auth import verify_form_csrf
+    from ..rbac import user_has_permission
 
     form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
+    if user.role == "staff" and not user_has_permission(storage, user, "employees.manage"):
+        raise HTTPException(status_code=403, detail="Permission 'employees.manage' is required.")
     file_item = form.get("file")
     if not file_item or not getattr(file_item, "filename", ""):
         return JSONResponse(status_code=400, content={"ok": False, "error": "Please select a valid CSV file to upload."})
 
     try:
-        content = (await file_item.read()).decode("utf-8-sig", errors="replace")
+        raw_bytes = read_capped(file_item.file)
+        content = raw_bytes.decode("utf-8-sig", errors="replace")
+        tenant = getattr(request.state, "tenant", None)
+        if getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
+            import csv, io
+            reader = csv.DictReader(io.StringIO(content))
+            existing_codes = {
+                str(r["code"]).strip().lower()
+                for r in storage.query("SELECT code FROM employees WHERE status = 'active'")
+            }
+            new_active = sum(
+                1 for r in reader
+                if any((v or "").strip() for v in r.values())
+                and str(r.get("code") or r.get("emp_code") or "").strip().lower() not in existing_codes
+            )
+            active_emp = len(existing_codes)
+            max_emp = int(tenant.get("max_employees") or 25)
+            if active_emp + max(1, new_active) > max_emp and new_active > 0:
+                return JSONResponse(
+                    status_code=403,
+                    content={"ok": False, "error": f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to import {new_active} more staff."},
+                )
         res = employees_bulk.import_employees_csv(storage, settings, content, actor=user.username)
         return JSONResponse(content={"ok": True, **res})
     except Exception as exc:
@@ -393,9 +430,21 @@ async def create(
     reported on the employee page instead.
     """
     from ..auth import verify_form_csrf
+    from ..rbac import user_has_permission
 
     form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
+    if user.role == "staff" and not user_has_permission(storage, user, "employees.manage"):
+        raise HTTPException(status_code=403, detail="Permission 'employees.manage' is required.")
+    tenant = getattr(request.state, "tenant", None)
+    if getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
+        active_emp = int((storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'") or {}).get("n") or 0)
+        max_emp = int(tenant.get("max_employees") or 25)
+        if active_emp >= max_emp:
+            return _form_error(
+                request, user, storage, {},
+                f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to add more staff.",
+            )
     text = lambda key, default="": str(form.get(key) or default).strip()  # noqa: E731
     data = {
         "name": text("name"), "code": text("code"), "email": text("email"), "phone": text("phone"),
@@ -543,6 +592,7 @@ def edit_page(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
 ):
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     employee = employees_service.get_employee(storage, employee_id)
     if employee is None:
         return redirect("/employees", err="Employee not found.")
@@ -600,6 +650,7 @@ def detail(
     settings=Depends(get_settings_dep),
     period: str | None = None,
 ):
+    _require_emp_access(storage, user, employee_id, perm="employees.view")
     employee = employees_service.get_employee(storage, employee_id)
     if employee is None:
         return redirect("/employees", err="Employee not found.")
@@ -776,6 +827,7 @@ def update(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     before = employees_service.get_employee(storage, employee_id)
     if before is None:
         return redirect("/employees", err="Employee not found.")
@@ -807,6 +859,16 @@ def update(
     if self_punch_mode:
         data["self_punch_mode"] = self_punch_mode
     try:
+        if status != before["status"] and status == "active":
+            tenant = getattr(request.state, "tenant", None)
+            if getattr(storage.settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
+                active_emp = int((storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'") or {}).get("n") or 0)
+                max_emp = int(tenant.get("max_employees") or 25)
+                if active_emp >= max_emp:
+                    return redirect(
+                        f"/employees/{employee_id}",
+                        err=f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to reactivate.",
+                    )
         employees_service.update_employee(storage, employee_id, data)
         if status != before["status"]:
             # through set_status, so going inactive also closes the portal login (SEC-05)
@@ -885,6 +947,7 @@ def toggle_remote(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     emp = employees_service.get_employee(storage, employee_id)
     if emp is None:
         return redirect("/employees", err="Employee not found.")
@@ -904,9 +967,11 @@ async def upload_document(
     settings=Depends(get_settings_dep),
 ):
     from ..auth import verify_form_csrf
+    from ..rbac import user_has_permission
 
     form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     category = str(form.get("category") or "other").strip()
     title = str(form.get("title") or "").strip() or None
     notes = str(form.get("notes") or "").strip() or None
@@ -915,7 +980,10 @@ async def upload_document(
         return redirect(f"/employees/{employee_id}#documents", err="Please select a document file to upload.")
 
     try:
+        from ..uploads import enforce_storage_quota
+
         data = read_capped(file_item.file)
+        enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
         records.add_document(
             storage,
             settings,
@@ -945,6 +1013,7 @@ def delete_document(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     try:
         records.delete_document(storage, settings, document_id, actor=user.username)
     except ValueError as exc:
@@ -974,6 +1043,12 @@ def set_salary(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
+    if user.role == "staff":
+        from ..rbac import user_has_permission
+
+        if not user_has_permission(storage, user, "salary.view_edit"):
+            raise HTTPException(status_code=403, detail="Permission 'salary.view_edit' is required.")
     try:
         rev = employees_service.set_salary(
             storage, employee_id, monthly_gross=_as_float(monthly_gross), basic=_as_float(basic),
@@ -1001,6 +1076,7 @@ def enrol_face(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     payload = image.file.read(MAX_FACE_IMAGE_BYTES + 1)
     if not payload:
         return redirect(f"/employees/{employee_id}", err="Empty capture — try again in better light.")
@@ -1010,9 +1086,13 @@ def enrol_face(
         return redirect(f"/employees/{employee_id}", err=f"Unsupported image type {image.content_type}.")
 
     try:
+        from ..uploads import enforce_storage_quota
+        enforce_storage_quota(storage.settings, getattr(request.state, "tenant", None), len(payload))
         result = employees_service.enrol_face(
             storage, face, employee_id, payload, actor=user.username
         )
+    except UploadError as exc:
+        return redirect(f"/employees/{employee_id}", err=str(exc))
     except employees_service.DuplicateFaceError as exc:
         return redirect(f"/employees/{employee_id}", err=str(exc))
     except FaceServiceBusy:
@@ -1038,6 +1118,7 @@ def remove_face(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     try:
         employees_service.unenrol_face(storage, face, employee_id, actor=user.username)
     except FaceServiceUnavailable as exc:
@@ -1058,6 +1139,19 @@ def toggle_status(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
+    if status == "active":
+        before = employees_service.get_employee(storage, employee_id)
+        if before and before["status"] != "active":
+            tenant = getattr(request.state, "tenant", None)
+            if getattr(storage.settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
+                active_emp = int((storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'") or {}).get("n") or 0)
+                max_emp = int(tenant.get("max_employees") or 25)
+                if active_emp >= max_emp:
+                    return redirect(
+                        f"/employees/{employee_id}",
+                        err=f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to reactivate.",
+                    )
     try:
         employees_service.set_status(storage, employee_id, status, actor=user.username)
     except employees_service.ValidationError as exc:
@@ -1086,6 +1180,7 @@ def delete(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     try:
         employees_service.delete_employee(storage, employee_id, actor=user.username,
                                           settings=settings, face_service=face)
@@ -1101,6 +1196,7 @@ def payslips(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
 ):
+    _require_emp_access(storage, user, employee_id, perm="payslips.release")
     employee = employees_service.get_employee(storage, employee_id)
     if employee is None:
         return redirect("/employees", err="Employee not found.")
@@ -1135,6 +1231,7 @@ def create_portal_login(
     from ..auth import ensure_employee_login, verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     if len(password) < 8:
         return redirect(f"/employees/{employee_id}", err="Portal password must be at least 8 characters.")
     employee = employees_service.get_employee(storage, employee_id)
@@ -1193,6 +1290,7 @@ def disable_portal_login(
     from ..auth import disable_employee_login, verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    _require_emp_access(storage, user, employee_id, perm="employees.manage")
     disabled = disable_employee_login(storage, employee_id)
     storage.audit(actor=user.username, action="ess_login_disabled", entity="employee", entity_id=employee_id)
     if not disabled:

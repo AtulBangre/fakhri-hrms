@@ -1,0 +1,33 @@
+{% extends "base_platform.html" %}
+{% block title %}Audit Log — Fakhri HRMS{% endblock %}
+{% block heading %}Platform Audit Log{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-head">
+    <form method="get" action="/audit" style="display:flex;gap:8px;flex-wrap:wrap;">
+      <input name="q" value="{{ q }}" placeholder="Filter by actor, action or tenant..." style="width:260px;max-width:100%;" />
+      <button type="submit" class="btn btn-ghost btn-sm">Filter</button>
+      {% if q %}<a class="btn btn-ghost btn-sm" href="/audit">Clear</a>{% endif %}
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Tenant</th><th>IP</th><th>Details</th></tr></thead>
+      <tbody>
+        {% for a in logs %}
+        <tr>
+          <td>{{ a.created_at }}</td>
+          <td>{{ a.admin_email }}</td>
+          <td><code>{{ a.action }}</code></td>
+          <td>{{ a.target_tenant_slug or '-' }}</td>
+          <td>{{ a.ip_address or '-' }}</td>
+          <td><code>{{ a.details_json }}</code></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty-row">No matching audit log entries.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

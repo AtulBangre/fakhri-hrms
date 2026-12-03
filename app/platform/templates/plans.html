@@ -1,0 +1,123 @@
+{% extends "base_platform.html" %}
+{% block title %}Plans &amp; Modules — Fakhri HRMS{% endblock %}
+{% block heading %}Plans &amp; 8-Module Matrix{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="card-head"><h3>Configured Plans (Auto-Synced to hrms.com)</h3></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Plan</th><th>Base (₹/mo)</th><th>Per Emp (₹)</th><th>Max Staff</th><th>WhatsApp Tier</th><th>Status</th><th>Modules</th><th></th></tr></thead>
+      <tbody>
+        {% for p in plans %}
+        <tr>
+          <td><strong>{{ p.name }}</strong> (<code>{{ p.slug }}</code>){% if p.is_popular %} <span class="badge brand">Popular</span>{% endif %}</td>
+          <td>₹{{ p.monthly_base_inr }}</td>
+          <td>₹{{ p.per_employee_inr }}</td>
+          <td>{{ p.max_employees }}</td>
+          <td><code>{{ p.whatsapp_tier }}</code></td>
+          <td><span class="badge {{ 'active' if p.is_active else 'suspended' }}">{{ 'Active' if p.is_active else 'Inactive' }}</span></td>
+          <td>{{ p.modules | join(", ") }}</td>
+          <td style="text-align:right;white-space:nowrap;">
+            <button type="button" class="btn btn-ghost btn-sm" onclick='editPlan({{ p | tojson }})'>Edit</button>
+            <form method="post" action="/plans/{{ p.id }}/toggle" style="display:inline;" data-confirm="{{ 'Deactivate' if p.is_active else 'Activate' }} plan {{ p.name }}?">
+              <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+              <button type="submit" class="btn btn-ghost btn-sm">{{ 'Disable' if p.is_active else 'Enable' }}</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="empty-row">No plans configured.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" id="plan-form-card">
+  <div class="card-head"><h3 id="planFormTitle">Create / Update Plan</h3></div>
+  <form method="post" action="/plans" data-confirm="Save plan changes? Active plans sync automatically to hrms.com.">
+    <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+    <div class="form-grid">
+      <div><label for="pl_slug">Slug</label><input id="pl_slug" name="slug" pattern="[a-z0-9][a-z0-9_-]{1,31}" title="Lowercase letters, numbers, hyphens or underscores (2-32 chars)" placeholder="growth" required /></div>
+      <div><label for="pl_name">Name</label><input id="pl_name" name="name" placeholder="Growth" required /></div>
+      <div><label for="pl_tag">Tagline</label><input id="pl_tag" name="tagline" placeholder="For scaling teams" /></div>
+      <div><label for="pl_m">Monthly Base (₹)</label><input id="pl_m" type="number" min="0" step="0.01" name="monthly_base_inr" value="2499" /></div>
+      <div><label for="pl_y">Yearly Base (₹)</label><input id="pl_y" type="number" min="0" step="0.01" name="yearly_base_inr" value="23990" /></div>
+      <div><label for="pl_pe">Per Employee (₹)</label><input id="pl_pe" type="number" min="0" step="0.01" name="per_employee_inr" value="79" /></div>
+      <div><label for="pl_me">Max Employees</label><input id="pl_me" type="number" min="1" name="max_employees" value="250" /></div>
+      <div><label for="pl_mk">Max Kiosks</label><input id="pl_mk" type="number" min="1" name="max_kiosks" value="3" /></div>
+      <div><label for="pl_ms">Max Storage (MB)</label><input id="pl_ms" type="number" min="64" name="max_storage_mb" value="2048" /></div>
+      <div><label for="pl_wa">WhatsApp Tier</label>
+        <select id="pl_wa" name="whatsapp_tier">
+          <option value="none">none</option>
+          <option value="waha_plus">waha_plus</option>
+          <option value="meta_cloud_50_plus">meta_cloud_50_plus</option>
+        </select>
+      </div>
+      <div><label for="pl_pop">Popular Badge</label>
+        <select id="pl_pop" name="is_popular"><option value="0">No</option><option value="1">Yes (Most Popular)</option></select>
+      </div>
+    </div>
+    <div style="margin:16px 0;">
+      <label>Included Modules</label>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;">
+        {% for key, label in all_modules %}
+        <label style="font-weight:500;display:flex;align-items:center;gap:6px;">
+          {% if key == 'core' %}
+          <input type="hidden" name="modules" value="core" />
+          <input type="checkbox" checked disabled style="width:auto;" /> {{ label }} (Mandatory)
+          {% else %}
+          <input type="checkbox" class="pl-mod-cb" name="modules" value="{{ key }}" style="width:auto;" /> {{ label }}
+          {% endif %}
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <button type="submit" class="btn">Save Plan</button>
+      <button type="button" id="resetPlanBtn" class="btn btn-ghost" style="display:none;" onclick="resetPlanForm()">Reset / New Plan</button>
+    </div>
+  </form>
+</div>
+
+<script>
+function editPlan(p) {
+  document.getElementById('planFormTitle').textContent = 'Edit Plan: ' + p.name;
+  const slugEl = document.getElementById('pl_slug');
+  slugEl.value = p.slug || '';
+  slugEl.readOnly = true;
+  document.getElementById('resetPlanBtn').style.display = '';
+  document.getElementById('pl_name').value = p.name || '';
+  document.getElementById('pl_tag').value = p.tagline || '';
+  document.getElementById('pl_m').value = p.monthly_base_inr || 0;
+  document.getElementById('pl_y').value = p.yearly_base_inr || 0;
+  document.getElementById('pl_pe').value = p.per_employee_inr || 0;
+  document.getElementById('pl_me').value = p.max_employees || 50;
+  document.getElementById('pl_mk').value = p.max_kiosks || 1;
+  document.getElementById('pl_ms').value = p.max_storage_mb || 1024;
+  document.getElementById('pl_wa').value = p.whatsapp_tier || 'none';
+  document.getElementById('pl_pop').value = p.is_popular ? '1' : '0';
+  const mods = new Set(p.modules || []);
+  document.querySelectorAll('.pl-mod-cb').forEach(cb => { cb.checked = mods.has(cb.value); });
+  document.getElementById('plan-form-card').scrollIntoView({ behavior: 'smooth' });
+}
+function resetPlanForm() {
+  document.getElementById('planFormTitle').textContent = 'Create / Update Plan';
+  const slugEl = document.getElementById('pl_slug');
+  slugEl.value = '';
+  slugEl.readOnly = false;
+  document.getElementById('resetPlanBtn').style.display = 'none';
+  document.getElementById('pl_name').value = '';
+  document.getElementById('pl_tag').value = '';
+  document.getElementById('pl_m').value = '2499';
+  document.getElementById('pl_y').value = '23990';
+  document.getElementById('pl_pe').value = '79';
+  document.getElementById('pl_me').value = '250';
+  document.getElementById('pl_mk').value = '3';
+  document.getElementById('pl_ms').value = '2048';
+  document.getElementById('pl_wa').value = 'none';
+  document.getElementById('pl_pop').value = '0';
+  document.querySelectorAll('.pl-mod-cb').forEach(cb => { cb.checked = false; });
+}
+</script>
+{% endblock %}

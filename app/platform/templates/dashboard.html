@@ -1,0 +1,54 @@
+{% extends "base_platform.html" %}
+{% block title %}Platform Overview — Fakhri HRMS{% endblock %}
+{% block heading %}Platform Overview{% endblock %}
+{% block actions %}<a class="btn" href="/tenants?new=1">+ Provision Organization</a>{% endblock %}
+{% block content %}
+<div class="grid">
+  <div class="card kpi"><div class="kpi-label">Active Organizations</div><div class="kpi-val">{{ kpis.active_orgs }}</div></div>
+  <div class="card kpi"><div class="kpi-label">Active Trials</div><div class="kpi-val">{{ kpis.trial_orgs }}</div></div>
+  <div class="card kpi"><div class="kpi-label">Monthly Recurring Revenue</div><div class="kpi-val">₹{{ kpis.mrr_inr }}</div></div>
+  <div class="card kpi"><div class="kpi-label">Pending Trial Leads</div><div class="kpi-val">{{ kpis.pending_leads }}</div></div>
+</div>
+<div class="card">
+  <div class="card-head">
+    <h3>Organizations</h3>
+    <a class="btn btn-ghost btn-sm" href="/tenants">View All</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Organization</th><th>Slug</th><th>Plan</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for t in tenants %}
+        <tr>
+          <td><strong>{{ t.org_name }}</strong> {% if t.is_primary %}<span class="badge brand">Primary</span>{% endif %}</td>
+          <td><code>{{ t.slug }}</code></td>
+          <td>{{ t.plan_name }}</td>
+          <td><span class="badge {{ t.status }}">{{ t.status }}</span></td>
+          <td style="text-align:right;"><a class="btn btn-ghost btn-sm" href="/tenants/{{ t.slug }}">Manage</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="empty-row">No organizations provisioned yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<div class="card">
+  <div class="card-head">
+    <h3>Recent Platform Audit</h3>
+    <a class="btn btn-ghost btn-sm" href="/audit">Full Audit Log</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Tenant</th><th>IP</th></tr></thead>
+      <tbody>
+        {% for a in recent_audit %}
+        <tr><td>{{ a.created_at }}</td><td>{{ a.admin_email }}</td><td><code>{{ a.action }}</code></td><td>{{ a.target_tenant_slug or '-' }}</td><td>{{ a.ip_address or '-' }}</td></tr>
+        {% else %}
+        <tr><td colspan="5" class="empty-row">No audit events recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

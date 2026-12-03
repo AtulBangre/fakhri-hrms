@@ -326,8 +326,12 @@ def _hr_headcount(storage: Storage, tokens: set[str]) -> dict[str, Any]:
     return _reply(text, ["Today's attendance", "Pending approvals"], ("Open employees", "/employees"))
 
 
-def _find_people(storage: Storage, tokens: set[str]) -> list[dict]:
-    people = storage.query("SELECT id, code, name FROM employees WHERE status = 'active' ORDER BY name COLLATE NOCASE")
+def _find_people(storage: Storage, tokens: set[str], dept_scope: list[str] | None = None) -> list[dict]:
+    people = storage.query("SELECT id, code, name, department FROM employees WHERE status = 'active' ORDER BY name COLLATE NOCASE")
+    if dept_scope:
+        allowed = {d.strip().lower() for d in dept_scope if d and d.strip()}
+        if allowed:
+            people = [p for p in people if str(p.get("department") or "").strip().lower() in allowed]
     wanted = {t for t in tokens if len(t) >= 3 and t not in STOP_NAMES}
     # Keep only the closest names, so "Neha Patel" does not also list every Neha and Patel.
     scored = [(len(wanted & ({p["code"].lower()} | set(re.findall(r"[a-z0-9]+", p["name"].lower())))), p) for p in people]
@@ -348,9 +352,15 @@ def _hr_person(storage: Storage, settings: Settings, person: dict) -> dict[str, 
     return _reply(text, ["Today's attendance", "Pending approvals"], ("Open employee", f"/employees/{person['id']}"))
 
 
-def _answer_hr(storage: Storage, settings: Settings, user: SessionUser, tokens: set[str]) -> dict[str, Any]:
+def _answer_hr(
+    storage: Storage,
+    settings: Settings,
+    user: SessionUser,
+    tokens: set[str],
+    dept_scope: list[str] | None = None,
+) -> dict[str, Any]:
     suggestions = HR_SUGGESTIONS
-    people = _find_people(storage, tokens)
+    people = _find_people(storage, tokens, dept_scope=dept_scope)
     if len(people) == 1:
         return _hr_person(storage, settings, people[0])
     if people:
@@ -360,6 +370,14 @@ def _answer_hr(storage: Storage, settings: Settings, user: SessionUser, tokens: 
         return _notices(storage, "hr", suggestions)
     if tokens & HOLIDAY or (tokens & LEAVE_WORDS and tokens & WHEN):
         return _holidays(storage, settings, suggestions)
+    if dept_scope and (tokens & (PENDING | CORRECTION | PAY | PEOPLE | PUNCH | ATTENDANCE | LEAVE_WORDS)):
+        scope_label = ", ".join(dept_scope)
+        return _reply(
+            f"Your login is scoped to ({scope_label}). Ask about a specific employee in your department, or open the attendance/leave screens.",
+            suggestions,
+            ("Daily board", "/attendance"),
+            ("Leave queue", "/leave"),
+        )
     if tokens & PENDING or tokens & CORRECTION:
         return _hr_pending(storage)
     if tokens & PAY:
@@ -378,11 +396,17 @@ def _answer_hr(storage: Storage, settings: Settings, user: SessionUser, tokens: 
                   "office timing and individual employees.", suggestions)
 
 
-def answer(storage: Storage, settings: Settings, user: SessionUser, query: str) -> dict[str, Any]:
+def answer(
+    storage: Storage,
+    settings: Settings,
+    user: SessionUser,
+    query: str,
+    dept_scope: list[str] | None = None,
+) -> dict[str, Any]:
     """The reply for one question: ``answer``, ``suggestions`` and link ``actions``."""
     tokens = set(re.findall(r"[a-z0-9]+", (query or "").lower()[:500]))
     if user.is_employee and user.employee_id:
         return _answer_employee(storage, settings, user, tokens)
     if user.is_hr:
-        return _answer_hr(storage, settings, user, tokens)
+        return _answer_hr(storage, settings, user, tokens, dept_scope=dept_scope)
     return _reply("Ask HR is not available on this login.", [])

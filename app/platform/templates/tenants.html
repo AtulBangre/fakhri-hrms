@@ -1,0 +1,70 @@
+{% extends "base_platform.html" %}
+{% block title %}Organizations — Fakhri HRMS{% endblock %}
+{% block heading %}Organizations Directory{% endblock %}
+{% block actions %}
+<button type="button" class="btn" onclick="var el=document.getElementById('provision-card'); el.style.display=el.style.display==='none'?'block':'none';">+ Provision Organization</button>
+{% endblock %}
+{% block content %}
+<div class="card" id="provision-card" style="display:{{ 'block' if open_new else 'none' }};border-color:var(--brand-soft-border);background:#fffafa;">
+  <div class="card-head">
+    <h3>Provision New Isolated Organization</h3>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('provision-card').style.display='none'">Cancel</button>
+  </div>
+  <form method="post" action="/tenants" data-confirm="Provision this new isolated organization database and admin user?">
+    <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+    <div class="form-grid">
+      <div><label for="p_org">Company Name</label><input id="p_org" name="org_name" placeholder="Acme Technologies" required /></div>
+      <div><label for="p_slug">Subdomain Slug (3-32 lowercase/hyphen)</label><input id="p_slug" name="slug" pattern="[a-z0-9][a-z0-9-]{1,30}[a-z0-9]" placeholder="acme" required /></div>
+      <div><label for="p_plan">Plan</label>
+        <select id="p_plan" name="plan_id" required>
+          {% for p in plans %}<option value="{{ p.id }}">{{ p.name }}</option>{% else %}<option value="">No active plans available</option>{% endfor %}
+        </select>
+      </div>
+      <div><label for="p_status">Initial Status</label>
+        <select id="p_status" name="tenant_status"><option value="trial">trial</option><option value="active">active</option></select>
+      </div>
+      <div><label for="p_aname">Admin Name</label><input id="p_aname" name="admin_name" placeholder="Full Name" required /></div>
+      <div><label for="p_aemail">Admin Email</label><input id="p_aemail" type="email" name="admin_email" placeholder="admin@company.com" required /></div>
+      <div><label for="p_apass">Initial Password (optional)</label><input id="p_apass" type="password" minlength="8" name="admin_password" placeholder="Auto-generated if blank" /></div>
+    </div>
+    <button type="submit" class="btn" style="margin-top:14px;" {% if not plans %}disabled title="Create an active plan first"{% endif %}>Create Isolated Tenant</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <form method="get" action="/tenants" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <input name="q" value="{{ q }}" placeholder="Search organization or slug..." style="width:220px;max-width:100%;" />
+      <select name="status_filter" style="width:150px;">
+        <option value="">All Statuses</option>
+        <option value="active" {% if status_filter=='active' %}selected{% endif %}>Active</option>
+        <option value="trial" {% if status_filter=='trial' %}selected{% endif %}>Trial</option>
+        <option value="suspended" {% if status_filter=='suspended' %}selected{% endif %}>Suspended</option>
+        <option value="expired" {% if status_filter=='expired' %}selected{% endif %}>Expired</option>
+      </select>
+      <button type="submit" class="btn btn-ghost btn-sm">Filter</button>
+      {% if q or status_filter %}<a class="btn btn-ghost btn-sm" href="/tenants">Clear</a>{% endif %}
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Organization</th><th>Slug</th><th>Plan</th><th>Status</th><th>Face Collection</th><th>Created</th><th></th></tr></thead>
+      <tbody>
+        {% for t in tenants %}
+        <tr>
+          <td><strong>{{ t.org_name }}</strong> {% if t.is_primary %}<span class="badge brand">Primary</span>{% endif %}</td>
+          <td><code>{{ t.slug }}</code></td>
+          <td>{{ t.plan_name }}</td>
+          <td><span class="badge {{ t.status }}">{{ t.status }}</span></td>
+          <td><code>{{ t.face_collection }}</code></td>
+          <td>{{ t.created_at[:10] }}</td>
+          <td style="text-align:right;"><a class="btn btn-ghost btn-sm" href="/tenants/{{ t.slug }}">Manage</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="empty-row">No matching organizations found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

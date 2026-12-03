@@ -39,9 +39,15 @@ def queue(
         row["status"]: int(row["n"])
         for row in storage.query("SELECT status, COUNT(*) AS n FROM attendance_regularizations GROUP BY status")
     }
+    rows = regularization.list_requests(storage, status=status, limit=300)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            rows = filter_by_dept_scope(rows, scope)
     return render(
         request, "regularizations.html", active="regularizations", user=user,
-        rows=regularization.list_requests(storage, status=status, limit=300),
+        rows=rows,
         status=status, counts=counts, tabs=TABS,
     )
 
@@ -63,7 +69,11 @@ def bulk(
         return redirect("/attendance/regularizations", err="Select at least one request.")
     done, failed = 0, []
     decide = regularization.approve if action == "approve" else regularization.reject
+    from ..rbac import check_employee_dept_scope
     for request_id in ids:
+        req_row = storage.query_one("SELECT employee_id FROM attendance_regularizations WHERE id = ?", (request_id,))
+        if req_row is not None:
+            check_employee_dept_scope(storage, user, int(req_row["employee_id"]))
         try:
             _notify_employee(storage, settings, decide(storage, request_id, actor=user.username))
             done += 1
@@ -91,6 +101,10 @@ def decide(
     verify_form_csrf(user, csrf)
     if decision not in ("approve", "reject"):
         return redirect("/attendance/regularizations", err="Unknown action.")
+    req_row = storage.query_one("SELECT employee_id FROM attendance_regularizations WHERE id = ?", (request_id,))
+    if req_row is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(req_row["employee_id"]))
     try:
         if decision == "approve":
             row = regularization.approve(storage, request_id, actor=user.username, note=note.strip() or None,

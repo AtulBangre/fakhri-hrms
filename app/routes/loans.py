@@ -27,6 +27,12 @@ def loans_dashboard(
     loans = loans_service.list_loans(storage, status=status)
     summary = loans_service.loan_summary(storage)
     employees = storage.query("SELECT id, code, name, department, designation FROM employees WHERE status = 'active' ORDER BY name")
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            loans = filter_by_dept_scope(loans, scope)
+            employees = filter_by_dept_scope(employees, scope)
     today = orgtime.today(settings)
 
     return render(
@@ -58,6 +64,8 @@ def disburse_loan(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         loan_id = loans_service.create_loan(
             storage,
@@ -113,6 +121,9 @@ def close_loan_route(
 
     verify_form_csrf(user, csrf)
     loan = loans_service.get_loan(storage, loan_id)
+    if loan is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(loan["employee_id"]))
     try:
         loans_service.close_loan(storage, loan_id, actor=user.username, reason=reason)
     except Exception as exc:
@@ -157,6 +168,9 @@ def approve_loan_route(
 
     verify_form_csrf(user, csrf)
     loan = loans_service.get_loan(storage, loan_id)
+    if loan is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(loan["employee_id"]))
     try:
         loans_service.approve_loan(storage, loan_id, actor=user.username)
     except Exception as exc:
@@ -202,6 +216,9 @@ def reject_loan_route(
 
     verify_form_csrf(user, csrf)
     loan = loans_service.get_loan(storage, loan_id)
+    if loan is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(loan["employee_id"]))
     try:
         loans_service.reject_loan(storage, loan_id, actor=user.username, reason=reason)
     except Exception as exc:

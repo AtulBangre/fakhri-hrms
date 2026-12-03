@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, Depends, Form, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from .. import auth, notify
@@ -21,6 +21,7 @@ from ..auth import (
 from ..config import SETTING_DEFS
 from ..db import utcnow_iso
 from ..deps import get_face, get_settings_dep, get_storage, redirect, render
+from ..entitlements import require_module
 from ..face import FaceServiceUnavailable
 from ..services import employees as employees_service
 from ..services import orgtime
@@ -48,12 +49,26 @@ def settings_page(
     supabase_worker = getattr(request.app.state, "supabase_sync", None)
     supabase_status = sync_supabase.get_sync_status(storage, settings, worker=supabase_worker)
 
+    from ..rbac import PERMISSION_DEFS, get_user_rbac
+
+    all_users = list_users(storage)
+    users_rbac = {str(u["id"]): get_user_rbac(storage, u["id"]) for u in all_users}
+
+    is_saas = bool(getattr(settings, "saas_mode", False))
+    visible_defs = [
+        d for d in SETTING_DEFS
+        if not (is_saas and (d[0].startswith("supabase_") or d[0] in LOCKED_SAAS_SETTING_KEYS))
+    ]
     return render(
         request,
         "settings.html",
         active="settings",
         user=user,
-        defs=SETTING_DEFS,
+        defs=visible_defs,
+        saas_mode=is_saas,
+        permission_defs=PERMISSION_DEFS,
+        users_rbac=users_rbac,
+        departments=[r["department"] for r in storage.query("SELECT DISTINCT department FROM employees WHERE department IS NOT NULL AND department != '' ORDER BY department")],
         values=storage.all_settings(),
         weekday_names=orgtime.WEEKDAY_NAMES,
         week_off_label=orgtime.week_off_label(storage),
@@ -63,7 +78,7 @@ def settings_page(
         health=health,
         collection=collection,
         employee_stats=employees_service.stats(storage),
-        credentials_file=str(settings.data_dir / auth.CREDENTIALS_FILE),
+        credentials_file="" if getattr(settings, "saas_mode", False) else str(settings.data_dir / auth.CREDENTIALS_FILE),
         faceapi_url=settings.faceapi_url,
         collection_name=settings.face_collection,
         whatsapp_info=notify.get_waha_session_info(settings),
@@ -71,17 +86,104 @@ def settings_page(
     )
 
 
+LOCKED_SAAS_SETTING_KEYS = frozenset(
+    {
+        "secret_key",
+        "faceapi_key",
+        "waha_api_key",
+        "supabase_db_url",
+        "supabase_sync_enabled",
+        "supabase_sync_interval",
+        "meta_access_token",
+        "meta_phone_number_id",
+        "meta_waba_id",
+        "firebase_credentials",
+    }
+)
+
+
+@router.post("/users/{user_id}/rbac")
+def update_user_rbac(
+    request: Request,
+    user_id: int,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    csrf: str = Form("", alias="_csrf"),
+    role: str = Form("staff"),
+    permissions: list[str] = Form(default=[]),
+    dept_scope: list[str] = Form(default=[]),
+    login_otp_mode: str = Form("off"),
+    login_otp_approver_id: str = Form(""),
+):
+    import json
+    from ..rbac import ALL_PERMISSION_KEYS, user_has_permission
+
+    verify_form_csrf(user, csrf)
+    if not user_has_permission(storage, user, "settings.manage"):
+        raise HTTPException(status_code=403, detail="Permission 'settings.manage' is required.")
+    if role not in ("admin", "hr", "staff"):
+        raise HTTPException(status_code=400, detail="Invalid staff role.")
+    if user.role == "staff" and role == "admin":
+        raise HTTPException(status_code=403, detail="Staff users cannot grant Company Admin role.")
+    target_row = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
+    if user.role == "staff" and target_row and target_row["role"] == "admin":
+        raise HTTPException(status_code=403, detail="Staff users cannot modify a Company Admin account.")
+    if login_otp_mode not in ("off", "self", "approver"):
+        raise HTTPException(status_code=400, detail="Invalid OTP mode.")
+
+    approver_id: int | None = None
+    raw_approver = (login_otp_approver_id or "").strip()
+    if raw_approver:
+        if not raw_approver.isdigit():
+            raise HTTPException(status_code=400, detail="Invalid OTP approver ID.")
+        approver_id = int(raw_approver)
+
+    clean_perms = ["*"] if role == "admin" else sorted(p for p in permissions if p in ALL_PERMISSION_KEYS)
+    clean_depts = sorted({d.strip() for d in dept_scope if d and d.strip()})
+    effective_approver = approver_id if login_otp_mode == "approver" else None
+    storage.execute(
+        """
+        UPDATE users
+        SET role = ?, permissions_json = ?, dept_scope_json = ?,
+            login_otp_mode = ?, login_otp_approver_id = ?
+        WHERE id = ?
+        """,
+        (
+            role,
+            json.dumps(clean_perms),
+            json.dumps(clean_depts),
+            login_otp_mode,
+            effective_approver,
+            user_id,
+        ),
+    )
+    storage.audit(actor=user.username, action="update_staff_rbac", entity="user", entity_id=user_id)
+    return JSONResponse({
+        "ok": True,
+        "user_id": user_id,
+        "role": role,
+        "permissions": clean_perms,
+        "dept_scope": clean_depts,
+        "login_otp_mode": login_otp_mode,
+        "login_otp_approver_id": effective_approver,
+    })
+
+
 @router.post("/value")
 def save_value(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     key: str = Form(...),
     value: str = Form(""),
     value_multi: list[str] = Form([]),
 ):
     verify_form_csrf(user, csrf)
+    key = key.strip()
+    if getattr(settings, "saas_mode", False) and key in LOCKED_SAAS_SETTING_KEYS:
+        raise HTTPException(status_code=403, detail="Platform-level infrastructure keys cannot be modified by tenants.")
     kinds = {definition[0]: definition[3] for definition in SETTING_DEFS}
     if key not in kinds:
         return redirect("/settings", err=f"Unknown setting '{key}'.")
@@ -102,6 +204,7 @@ async def save_values(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
 ):
     """Save the whole rules form at once (only keys that actually changed)."""
     form = await request.form()
@@ -109,6 +212,8 @@ async def save_values(
     current = storage.all_settings()
     changed = []
     for key, default, _label, kind, _help in SETTING_DEFS:
+        if getattr(settings, "saas_mode", False) and key in LOCKED_SAAS_SETTING_KEYS:
+            continue
         if kind == "weekdays":
             if not form.get(f"{key}__present"):
                 continue
@@ -169,8 +274,13 @@ def add_user(
     email: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
-    if role not in (auth.ROLE_HR, auth.ROLE_KIOSK):
-        return redirect("/settings", err="Role must be hr or kiosk.")
+    if role not in (auth.ROLE_HR, auth.ROLE_ADMIN, auth.ROLE_STAFF, auth.ROLE_KIOSK):
+        return redirect("/settings", err="Role must be hr, admin, staff, or kiosk.")
+    tenant = getattr(request.state, "tenant", None)
+    if role == auth.ROLE_KIOSK and tenant is not None and not tenant.get("is_primary"):
+        active_kiosks = int((storage.query_one("SELECT COUNT(*) AS n FROM users WHERE role='kiosk' AND active=1") or {}).get("n") or 0)
+        if active_kiosks >= int(tenant.get("max_kiosks") or 1):
+            return redirect("/settings", err=f"Kiosk quota reached ({active_kiosks}/{tenant.get('max_kiosks')}). Upgrade plan to add more kiosks.")
     if len(password) < 8:
         return redirect("/settings", err="Password must be at least 8 characters.")
     if auth.get_user_by_username(storage, username):
@@ -195,6 +305,10 @@ def reset_password(
     password: str = Form(...),
 ):
     verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
+        if target and target["role"] == "admin":
+            raise HTTPException(status_code=403, detail="Staff users cannot reset a Company Admin password.")
     if len(password) < 8:
         return redirect("/settings", err="Password must be at least 8 characters.")
     change_password(storage, user_id, password)
@@ -208,10 +322,21 @@ def toggle_user(
     user_id: int,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     active: str = Form("1"),
 ):
     verify_form_csrf(user, csrf)
+    target = storage.query_one("SELECT role, active FROM users WHERE id = ?", (user_id,))
+    if user.role == "staff" and target and target["role"] == "admin":
+        raise HTTPException(status_code=403, detail="Staff users cannot modify a Company Admin account.")
+    if active == "1" and target and target["role"] == "kiosk" and not target["active"]:
+        tenant = getattr(request.state, "tenant", None)
+        if getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
+            active_kiosks = int((storage.query_one("SELECT COUNT(*) AS n FROM users WHERE role = 'kiosk' AND active = 1") or {}).get("n") or 0)
+            max_kiosks = int(tenant.get("max_kiosks") or 1)
+            if active_kiosks >= max_kiosks:
+                return redirect("/settings", err=f"Kiosk quota reached ({active_kiosks}/{max_kiosks}). Upgrade your SaaS plan to re-enable.")
     if user_id == user.id and active != "1":
         return redirect("/settings", err="You cannot disable your own account.")
     set_user_active(storage, user_id, active == "1")
@@ -262,6 +387,10 @@ def remove_user(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
+        if target and target["role"] == "admin":
+            raise HTTPException(status_code=403, detail="Staff users cannot delete a Company Admin account.")
     if user_id == user.id:
         return redirect("/settings", err="You cannot delete your own account.")
     delete_user(storage, user_id)
@@ -383,7 +512,7 @@ def delete_shift(
 
 
 # --------------------------------------------------------------------- WhatsApp (WAHA) Gateway
-@router.get("/whatsapp/status")
+@router.get("/whatsapp/status", dependencies=[Depends(require_module("omnichannel_apk"))])
 def whatsapp_status(
     user: SessionUser = Depends(require_hr),
     settings=Depends(get_settings_dep),
@@ -392,7 +521,7 @@ def whatsapp_status(
     return JSONResponse(info)
 
 
-@router.get("/whatsapp/qr")
+@router.get("/whatsapp/qr", dependencies=[Depends(require_module("omnichannel_apk"))])
 def whatsapp_qr(
     user: SessionUser = Depends(require_hr),
     settings=Depends(get_settings_dep),
@@ -403,7 +532,7 @@ def whatsapp_qr(
     return Response(status_code=204)
 
 
-@router.post("/whatsapp/start")
+@router.post("/whatsapp/start", dependencies=[Depends(require_module("omnichannel_apk"))])
 def whatsapp_start(
     user: SessionUser = Depends(require_hr),
     settings=Depends(get_settings_dep),
@@ -416,7 +545,7 @@ def whatsapp_start(
     return redirect("/settings#whatsapp", err=f"Failed to start WhatsApp: {res.get('error')}")
 
 
-@router.post("/whatsapp/pair-code")
+@router.post("/whatsapp/pair-code", dependencies=[Depends(require_module("omnichannel_apk"))])
 def whatsapp_pair_code(
     user: SessionUser = Depends(require_hr),
     settings=Depends(get_settings_dep),
@@ -430,7 +559,7 @@ def whatsapp_pair_code(
     return JSONResponse({"ok": False, "error": res.get("error") or "Failed to generate pairing code"}, status_code=400)
 
 
-@router.post("/whatsapp/logout")
+@router.post("/whatsapp/logout", dependencies=[Depends(require_module("omnichannel_apk"))])
 def whatsapp_logout(
     user: SessionUser = Depends(require_hr),
     settings=Depends(get_settings_dep),
@@ -441,7 +570,7 @@ def whatsapp_logout(
     return redirect("/settings#whatsapp", ok="WhatsApp session disconnected successfully.")
 
 
-@router.post("/whatsapp/test")
+@router.post("/whatsapp/test", dependencies=[Depends(require_module("omnichannel_apk"))])
 def whatsapp_test(
     user: SessionUser = Depends(require_hr),
     settings=Depends(get_settings_dep),
@@ -470,6 +599,9 @@ def save_supabase_config(
     interval: str = Form("60"),
 ):
     verify_form_csrf(user, csrf)
+    settings = get_settings_dep(request)
+    if getattr(settings, "saas_mode", False):
+        raise HTTPException(status_code=403, detail="Cloud sync configuration is managed by Platform Owner.")
     is_enabled = "1" if enabled in ("1", "true", "on", "yes") else "0"
     storage.set_setting("supabase_sync_enabled", is_enabled)
     if db_url.strip():
@@ -502,6 +634,8 @@ def test_supabase_endpoint(
     from ..services import sync_supabase
 
     verify_form_csrf(user, csrf)
+    if getattr(settings, "saas_mode", False):
+        raise HTTPException(status_code=403, detail="Cloud sync configuration is managed by Platform Owner.")
     target_url = db_url.strip() or storage.get_setting("supabase_db_url", settings.supabase_db_url)
     if not target_url:
         return redirect("/settings#supabase", err="Please enter a valid Supabase PostgreSQL Database URL to test.")
@@ -523,6 +657,8 @@ def manual_supabase_sync(
     from ..services import sync_supabase
 
     verify_form_csrf(user, csrf)
+    if getattr(settings, "saas_mode", False):
+        raise HTTPException(status_code=403, detail="Cloud sync configuration is managed by Platform Owner.")
     ok, msg, stats = sync_supabase.sync_database(storage, settings, force=True)
     worker = getattr(request.app.state, "supabase_sync", None)
     if worker:

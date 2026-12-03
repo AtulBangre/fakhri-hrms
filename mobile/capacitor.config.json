@@ -3,9 +3,8 @@
   "appName": "Fakhri HRMS",
   "webDir": "www",
   "server": {
-    "url": "https://hrms.fakhriitservices.com",
     "cleartext": false,
-    "allowNavigation": ["hrms.fakhriitservices.com"]
+    "allowNavigation": ["hrms.fakhriitservices.com", "*.hrms.fakhriitservices.com"]
   },
   "android": {
     "allowMixedContent": false,

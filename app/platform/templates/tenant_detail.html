@@ -1,0 +1,234 @@
+{% extends "base_platform.html" %}
+{% block title %}{{ tenant.org_name }} — Platform{% endblock %}
+{% block heading %}{{ tenant.org_name }} <code>{{ tenant.slug }}</code>{% endblock %}
+{% block actions %}
+<a class="btn btn-ghost btn-sm" href="/tenants/{{ tenant.slug }}/backup">Download .db Backup</a>
+{% endblock %}
+{% block content %}
+<div class="grid">
+  <div class="card kpi"><div class="kpi-label">Status</div><div class="kpi-val" style="text-transform:capitalize;">{{ tenant.status }}</div></div>
+  <div class="card kpi"><div class="kpi-label">Active Staff</div><div class="kpi-val">{{ metrics.active_employees }} / {{ tenant.max_employees }}</div></div>
+  <div class="card kpi"><div class="kpi-label">Kiosks</div><div class="kpi-val">{{ metrics.kiosks }} / {{ tenant.max_kiosks }}</div></div>
+  <div class="card kpi"><div class="kpi-label">Database Size</div><div class="kpi-val">{{ metrics.db_size_mb }} MB</div></div>
+</div>
+
+<div class="card">
+  <div class="tabs">
+    <button type="button" class="tab-btn active" data-tab="tab-overview" onclick="openTab('tab-overview')">Overview &amp; Access</button>
+    <button type="button" class="tab-btn" data-tab="tab-modules" onclick="openTab('tab-modules')">8 Modules &amp; Overrides</button>
+    <button type="button" class="tab-btn" data-tab="tab-billing" onclick="openTab('tab-billing')">Billing &amp; Invoices</button>
+    <button type="button" class="tab-btn" data-tab="tab-settings" onclick="openTab('tab-settings')">Domain &amp; WhatsApp</button>
+  </div>
+
+  <div id="tab-overview" class="tab-pane active">
+    <p style="color:var(--muted);font-size:13.5px;margin-top:0;">
+      FaceAPI Collection: <code>{{ tenant.face_collection }}</code> · Plan: <strong>{{ tenant.plan_name }}</strong>
+      {% if tenant.trial_ends_at %} · Trial Ends: <code>{{ tenant.trial_ends_at[:10] }}</code>{% endif %}
+    </p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+      <form method="post" action="/tenants/{{ tenant.slug }}/impersonate" data-confirm="Log in as {{ tenant.org_name }} admin? This support session is audited in both Platform and Tenant logs.">
+        <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+        <button type="submit" class="btn">1-Click Support Login</button>
+      </form>
+      {% if not tenant.is_primary %}
+      {% set is_paused = tenant.status in ('suspended', 'expired') %}
+      <form method="post" action="/tenants/{{ tenant.slug }}/status" data-confirm="{{ 'Reactivate access for ' ~ tenant.org_name ~ '?' if is_paused else 'Suspend ' ~ tenant.org_name ~ '? All logins for this company will be paused immediately.' }}">
+        <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+        <input type="hidden" name="new_status" value="{{ 'active' if is_paused else 'suspended' }}" />
+        <button type="submit" class="btn {{ 'btn-ghost' if is_paused else 'btn-danger' }}">{{ 'Reactivate Organization' if is_paused else 'Suspend Organization' }}</button>
+      </form>
+      {% if not tenant.archived_at %}
+      <form method="post" action="/tenants/{{ tenant.slug }}/archive" data-confirm="Archive {{ tenant.org_name }}? Access will be suspended while preserving all database & upload files.">
+        <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+        <button type="submit" class="btn btn-ghost">Archive Organization</button>
+      </form>
+      {% else %}
+      <span class="badge">Archived</span>
+      {% endif %}
+      {% else %}
+      <span class="badge brand">Protected Primary Organization</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div id="tab-modules" class="tab-pane">
+    <form method="post" action="/tenants/{{ tenant.slug }}/plan" data-confirm="Switch {{ tenant.org_name }} to the selected plan immediately?" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--line);">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <div>
+        <label for="chg_plan">Subscription Plan (Switch Without Payment)</label>
+        <select id="chg_plan" name="plan_id">
+          {% for p in plans %}<option value="{{ p.id }}" {% if p.id==tenant.plan_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-ghost">Change Plan</button>
+    </form>
+    <p style="color:var(--muted);font-size:13px;margin-top:0;">Core HR is always enabled. Use <strong>Force Enable</strong> to grant add-ons beyond the plan, or <strong>Force Disable</strong> to restrict plan-included modules.</p>
+    <form method="post" action="/tenants/{{ tenant.slug }}/modules" data-confirm="Save module entitlement overrides for {{ tenant.org_name }}?">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Module</th><th>Plan Default</th><th>Force Enable</th><th>Force Disable</th></tr></thead>
+          <tbody>
+            {% for key, label in all_modules %}
+            <tr>
+              <td><strong>{{ label }}</strong> <code>{{ key }}</code></td>
+              <td>{% if key in plan_modules %}<span class="badge active">Included</span>{% else %}<span class="badge">Not in Plan</span>{% endif %}</td>
+              <td>
+                {% if key == 'core' %}
+                <span class="badge brand">Mandatory</span>
+                {% elif key in plan_modules %}
+                <span style="color:var(--muted);font-size:12px;">In Plan</span>
+                {% else %}
+                <input type="checkbox" class="mod-en" data-mod="{{ key }}" name="enable_modules" value="{{ key }}" style="width:auto;" {% if key in overrides.enable %}checked{% endif %} onchange="syncModToggle(this,'en')" />
+                {% endif %}
+              </td>
+              <td>
+                {% if key == 'core' %}
+                <span style="color:var(--muted);">—</span>
+                {% elif key not in plan_modules %}
+                <span style="color:var(--muted);font-size:12px;">—</span>
+                {% else %}
+                <input type="checkbox" class="mod-dis" data-mod="{{ key }}" name="disable_modules" value="{{ key }}" style="width:auto;" {% if key in overrides.disable %}checked{% endif %} onchange="syncModToggle(this,'dis')" />
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <button type="submit" class="btn" style="margin-top:14px;">Save Module Overrides</button>
+    </form>
+  </div>
+
+  <div id="tab-billing" class="tab-pane">
+    <form method="post" action="/tenants/{{ tenant.slug }}/billing" data-confirm="Record this payment, issue a permanent invoice, and activate the selected plan?" style="margin-bottom:18px;">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <div class="form-grid">
+        <div><label for="b_plan">Plan</label><select id="b_plan" name="plan_id">{% for p in plans %}<option value="{{ p.id }}" {% if p.id==tenant.plan_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></div>
+        <div><label for="b_cycle">Cycle</label><select id="b_cycle" name="billing_cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></div>
+        <div><label for="b_amt">Amount Paid (₹)</label><input id="b_amt" type="number" min="0" step="0.01" name="amount_paid_inr" required /></div>
+        <div><label for="b_meth">Method</label><input id="b_meth" name="payment_method" value="upi" required /></div>
+        <div><label for="b_gid">Gateway Payment ID (Optional)</label><input id="b_gid" name="gateway_payment_id" placeholder="pay_..." /></div>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px;">
+        <button type="submit" class="btn">Record Payment &amp; Issue Invoice</button>
+        {% if razorpay_configured %}
+        <button type="button" class="btn btn-ghost" onclick="startRazorpayCheckout()">Pay Online (Razorpay)</button>
+        {% endif %}
+      </div>
+    </form>
+    <div id="rzpStatus" style="font-size:13px;color:var(--muted);margin-bottom:12px;"></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Invoice</th><th>Plan</th><th>Cycle</th><th>Amount</th><th>Method</th><th>Starts</th><th>Expires</th></tr></thead>
+        <tbody>
+          {% for s in subs %}
+          <tr><td><a href="/tenants/{{ tenant.slug }}/invoices/{{ s.id }}" target="_blank"><code>{{ s.invoice_number }}</code></a></td><td>{{ s.plan_name }}</td><td>{{ s.billing_cycle }}</td><td>₹{{ s.amount_paid_inr }}</td><td>{{ s.payment_method }}</td><td>{{ s.starts_at[:10] }}</td><td>{{ s.expires_at[:10] }}</td></tr>
+          {% else %}
+          <tr><td colspan="7" class="empty-row">No invoices recorded for this organization yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="tab-settings" class="tab-pane">
+    <form method="post" action="/tenants/{{ tenant.slug }}/settings" data-confirm="Update organization domain, WhatsApp routing, or trial expiry?">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <div class="form-grid">
+        <div><label for="s_org">Organization Name</label><input id="s_org" name="org_name" value="{{ tenant.org_name }}" required /></div>
+        <div><label for="s_dom">Custom Domain (Optional)</label><input id="s_dom" name="custom_domain" value="{{ tenant.custom_domain or '' }}" pattern="[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}" title="Enter a valid domain like hr.company.com" placeholder="hr.company.com" /></div>
+        <div><label for="s_wa">WhatsApp Routing Mode</label>
+          <select id="s_wa" name="whatsapp_mode">
+            <option value="inherit" {% if tenant.whatsapp_mode=='inherit' %}selected{% endif %}>Inherit (Auto 50+ Meta Cloud)</option>
+            <option value="waha_plus" {% if tenant.whatsapp_mode=='waha_plus' %}selected{% endif %}>WAHA Plus (Independent Tenant QR)</option>
+            <option value="meta_cloud" {% if tenant.whatsapp_mode=='meta_cloud' %}selected{% endif %}>Force Platform Meta Cloud API</option>
+          </select>
+        </div>
+        <div><label for="s_trial">Trial Ends At (ISO Date)</label><input id="s_trial" name="trial_ends_at" value="{{ tenant.trial_ends_at or '' }}" pattern="\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?Z?)?" title="ISO date e.g. 2026-12-31 or 2026-12-31T00:00:00Z" placeholder="2026-12-31T00:00:00Z" /></div>
+      </div>
+      <button type="submit" class="btn" style="margin-top:14px;">Save Organization Settings</button>
+    </form>
+  </div>
+</div>
+
+<script>
+function syncModToggle(el, kind) {
+  if (!el.checked) return;
+  const mod = el.getAttribute('data-mod');
+  const other = document.querySelector('.mod-' + (kind === 'en' ? 'dis' : 'en') + '[data-mod="' + mod + '"]');
+  if (other) other.checked = false;
+}
+function openTab(id) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  const pane = document.getElementById(id);
+  const btn = document.querySelector('.tab-btn[data-tab="' + id + '"]');
+  if (pane && btn) {
+    pane.classList.add('active');
+    btn.classList.add('active');
+    history.replaceState(null, '', '#' + id);
+  }
+}
+if (location.hash && document.getElementById(location.hash.slice(1))) {
+  openTab(location.hash.slice(1));
+}
+async function startRazorpayCheckout() {
+  const statusEl = document.getElementById('rzpStatus');
+  const planId = document.getElementById('b_plan').value;
+  const cycle = document.getElementById('b_cycle').value;
+  const csrf = '{{ admin.csrf }}';
+  statusEl.textContent = 'Creating Razorpay order...';
+  const fd = new FormData();
+  fd.append('_csrf', csrf);
+  fd.append('plan_id', planId);
+  fd.append('billing_cycle', cycle);
+  try {
+    const res = await fetch('/tenants/{{ tenant.slug }}/razorpay-order', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      statusEl.textContent = data.detail || 'Failed to create Razorpay order.';
+      return;
+    }
+    if (!window.Razorpay) {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('Failed to load Razorpay Checkout SDK.'));
+        document.head.appendChild(s);
+      });
+    }
+    const rzp = new window.Razorpay({
+      key: data.key_id,
+      amount: data.order.amount,
+      currency: data.order.currency || 'INR',
+      name: 'Fakhri HRMS',
+      description: '{{ tenant.org_name }} (' + cycle + ')',
+      order_id: data.order.id,
+      handler: async function (resp) {
+        statusEl.textContent = 'Verifying Razorpay payment signature...';
+        const vfd = new FormData();
+        vfd.append('_csrf', csrf);
+        vfd.append('plan_id', planId);
+        vfd.append('billing_cycle', cycle);
+        vfd.append('razorpay_order_id', resp.razorpay_order_id || data.order.id);
+        vfd.append('razorpay_payment_id', resp.razorpay_payment_id || '');
+        vfd.append('razorpay_signature', resp.razorpay_signature || '');
+        vfd.append('amount_inr', String((Number(data.order.amount || 0) / 100).toFixed(2)));
+        const vres = await fetch('/tenants/{{ tenant.slug }}/razorpay-verify', { method: 'POST', body: vfd });
+        const vdata = await vres.json().catch(() => ({}));
+        if (vres.ok && vdata.ok) {
+          location.href = '/tenants/{{ tenant.slug }}?ok=Payment+verified.+Invoice+' + encodeURIComponent(vdata.invoice_number || '') + '+issued.#tab-billing';
+        } else {
+          statusEl.textContent = vdata.detail || 'Signature verification failed.';
+        }
+      }
+    });
+    rzp.open();
+  } catch (err) {
+    statusEl.textContent = err.message || 'Razorpay checkout error.';
+  }
+}
+</script>
+{% endblock %}

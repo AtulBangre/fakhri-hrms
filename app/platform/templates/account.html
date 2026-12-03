@@ -1,0 +1,60 @@
+{% extends "base_platform.html" %}
+{% block title %}Admin Security &amp; DR — Fakhri HRMS{% endblock %}
+{% block heading %}Platform Admin Security &amp; Backups{% endblock %}
+{% block content %}
+<div class="grid">
+  <div class="card">
+    <div class="card-head"><h3>Change Super Admin Password</h3></div>
+    <form method="post" action="/account/password" data-confirm="Update your Platform Super Admin password?">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <div style="margin-bottom:12px;"><label for="cur_pw">Current Password</label><input id="cur_pw" type="password" name="current_password" required /></div>
+      <div style="margin-bottom:16px;"><label for="new_pw">New Password (min 8 characters)</label><input id="new_pw" type="password" minlength="8" name="new_password" required /></div>
+      <button type="submit" class="btn">Update Password</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Two-Factor Auth (TOTP)</h3>
+      <span class="badge {{ 'active' if totp_enabled else '' }}">{{ 'Enabled' if totp_enabled else 'Disabled' }}</span>
+    </div>
+    <p style="color:var(--muted);font-size:13.5px;margin-top:0;">Protect Platform Super Admin logins with an Authenticator app (RFC 6238 TOTP).</p>
+    {% if totp_enabled %}
+    <form method="post" action="/account/totp/disable" data-confirm="Disable 2FA TOTP for your Super Admin account?">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <button type="submit" class="btn btn-danger btn-sm">Disable 2FA TOTP</button>
+    </form>
+    {% elif pending_totp_secret %}
+    <div style="background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px;">
+      <div style="font-size:12.5px;color:var(--muted);margin-bottom:4px;">1. Add this secret key to your Authenticator app:</div>
+      <code style="font-size:14px;font-weight:700;">{{ pending_totp_secret }}</code>
+    </div>
+    <form method="post" action="/account/totp/confirm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <div style="flex:1;min-width:160px;">
+        <label for="totp_confirm_code">2. Enter 6-digit code to activate</label>
+        <input id="totp_confirm_code" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+      </div>
+      <button type="submit" class="btn btn-sm">Verify &amp; Activate 2FA</button>
+    </form>
+    <form method="post" action="/account/totp/cancel">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <button type="submit" class="btn btn-ghost btn-sm">Cancel Setup</button>
+    </form>
+    {% else %}
+    <form method="post" action="/account/totp/enable" data-confirm="Generate a new 2FA TOTP secret? You will confirm with a 6-digit code before it activates.">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <button type="submit" class="btn btn-sm">Setup 2FA TOTP</button>
+    </form>
+    {% endif %}
+
+    <hr style="border:none;border-top:1px solid var(--line);margin:20px 0;" />
+    <div class="card-head"><h3>Encrypted Disaster Recovery Backup</h3></div>
+    <p style="color:var(--muted);font-size:13px;margin-top:0;">Creates an AES/HMAC-encrypted snapshot of <code>master.db</code> + all tenant databases.</p>
+    <form method="post" action="/backups/run" data-confirm="Create an encrypted DR snapshot of all tenant databases now?">
+      <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+      <button type="submit" class="btn btn-ghost btn-sm">Run Encrypted Snapshot Now</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

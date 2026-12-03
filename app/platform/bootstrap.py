@@ -157,6 +157,10 @@ def bootstrap_saas(
             _sqlite_backup_and_verify(legacy_db, fakhri_db)
         else:
             fakhri_dir.mkdir(parents=True, exist_ok=True)
+            if not fakhri_db.exists():
+                from ..db import Storage
+
+                Storage(Settings(data_dir=fakhri_dir, db_filename="hrms.db", saas_mode=True)).close()
 
         legacy_uploads = data_dir / "uploads"
         if legacy_uploads.exists() and not fakhri_uploads.exists():

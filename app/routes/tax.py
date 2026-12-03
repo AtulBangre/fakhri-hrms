@@ -63,11 +63,18 @@ def register_page(
     rows = tax.register(storage, settings, fy)
     pending = storage.query(
         """
-        SELECT d.*, e.name, e.code FROM tax_declarations d JOIN employees e ON e.id = d.employee_id
+        SELECT d.*, e.name, e.code, e.department FROM tax_declarations d JOIN employees e ON e.id = d.employee_id
         WHERE d.fiscal_year = ? AND d.status = 'declared' ORDER BY d.declared_at
         """,
         (fy,),
     )
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            allowed = {d.strip().lower() for d in scope if d and d.strip()}
+            rows = [r for r in rows if str((r.get("employee") or {}).get("department") or "").strip().lower() in allowed]
+            pending = filter_by_dept_scope(pending, scope)
     for row in pending:
         row["section_label"] = tax.SECTIONS.get(row["section"], (row["section"], None))[0]
     return render(
@@ -113,10 +120,17 @@ async def import_schedule(
     if step != "apply":
         # Always show what will change first; nothing is written on a preview.
         parsed = tax.parse_tds_schedule(storage, text)
+        from ..rbac import check_employee_dept_scope
         for row in parsed["rows"]:
+            check_employee_dept_scope(storage, user, int(row["employee_id"]))
             row["current"] = tax.get_profile(storage, row["employee_id"], fy).get("confirmed_tds")
         return render(request, "tax_import_preview.html", active="tax", user=user, fy=fy,
                       parsed=parsed, csv_text=text)
+    if user.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        parsed = tax.parse_tds_schedule(storage, text)
+        for row in parsed["rows"]:
+            check_employee_dept_scope(storage, user, int(row["employee_id"]))
     result = tax.import_tds_schedule(storage, settings, csv_text=text, fy=fy, actor=user.username)
     if result["errors"]:
         return redirect("/tax", fy=fy, err="Nothing was applied — fix these lines: " + "; ".join(result["errors"][:5]))
@@ -133,6 +147,8 @@ def employee_tax_page(
     fy: str | None = None,
 ):
     fy = _fy(settings, fy)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     employee = employees_service.get_employee(storage, employee_id)
     if employee is None:
         return redirect("/tax", fy=fy, err="Employee not found.")
@@ -165,6 +181,8 @@ def save_profile(
     monthly_tds: str = Form("0"),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     fy = _fy(settings, fy)
     back = f"/tax/employee/{employee_id}"
     try:
@@ -195,6 +213,8 @@ def confirm(
     note: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     fy = _fy(settings, fy)
     back = f"/tax/employee/{employee_id}"
     try:
@@ -224,15 +244,21 @@ async def hr_add_declaration(
     proof: UploadFile | None = File(None),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     fy = _fy(settings, fy)
     back = f"/tax/employee/{employee_id}"
     try:
+        proof_data = await _read_upload(proof)
+        if proof_data is not None:
+            from ..uploads import enforce_storage_quota
+            enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(proof_data[0]))
         tax.add_declaration(
             storage, settings, employee_id=employee_id, fy=fy, section=section,
             amount=_as_float(amount), description=description.strip() or None,
-            proof=await _read_upload(proof), declared_by=user.username,
+            proof=proof_data, declared_by=user.username,
         )
-    except ValueError as exc:
+    except (UploadError, ValueError) as exc:
         return redirect(back, fy=fy, err=str(exc))
     return redirect(back, fy=fy, ok="Declaration added.")
 
@@ -253,6 +279,8 @@ def decide_declaration(
         row = tax.get_declaration(storage, declaration_id)
     except ValueError as exc:
         return redirect("/tax", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(row["employee_id"]))
     back = "/tax" if return_to == "/tax" else f"/tax/employee/{row['employee_id']}"
     if decision == "delete":
         tax.delete_declaration(storage, settings, declaration_id, actor=user.username)
@@ -276,6 +304,8 @@ def form16(
     fy: str | None = None,
 ):
     fy = _fy(settings, fy)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         data = tax.form16_data(storage, settings, employee_id=employee_id, fy=fy)
     except ValueError as exc:
@@ -303,6 +333,9 @@ def download_proof(
         return redirect(home, err="Declaration not found.")
     if not session.is_hr and int(session.employee_id or 0) != row["employee_id"]:
         return redirect(home, err="Declaration not found.")
+    if session.is_hr and session.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, session, int(row["employee_id"]))
     if not row.get("proof_name"):
         return redirect(home, err="No proof was attached to that declaration.")
     try:
@@ -380,12 +413,16 @@ async def my_declaration(
     verify_form_csrf(user, csrf)
     fy = _fy(settings, fy)
     try:
+        proof_data = await _read_upload(proof)
+        if proof_data is not None:
+            from ..uploads import enforce_storage_quota
+            enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(proof_data[0]))
         tax.add_declaration(
             storage, settings, employee_id=int(user.employee_id or 0), fy=fy, section=section,
             amount=_as_float(amount), description=description.strip() or None,
-            proof=await _read_upload(proof), declared_by=user.username,
+            proof=proof_data, declared_by=user.username,
         )
-    except ValueError as exc:
+    except (UploadError, ValueError) as exc:
         return redirect("/me/tax", fy=fy, err=str(exc))
     return redirect("/me/tax", fy=fy, ok="Declaration submitted — HR will verify the proof.")
 

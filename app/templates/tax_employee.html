@@ -52,7 +52,7 @@
                 </form>
                 {% endif %}
                 {% if row.status != 'rejected' %}
-                <form class="inline-form" method="post" action="/tax/declarations/{{ row.id }}/reject">
+                <form class="inline-form" method="post" action="/tax/declarations/{{ row.id }}/reject" data-confirm="Reject this tax declaration?">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                   <button class="btn btn-sm" type="submit">Reject</button>
                 </form>

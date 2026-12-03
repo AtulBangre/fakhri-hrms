@@ -10,9 +10,22 @@
 
 {
 	email admin@fakhriitservices.com
+	on_demand_tls {
+		ask http://api:8100/internal/caddy-allow-domain
+	}
 }
 
-hrms.fakhriitservices.com {
+platform.hrms.fakhriitservices.com {
+	encode zstd gzip
+	reverse_proxy api:8100 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+hrms.fakhriitservices.com, *.hrms.fakhriitservices.com {
+	tls {
+		on_demand
+	}
 	encode zstd gzip
 
 	request_body {
@@ -38,22 +51,24 @@ hrms.fakhriitservices.com {
 		}
 	}
 
-	# High-performance browser caching for static assets (7 days)
+	# High-performance browser caching for immutable static assets (7 days)
 	@static {
 		path /static/*
 		path /kiosk.webmanifest
 		path /manifest.webmanifest
 		path /favicon.ico
-		path /sw.js
 	}
 	header @static {
 		Cache-Control "public, max-age=604800, stale-while-revalidate=86400"
 	}
 
-	# Employee avatar image caching (24 hours)
+	# Service worker must revalidate on every check
+	header /sw.js Cache-Control "no-cache"
+
+	# Employee avatars must remain private (never publicly cached by shared proxies)
 	@avatars path_regexp avatar ^/employees/[0-9]+/avatar$
 	header @avatars {
-		Cache-Control "public, max-age=86400, stale-while-revalidate=3600"
+		Cache-Control "private, no-store"
 	}
 
 	header {
@@ -99,6 +114,30 @@ face.fakhriitservices.com {
 			roll_size 20mb
 			roll_keep 5
 		}
+	}
+}
+
+# Custom Domains for Enterprise Tenants (validated via on_demand_tls /internal/caddy-allow-domain)
+https:// {
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy api:8100 {
+		header_up X-Real-IP {remote_host}
+		transport http {
+			read_timeout 120s
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "same-origin"
+		-Server
 	}
 }
 

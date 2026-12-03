@@ -45,6 +45,15 @@ def list_page(
     )
     stats = deductions_service.stats_for_period(storage, parsed)
     all_employees = employees_service.list_employees(storage, limit=500, status="active")
+    depts = employees_service.departments(storage)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            allowed = {d.strip().lower() for d in scope if d and d.strip()}
+            items = filter_by_dept_scope(items, scope)
+            all_employees = filter_by_dept_scope(all_employees, scope)
+            depts = [d for d in depts if str(d or "").strip().lower() in allowed]
 
     return render(
         request,
@@ -56,7 +65,7 @@ def list_page(
         items=items,
         stats=stats,
         employees=all_employees,
-        departments=employees_service.departments(storage),
+        departments=depts,
         categories=deductions_service.DEDUCTION_CATEGORIES,
         category_labels=deductions_service.CATEGORY_LABELS,
         filters={
@@ -90,6 +99,8 @@ def add(
     work_date: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         deductions_service.add_deduction(
             storage,
@@ -119,6 +130,10 @@ def edit(
     period: str = Form(...),
 ):
     verify_form_csrf(user, csrf)
+    row = storage.query_one("SELECT employee_id FROM salary_deductions WHERE id = ?", (deduction_id,))
+    if row is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(row["employee_id"]))
     try:
         deductions_service.update_deduction(
             storage,
@@ -144,6 +159,10 @@ def waive(
     reason: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    row = storage.query_one("SELECT employee_id FROM salary_deductions WHERE id = ?", (deduction_id,))
+    if row is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(row["employee_id"]))
     try:
         deductions_service.waive_deduction(
             storage,
@@ -166,6 +185,10 @@ def delete(
     period: str = Form(...),
 ):
     verify_form_csrf(user, csrf)
+    row = storage.query_one("SELECT employee_id FROM salary_deductions WHERE id = ?", (deduction_id,))
+    if row is not None:
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(row["employee_id"]))
     try:
         deductions_service.delete_deduction(storage, deduction_id, actor=user.username)
     except employees_service.ValidationError as exc:
@@ -182,6 +205,11 @@ def sync_fines(
     period: str = Form(...),
 ):
     verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        from ..rbac import get_user_dept_scope
+        if get_user_dept_scope(storage, user.id):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=403, detail="Company-wide fine sync is restricted for department-scoped staff.")
     try:
         count = deductions_service.sync_attendance_fines(storage, period, actor=user.username)
     except (ValueError, employees_service.ValidationError) as exc:

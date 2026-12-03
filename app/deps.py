@@ -30,15 +30,26 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
 def get_settings_dep(request: Request) -> Settings:
-    return request.app.state.settings
+    return getattr(request.state, "tenant_settings", None) or request.app.state.settings
 
 
 def get_storage(request: Request) -> Storage:
-    return request.app.state.storage
+    return getattr(request.state, "tenant_storage", None) or request.app.state.storage
 
 
 def get_face(request: Request) -> FaceService:
-    return request.app.state.face
+    face = request.app.state.face
+    col = get_face_collection(request)
+    if hasattr(face, "for_collection"):
+        return face.for_collection(col)
+    return face
+
+
+def get_face_collection(request: Request) -> str:
+    tenant = getattr(request.state, "tenant", None)
+    if tenant and tenant.get("face_collection"):
+        return str(tenant["face_collection"])
+    return get_settings_dep(request).face_collection
 
 
 # ------------------------------------------------------------------- filters
@@ -227,8 +238,10 @@ def flash_url(path: str, *, ok: str | None = None, err: str | None = None, **par
         query["err"] = err
     if not query:
         return path
-    separator = "&" if "?" in path else "?"
-    return f"{path}{separator}{urlencode(query)}"
+    base, sep_hash, fragment = path.partition("#")
+    separator = "&" if "?" in base else "?"
+    url = f"{base}{separator}{urlencode(query)}"
+    return f"{url}#{fragment}" if sep_hash else url
 
 
 def redirect(path: str, **kwargs: Any) -> RedirectResponse:
@@ -283,12 +296,27 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
             if not emp.get("face_id"):
                 needs_face_enrolment = True
 
+    from .entitlements import ALL_MODULES, effective_modules
+    from .rbac import get_user_rbac
+
+    tenant = getattr(request.state, "tenant", None)
+    enabled_modules = (
+        sorted(effective_modules(tenant))
+        if getattr(settings, "saas_mode", False) and tenant is not None
+        else list(ALL_MODULES)
+    )
+    user_rbac = get_user_rbac(storage, user.id) if user and user.is_hr else {"permissions": ["*"], "dept_scope": []}
+
     context: dict[str, Any] = {
         "request": request,
         "active": active,
         "user": user,
         "org_name": org_name,
         "settings": settings,
+        "enabled_modules": enabled_modules,
+        "user_permissions": user_rbac["permissions"],
+        "user_dept_scope": user_rbac["dept_scope"],
+        "support_mode": bool(getattr(user, "support_mode", False)),
         "ok_message": request.query_params.get("ok"),
         "err_message": request.query_params.get("err"),
         "today": orgtime.today(settings),

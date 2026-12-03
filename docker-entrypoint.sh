@@ -17,7 +17,13 @@ FORWARDED_ALLOW_IPS="${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12,10.0.0.0/8,1
 
 # First run creates the database, the HR login and the kiosk login. Print them
 # once so the operator can pick them up from `docker compose logs`.
-if [ ! -f "${HRMS_DATA_DIR:-/app/data}/hrms.db" ]; then
+DATA_DIR="${HRMS_DATA_DIR:-/app/data}"
+if [ "${HRMS_SAAS_MODE:-false}" = "true" ] || [ "${HRMS_SAAS_MODE:-false}" = "1" ]; then
+  if [ ! -f "${DATA_DIR}/master.db" ]; then
+    echo "entrypoint: SaaS mode — bootstrapping master.db and primary tenant"
+    python -m app.platform.bootstrap || true
+  fi
+elif [ ! -f "${DATA_DIR}/hrms.db" ]; then
   echo "entrypoint: first run — initialising database and logins"
   python cli.py init || true
 fi

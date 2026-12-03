@@ -19,6 +19,7 @@ def noticeboard(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
 ):
     return render(
         request,
@@ -31,8 +32,8 @@ def noticeboard(
         audiences=announcement_service.AUDIENCES,
         outbox=notify.outbox_stats(storage),
         recent=notify.recent(storage, limit=8),
-        email_driver="smtp" if request.app.state.settings.smtp_host else "console (.eml files)",
-        whatsapp_provider=request.app.state.settings.whatsapp_provider,
+        email_driver="smtp" if settings.smtp_host else "console (.eml files)",
+        whatsapp_provider=settings.whatsapp_provider,
         employee_count=len(employees_service.list_employees(storage, status="active", limit=1000)),
     )
 
@@ -80,9 +81,9 @@ def create_announcement(
     if aud == "employees":
         role_sql = "role = 'employee'"
     elif aud == "hr":
-        role_sql = "role = 'hr'"
+        role_sql = "role IN ('hr', 'admin', 'staff')"
     else:
-        role_sql = "role IN ('employee', 'hr')"
+        role_sql = "role IN ('employee', 'hr', 'admin', 'staff')"
     target_users = storage.query(f"SELECT id, role FROM users WHERE active = 1 AND {role_sql}")
     pushed_count = 0
     for tu in target_users:

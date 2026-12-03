@@ -375,5 +375,6 @@ def test_manual_housekeeping_route(hr_client):
     token = csrf_of(hr_client, "/settings")
     res = hr_client.post("/settings/housekeeping/run", data={"_csrf": token}, follow_redirects=False)
     assert res.status_code == 303
-    assert res.headers["location"].startswith("/settings#server-notes")
+    assert res.headers["location"].startswith("/settings?ok=")
+    assert res.headers["location"].endswith("#server-notes")
 

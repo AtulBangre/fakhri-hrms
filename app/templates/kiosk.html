@@ -30,7 +30,7 @@
         <span>Back</span>
       </a>
     {% else %}
-      <span class="kiosk-logo" aria-hidden="true">F</span>
+      <span class="kiosk-logo" aria-hidden="true">{{ (org_name or 'H')[0] | upper }}</span>
     {% endif %}
     <span class="kiosk-brand">
       <strong>{{ org_name }}</strong>

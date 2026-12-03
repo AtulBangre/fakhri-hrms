@@ -187,17 +187,24 @@ def _read_frames(frames: list[UploadFile]) -> list[bytes]:
     return payloads
 
 
+def _spoof_key(request: Request, device: str) -> str:
+    slug = getattr(request.state, "tenant_slug", None) or "default"
+    return f"{slug}:{device}"
+
+
 def _spoof_locked(request: Request, device: str) -> bool:
     """Repeated spoofs pause this device for a moment. FaceAPI sees one key, not devices."""
     state = getattr(request.app.state, "kiosk_spoofs", {})
-    locked_until = state.get(device, {}).get("locked_until", 0.0)
+    locked_until = state.get(_spoof_key(request, device), {}).get("locked_until", 0.0)
     return time.monotonic() < locked_until
 
 
 def _record_spoof(request: Request, device: str) -> None:
     if not hasattr(request.app.state, "kiosk_spoofs"):
         request.app.state.kiosk_spoofs = {}
-    entry = request.app.state.kiosk_spoofs.setdefault(device, {"hits": [], "locked_until": 0.0})
+    entry = request.app.state.kiosk_spoofs.setdefault(
+        _spoof_key(request, device), {"hits": [], "locked_until": 0.0}
+    )
     now = time.monotonic()
     entry["hits"] = [hit for hit in entry["hits"] if now - hit < SPOOF_WINDOW_SECONDS] + [now]
     if len(entry["hits"]) >= SPOOF_LIMIT:

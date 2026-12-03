@@ -33,9 +33,12 @@
         <button type="button" class="settings-tab-btn" data-cat="late">⚠️ Late Policy</button>
         <button type="button" class="settings-tab-btn" data-cat="leaves">🏖️ Leaves</button>
         <button type="button" class="settings-tab-btn" data-cat="payroll">💰 Payroll</button>
-        <button type="button" class="settings-tab-btn" data-cat="kiosk">📱 Kiosk</button>
-        <button type="button" class="settings-tab-btn" data-cat="whatsapp">💬 WhatsApp</button>
+        {% set _smods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
+        {% if 'biometric_kiosk' in _smods %}<button type="button" class="settings-tab-btn" data-cat="kiosk">📱 Kiosk</button>{% endif %}
+        {% if 'omnichannel_apk' in _smods %}<button type="button" class="settings-tab-btn" data-cat="whatsapp">💬 WhatsApp</button>{% endif %}
+        {% if not saas_mode %}
         <button type="button" class="settings-tab-btn" data-cat="supabase">☁️ Supabase</button>
+        {% endif %}
       </div>
       <div class="card-body">
         <div class="form-row cols-2" id="settingsFieldsRow">
@@ -111,7 +114,8 @@
                         <input id="pw{{ item.id }}" name="password" type="text" minlength="8" placeholder="min 8 characters"></div>
                       <button class="btn btn-sm btn-primary" type="submit">Set password</button>
                     </form>
-                    <form method="post" action="/settings/users/{{ item.id }}/status" class="mb-2">
+                    <form method="post" action="/settings/users/{{ item.id }}/status" class="mb-2"
+                          data-confirm="{{ 'Disable' if item.active else 'Enable' }} login for {{ item.display_name or item.username }}?">
                       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                       <input type="hidden" name="active" value="{{ '0' if item.active else '1' }}">
                       <button class="btn btn-sm" type="submit">{{ 'Disable' if item.active else 'Enable' }} login</button>
@@ -165,8 +169,10 @@
             <input id="password" name="password" type="text" required minlength="8" placeholder="min 8 characters"></div>
           <div class="field"><label for="role">Role</label>
             <select id="role" name="role">
-              <option value="kiosk">kiosk — scanner only</option>
+              {% if 'biometric_kiosk' in (enabled_modules or ['biometric_kiosk']) %}<option value="kiosk">kiosk — scanner only</option>{% endif %}
               <option value="hr">hr — full access</option>
+              <option value="admin">admin — Company Admin</option>
+              <option value="staff">staff — Scoped HR / Dept Staff</option>
             </select></div>
           <div class="field"><label for="display_name">Display name</label>
             <input id="display_name" name="display_name" type="text" placeholder="Back gate scanner"></div>
@@ -180,15 +186,123 @@
       </div>
     </div>
 
+    <div class="card mb-3" id="team">
+      <div class="card-head"><h3>Staff Permissions &amp; Login OTP</h3></div>
+      <div class="card-body">
+        <form id="staffRbacForm" onsubmit="return saveStaffRbac(event)">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <div class="field"><label for="rbacUser">Staff User</label>
+            <select id="rbacUser" name="user_id" required onchange="loadStaffRbac(this.value)">
+              {% for u in users if u.role in ('hr', 'admin', 'staff') %}
+              <option value="{{ u.id }}">{{ u.username }} ({{ u.role }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field"><label for="rbacRole">Access Role</label>
+            <select id="rbacRole" name="role">
+              <option value="staff">Scoped Staff (Custom Permissions)</option>
+              <option value="admin">Company Admin (Full Access)</option>
+              <option value="hr">Legacy HR (Full Access)</option>
+            </select>
+          </div>
+          <div class="field"><label for="rbacDepts">Department Scope (Hold Ctrl/Cmd for multiple; empty = All)</label>
+            <select id="rbacDepts" name="dept_scope" multiple size="3">
+              {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field"><label for="rbacOtpMode">Login OTP Security</label>
+            <select id="rbacOtpMode" name="login_otp_mode">
+              <option value="off">Off (Password / Passkey only)</option>
+              <option value="self">Self OTP (Sent to Staff Email/WhatsApp)</option>
+              <option value="approver">Approver OTP (Sent to Admin / Designated Approver)</option>
+            </select>
+          </div>
+          <div class="field"><label for="rbacApprover">Designated OTP Approver</label>
+            <select id="rbacApprover" name="login_otp_approver_id">
+              <option value="">Auto (Active Company Admin)</option>
+              {% for u in users if u.role in ('hr', 'admin', 'staff') and u.active %}
+              <option value="{{ u.id }}">{{ u.display_name or u.username }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field"><label>Granular Permissions (Filtered by Active SaaS Plan)</label>
+            <div style="display:grid;gap:6px;max-height:220px;overflow:auto;padding:8px;border:1px solid var(--border,#e8e5e3);border-radius:8px;">
+              {% for pkey, pgroup, plabel, pmod in permission_defs %}
+                {% if pmod in enabled_modules %}
+                <label style="display:flex;align-items:center;gap:8px;font-weight:400;margin:0;">
+                  <input type="checkbox" name="permissions" value="{{ pkey }}"> <span><strong>{{ pgroup }}:</strong> {{ plabel }}</span>
+                </label>
+                {% endif %}
+              {% endfor %}
+            </div>
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">Save Staff Permissions</button>
+          <div id="rbacStatus" class="hint" style="margin-top:8px;"></div>
+        </form>
+        <script>
+        const USERS_RBAC = {{ users_rbac | tojson }};
+        function loadStaffRbac(uid) {
+          const data = USERS_RBAC[String(uid)];
+          if (!data) return;
+          const form = document.getElementById('staffRbacForm');
+          form.role.value = data.role || 'staff';
+          form.login_otp_mode.value = data.login_otp_mode || 'off';
+          form.login_otp_approver_id.value = data.login_otp_approver_id ? String(data.login_otp_approver_id) : '';
+          const depts = new Set(data.dept_scope || []);
+          Array.from(form.dept_scope.options).forEach(opt => { opt.selected = depts.has(opt.value); });
+          const perms = new Set(data.permissions || []);
+          const allStar = perms.has('*');
+          form.querySelectorAll('input[name="permissions"]').forEach(cb => { cb.checked = allStar || perms.has(cb.value); });
+        }
+        if (document.getElementById('rbacUser') && document.getElementById('rbacUser').value) {
+          loadStaffRbac(document.getElementById('rbacUser').value);
+        }
+        async function saveStaffRbac(e) {
+          e.preventDefault();
+          const form = e.target;
+          const uid = form.user_id.value;
+          const st = document.getElementById('rbacStatus');
+          st.textContent = 'Saving...';
+          st.style.color = '';
+          try {
+            const res = await fetch('/settings/users/' + uid + '/rbac', { method: 'POST', body: new FormData(form) });
+            const payload = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              st.textContent = payload.detail || 'Failed to update staff permissions.';
+              st.style.color = 'var(--danger, #b91c1c)';
+              return false;
+            }
+            USERS_RBAC[String(uid)] = {
+              role: payload.role,
+              permissions: payload.permissions || [],
+              dept_scope: payload.dept_scope || [],
+              login_otp_mode: payload.login_otp_mode || 'off',
+              login_otp_approver_id: payload.login_otp_approver_id || null,
+            };
+            st.textContent = 'Staff permissions & OTP security saved.';
+            st.style.color = 'var(--ok, #15803d)';
+          } catch (err) {
+            st.textContent = 'Network error saving staff permissions.';
+            st.style.color = 'var(--danger, #b91c1c)';
+          }
+          return false;
+        }
+        </script>
+      </div>
+    </div>
+
+    {% if 'biometric_kiosk' in (enabled_modules or ['biometric_kiosk']) %}
     <div class="card mb-3">
       <div class="card-head"><h3>Face service</h3><span class="spacer"></span>
         <span class="chip {{ 'chip-ok' if health.ok else 'chip-danger' }}">{{ 'connected' if health.ok else 'offline' }}</span></div>
       <div class="card-body">
         <div class="kv">
+          {% if not saas_mode %}
           <div><span class="k">URL</span><span class="v mono">{{ faceapi_url }}</span></div>
+          {% endif %}
           <div><span class="k">Collection</span><span class="v mono">{{ collection_name }}</span></div>
           {% if health.version %}<div><span class="k">Version</span><span class="v">{{ health.version }}</span></div>{% endif %}
-          {% if health.auth_mode %}<div><span class="k">Auth mode</span><span class="v">{{ health.auth_mode }}</span></div>{% endif %}
+          {% if not saas_mode and health.auth_mode %}<div><span class="k">Auth mode</span><span class="v">{{ health.auth_mode }}</span></div>{% endif %}
           {% if collection and collection.face_count is defined %}
             <div><span class="k">Faces in collection</span><span class="v">{{ collection.face_count }}</span></div>
           {% endif %}
@@ -197,10 +311,17 @@
 
         {% if not health.ok %}
           <div class="alert alert-err mt-2" style="margin-bottom:0">
-            <div class="small">{{ health.detail }}<br>
-              Start the Face API (<span class="mono">cd faceapi &amp;&amp; ./venv/bin/python cli.py serve</span>) or fix
-              <span class="mono">HRMS_FACEAPI_URL</span>. Until then the gate scanner cannot identify anyone; HR can
-              still mark attendance manually.</div>
+            <div class="small">
+              {% if saas_mode %}
+                <strong>Face recognition is currently offline.</strong><br>
+                The gate kiosk cannot scan faces until the platform face service is online. HR can still mark attendance manually from the Daily Board.
+              {% else %}
+                {{ health.detail }}<br>
+                Start the Face API (<span class="mono">cd faceapi &amp;&amp; ./venv/bin/python cli.py serve</span>) or fix
+                <span class="mono">HRMS_FACEAPI_URL</span>. Until then the gate scanner cannot identify anyone; HR can
+                still mark attendance manually.
+              {% endif %}
+            </div>
           </div>
         {% elif collection and collection.face_count is defined and collection.face_count != employee_stats.face_enrolled %}
           <div class="alert alert-warn mt-2" style="margin-bottom:0">
@@ -210,11 +331,12 @@
           </div>
         {% endif %}
 
-        {% if collection and collection.error %}
+        {% if not saas_mode and collection and collection.error %}
           <div class="alert alert-warn mt-2" style="margin-bottom:0"><div class="small">{{ collection.error }}</div></div>
         {% endif %}
       </div>
     </div>
+    {% endif %}
 
     <div class="card mb-3">
       <div class="card-head"><h3>Email delivery</h3><span class="spacer"></span>
@@ -239,6 +361,7 @@
       </div>
     </div>
 
+    {% if 'omnichannel_apk' in (enabled_modules or ['omnichannel_apk']) %}
     <div class="card mb-3" id="whatsapp">
       <div class="card-head">
         <h3 style="display:flex;align-items:center;gap:6px">
@@ -423,7 +546,9 @@
         {% endif %}
       </div>
     </div>
+    {% endif %}
 
+    {% if not saas_mode %}
     <!-- Supabase Cloud Sync Card -->
     <div id="supabase" class="card mb-3">
       <div class="card-head">
@@ -548,6 +673,7 @@
         </div>
       </div>
     </div>
+    {% endif %}
 
     <div class="card mb-3">
       <div class="card-head"><h3>Work Shifts</h3><span class="spacer"></span>
@@ -676,8 +802,10 @@
       <div class="card-body small muted">
         <p class="mb-2"><strong>Database:</strong> one SQLite file holds everything. Back it up by copying
           <span class="mono">data/hrms.db</span> (and stop the service first, or use <span class="mono">sqlite3 .backup</span>).</p>
+        {% if credentials_file %}
         <p class="mb-2"><strong>First-run logins:</strong> <span class="mono">{{ credentials_file }}</span> —
           delete that file once you have changed the passwords.</p>
+        {% endif %}
         <p class="mb-3"><strong>Sessions:</strong> HR sessions last a working day; kiosk sessions last
           {{ settings.kiosk_session_days }} days so the gate phone does not need daily sign-in.</p>
         

@@ -110,6 +110,9 @@ class Settings:
     pool_max_dbs: int = field(default_factory=lambda: int(_env("HRMS_POOL_MAX_DBS", "32")))
     platform_admin_email: str = field(default_factory=lambda: _env("HRMS_PLATFORM_ADMIN_EMAIL", "kuldeepmaurya4296@gmail.com"))
     platform_admin_password: str = field(default_factory=lambda: _env("HRMS_PLATFORM_ADMIN_PASSWORD", ""))
+    razorpay_key_id: str = field(default_factory=lambda: _env("RAZORPAY_KEY_ID", "") or _env("HRMS_RAZORPAY_KEY_ID", ""))
+    razorpay_key_secret: str = field(default_factory=lambda: _env("RAZORPAY_KEY_SECRET", "") or _env("HRMS_RAZORPAY_KEY_SECRET", ""))
+    razorpay_webhook_secret: str = field(default_factory=lambda: _env("RAZORPAY_WEBHOOK_SECRET", "") or _env("HRMS_RAZORPAY_WEBHOOK_SECRET", ""))
 
     # --- misc -------------------------------------------------------------
     public_base_url: str = field(default_factory=lambda: _env("HRMS_PUBLIC_BASE_URL", "https://hrms.fakhriitservices.com"))

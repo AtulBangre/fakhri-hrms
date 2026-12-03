@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from .. import __version__
 from ..config import BRAND
 from ..deps import STATIC_DIR, get_face, get_session, get_settings_dep, get_storage
+from ..entitlements import require_module
 from ..services import orgtime
 
 router = APIRouter(tags=["meta"])
@@ -94,24 +95,26 @@ def _manifest(*, name: str, short_name: str, start_url: str, description: str, s
 
 
 @router.get("/manifest.webmanifest", include_in_schema=False)
-def manifest(settings=Depends(get_settings_dep)) -> JSONResponse:
+def manifest(settings=Depends(get_settings_dep), storage=Depends(get_storage)) -> JSONResponse:
+    org_name = storage.get_setting("org_name", settings.org_name)
     return JSONResponse(
         _manifest(
-            name=f"{settings.org_name} HRMS",
+            name=f"{org_name} HRMS",
             short_name="HRMS",
             start_url="/dashboard",
-            description="Attendance, people and payroll for Fakhri IT Services.",
+            description=f"Attendance, people and payroll for {org_name}.",
         ),
         media_type="application/manifest+json",
     )
 
 
 @router.get("/kiosk.webmanifest", include_in_schema=False)
-def kiosk_manifest(settings=Depends(get_settings_dep)) -> JSONResponse:
+def kiosk_manifest(settings=Depends(get_settings_dep), storage=Depends(get_storage)) -> JSONResponse:
     """Separate manifest so the gate phone installs straight into the scanner."""
+    org_name = storage.get_setting("org_name", settings.org_name)
     return JSONResponse(
         _manifest(
-            name=f"{settings.org_name} Attendance Scanner",
+            name=f"{org_name} Attendance Scanner",
             short_name="Scanner",
             start_url="/kiosk",
             description="Face attendance scanner for the gate.",
@@ -162,6 +165,9 @@ def employee_avatar(
         )
         if scanned is None:
             return Response(status_code=404)
+    elif user.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, employee_id)
     row = storage.query_one("SELECT photo_filename FROM employees WHERE id = ?", (employee_id,))
     if not row or not row.get("photo_filename"):
         return Response(status_code=404)
@@ -175,10 +181,11 @@ def employee_avatar(
         return Response(status_code=404)
 
 
-@router.get("/attendance/photos/{filename}", include_in_schema=False)
+@router.get("/attendance/photos/{filename}", include_in_schema=False, dependencies=[Depends(require_module("attendance"))])
 def punch_photo(
     request: Request,
     filename: str,
+    storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
 ) -> Response:
     """A captured punch snapshot, for HR audit only."""
@@ -189,6 +196,10 @@ def punch_photo(
         return Response(status_code=401)
     if not user.is_hr:
         return Response(status_code=403)
+    if user.role == "staff":
+        from ..rbac import user_has_permission
+        if not user_has_permission(storage, user, "attendance.view"):
+            return Response(status_code=403)
     try:
         path = path_for(settings, "punches", filename)
         if not path.exists():
@@ -220,10 +231,16 @@ def quick_search(
         FROM employees
         WHERE name LIKE ? OR code LIKE ? OR department LIKE ? OR designation LIKE ?
         ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, name COLLATE NOCASE
-        LIMIT 8
+        LIMIT 25
         """,
         (like, like, like, like),
     )
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            rows = filter_by_dept_scope(rows, scope)
+    rows = rows[:8]
     employees = [
         {
             "id": r["id"],
@@ -239,12 +256,15 @@ def quick_search(
     return JSONResponse({"employees": employees})
 
 
-@router.get("/download/android-app", include_in_schema=False)
-def download_android_app(settings=Depends(get_settings_dep)) -> Response:
+@router.get("/download/android-app", include_in_schema=False, dependencies=[Depends(require_module("omnichannel_apk"))])
+def download_android_app(request: Request, settings=Depends(get_settings_dep)) -> Response:
     """Serve the local Android APK if present, otherwise redirect to the latest public GitHub Release APK."""
     from fastapi.responses import RedirectResponse
 
-    local_apk = Path(settings.data_dir) / "fakhri-hrms.apk"
+    base_settings = getattr(request.app.state, "settings", settings)
+    local_apk = Path(base_settings.data_dir) / "fakhri-hrms.apk"
+    if not local_apk.is_file():
+        local_apk = Path(settings.data_dir) / "fakhri-hrms.apk"
     if local_apk.is_file():
         return FileResponse(
             local_apk,

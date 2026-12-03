@@ -21,7 +21,7 @@
   <div class="auth-wrap">
     <div class="auth-card">
       <div class="auth-head">
-        <span class="brand-mark">F</span>
+        <span class="brand-mark">{{ (org_name or 'H')[0] | upper }}</span>
         <h1>{{ org_name }}</h1>
         <p>{{ brand.tagline }}</p>
       </div>
@@ -106,13 +106,14 @@
           </div>
         </div>
 
+        {% if 'omnichannel_apk' in (enabled_modules or ['omnichannel_apk']) %}
         <div data-android-apk-cta class="apk-cta-card" style="display:none">
           <div class="apk-cta-row">
             <span class="apk-cta-icon" aria-hidden="true">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85-.29-.15-.65-.06-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67c-.19-.29-.55-.38-.84-.22-.3.16-.42.54-.26.85l1.84 3.18C3.58 11.03 1.72 13.79 1.5 17h21c-.22-3.21-2.08-5.97-4.9-7.52zM7 14.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
             </span>
             <div class="apk-cta-text">
-              <strong>Fakhri HRMS Android App</strong>
+              <strong>{{ org_name }} Android App</strong>
               <span>Get lock-screen voice alerts &amp; instant access.</span>
             </div>
             <div class="apk-cta-actions">
@@ -124,6 +125,7 @@
             </div>
           </div>
         </div>
+        {% endif %}
         <script>
           (function () {
             var btn = document.getElementById('toggle-password');

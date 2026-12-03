@@ -104,7 +104,7 @@ self.addEventListener("push", (event) => {
   // A dot on the app icon. The page sets the exact count once it opens.
   if (self.navigator.setAppBadge) self.navigator.setAppBadge().catch(() => {});
   event.waitUntil(
-    self.registration.showNotification(data.title || "Fakhri HRMS", {
+    self.registration.showNotification(data.title || "HRMS Alert", {
       body: data.body || "",
       icon: "/static/img/icon-192.png",
       badge: "/static/img/icon-192.png",

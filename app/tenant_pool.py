@@ -25,6 +25,7 @@ class TenantStoragePool:
         """Clone base settings with tenant-isolated DB, uploads, and FaceAPI collection."""
         db_path = Path(tenant["db_path"])
         tenant_data_dir = db_path.parent
+        host = tenant.get("custom_domain") or f"{tenant['slug']}.{self._base_settings.base_domain}"
         return replace(
             self._base_settings,
             saas_mode=True,
@@ -32,6 +33,8 @@ class TenantStoragePool:
             data_dir=tenant_data_dir,
             db_filename=db_path.name,
             face_collection=tenant["face_collection"],
+            waha_session=tenant["slug"],
+            public_base_url=f"https://{host}",
         )
 
     def get(self, tenant: dict[str, Any]) -> tuple[Storage, Settings]:
@@ -47,13 +50,14 @@ class TenantStoragePool:
             self._pool[slug] = (storage, tenant_settings)
 
             while len(self._pool) > self._max_open_dbs:
-                _, (evicted_storage, _) = self._pool.popitem(last=False)
-                try:
-                    evicted_storage.close()
-                except Exception:
-                    pass
+                self._pool.popitem(last=False)
 
             return storage, tenant_settings
+
+    def invalidate(self, slug: str) -> None:
+        """Drop cached settings/storage for ``slug`` so metadata or plan changes take effect immediately."""
+        with self._lock:
+            self._pool.pop(slug, None)
 
     def close_all(self) -> None:
         with self._lock:

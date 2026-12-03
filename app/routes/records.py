@@ -10,7 +10,9 @@ from fastapi.responses import FileResponse, RedirectResponse
 from .. import notify
 from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
-from ..uploads import UploadError, human_size, path_for, read_capped
+from ..entitlements import require_module
+from ..rbac import require_staff_permission
+from ..uploads import UploadError, enforce_storage_quota, human_size, path_for, read_capped
 from ..services import employees as employees_service
 from ..services import orgtime
 from ..services import records
@@ -29,7 +31,7 @@ def _as_float(value: str | None) -> float:
 
 
 # ============================================================== DOCUMENTS (HR)
-@router.get("/documents")
+@router.get("/documents", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("letters_docs.manage"))])
 def documents_page(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -48,7 +50,7 @@ def documents_page(
     )
 
 
-@router.post("/documents")
+@router.post("/documents", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("letters_docs.manage"))])
 def upload_document(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -63,8 +65,10 @@ def upload_document(
 ):
     verify_form_csrf(user, csrf)
     try:
+        data = read_capped(file.file)
+        enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
         records.add_document(
-            storage, settings, employee_id=employee_id, data=read_capped(file.file),
+            storage, settings, employee_id=employee_id, data=data,
             original_name=file.filename, category=category, title=title or None,
             notes=notes or None, uploaded_by=user.username,
         )
@@ -73,7 +77,7 @@ def upload_document(
     return redirect("/documents", ok="Document uploaded.")
 
 
-@router.get("/documents/{document_id}/file")
+@router.get("/documents/{document_id}/file", dependencies=[Depends(require_module("performance_docs"))])
 def download_document(
     request: Request,
     document_id: int,
@@ -100,7 +104,7 @@ def download_document(
     return FileResponse(path, media_type=row["mime"], filename=row["filename"])
 
 
-@router.post("/documents/{document_id}/verify")
+@router.post("/documents/{document_id}/verify", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("letters_docs.manage"))])
 def verify_document(
     request: Request,
     document_id: int,
@@ -113,7 +117,7 @@ def verify_document(
     return redirect("/documents", ok="Marked as verified.")
 
 
-@router.post("/documents/{document_id}/delete")
+@router.post("/documents/{document_id}/delete", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("letters_docs.manage"))])
 def delete_document(
     request: Request,
     document_id: int,
@@ -128,13 +132,13 @@ def delete_document(
 
 
 # ========================================================= DOCUMENTS (employee)
-@router.get("/me/documents")
+@router.get("/me/documents", dependencies=[Depends(require_module("performance_docs"))])
 def my_documents(request: Request, user: SessionUser = Depends(require_employee)):
     """Documents now live on the profile page (a "Documents" tab)."""
     return RedirectResponse("/me/profile?tab=documents", status_code=303)
 
 
-@router.post("/me/documents")
+@router.post("/me/documents", dependencies=[Depends(require_module("performance_docs"))])
 def upload_my_document(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -148,8 +152,10 @@ def upload_my_document(
     verify_form_csrf(user, csrf)
     employee_id = int(user.employee_id or 0)
     try:
+        data = read_capped(file.file)
+        enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
         records.add_document(
-            storage, settings, employee_id=employee_id, data=read_capped(file.file),
+            storage, settings, employee_id=employee_id, data=data,
             original_name=file.filename, category=category, title=title or None,
             uploaded_by=user.username,
         )
@@ -159,7 +165,7 @@ def upload_my_document(
 
 
 # ================================================================== ASSETS (HR)
-@router.get("/assets")
+@router.get("/assets", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("assets.manage"))])
 def assets_page(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -179,7 +185,7 @@ def assets_page(
     )
 
 
-@router.post("/assets")
+@router.post("/assets", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("assets.manage"))])
 def create_asset(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -205,7 +211,7 @@ def create_asset(
     return redirect("/assets", ok=f"Asset {tag.upper()} added.")
 
 
-@router.post("/assets/{asset_id}/assign")
+@router.post("/assets/{asset_id}/assign", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("assets.manage"))])
 def assign_asset(
     request: Request,
     asset_id: int,
@@ -226,7 +232,7 @@ def assign_asset(
     return redirect("/assets", ok="Asset assigned.")
 
 
-@router.post("/assets/{asset_id}/return")
+@router.post("/assets/{asset_id}/return", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("assets.manage"))])
 def return_asset(
     request: Request,
     asset_id: int,
@@ -244,7 +250,7 @@ def return_asset(
     return redirect("/assets", ok="Asset returned to stock.")
 
 
-@router.get("/assets/{asset_id}")
+@router.get("/assets/{asset_id}", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("assets.manage"))])
 def asset_detail(
     request: Request,
     asset_id: int,
@@ -263,7 +269,7 @@ def asset_detail(
     )
 
 
-@router.get("/me/assets")
+@router.get("/me/assets", dependencies=[Depends(require_module("performance_docs"))])
 def my_assets(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -278,23 +284,29 @@ def my_assets(
 
 
 # ================================================================ EXPENSES (HR)
-@router.get("/expenses")
+@router.get("/expenses", dependencies=[Depends(require_module("loans_expenses")), Depends(require_staff_permission("loans_expenses.manage"))])
 def expenses_page(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     status: str = "all",
 ):
+    rows = records.list_claims(storage, status=status)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            rows = filter_by_dept_scope(rows, scope)
     return render(
         request, "expenses.html", active="expenses", user=user,
-        rows=records.list_claims(storage, status=status),
+        rows=rows,
         stats=records.expense_stats(storage),
         categories=records.EXPENSE_CATEGORIES,
         status_filter=status,
     )
 
 
-@router.post("/expenses/{claim_id}/{decision}")
+@router.post("/expenses/{claim_id}/{decision}", dependencies=[Depends(require_module("loans_expenses")), Depends(require_staff_permission("loans_expenses.manage"))])
 def decide_expense(
     request: Request,
     claim_id: int,
@@ -308,6 +320,12 @@ def decide_expense(
     verify_form_csrf(user, csrf)
     if decision not in ("approve", "reject", "paid"):
         return redirect("/expenses", err="Unknown decision.")
+    try:
+        target_claim = records.get_claim(storage, claim_id)
+    except ValueError as exc:
+        return redirect("/expenses", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(target_claim["employee_id"]))
     if decision == "paid":
         try:
             records.mark_claim_paid(storage, claim_id=claim_id, actor=user.username)
@@ -342,7 +360,7 @@ def decide_expense(
     return redirect("/expenses", ok=f"Claim {decision}d.")
 
 
-@router.get("/expenses/{claim_id}/receipt")
+@router.get("/expenses/{claim_id}/receipt", dependencies=[Depends(require_module("loans_expenses"))])
 def claim_receipt(
     request: Request,
     claim_id: int,
@@ -358,6 +376,9 @@ def claim_receipt(
         return redirect("/expenses" if session.is_hr else "/me/expenses", err="Claim not found.")
     if not session.is_hr and session.employee_id != claim["employee_id"]:
         return redirect("/me/expenses", err="That receipt is not yours.")
+    if session.is_hr and session.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, session, int(claim["employee_id"]))
     if not claim["receipt_name"]:
         return redirect("/expenses" if session.is_hr else "/me/expenses", err="No receipt was attached to this claim.")
     try:
@@ -369,7 +390,7 @@ def claim_receipt(
 
 
 # ========================================================== EXPENSES (employee)
-@router.get("/me/expenses")
+@router.get("/me/expenses", dependencies=[Depends(require_module("loans_expenses"))])
 def my_expenses(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -386,7 +407,7 @@ def my_expenses(
     )
 
 
-@router.post("/me/expenses")
+@router.post("/me/expenses", dependencies=[Depends(require_module("loans_expenses"))])
 def submit_expense(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -402,9 +423,11 @@ def submit_expense(
     verify_form_csrf(user, csrf)
     employee_id = int(user.employee_id or 0)
     payload = None
-    if receipt is not None and receipt.filename:
-        payload = (read_capped(receipt.file), receipt.filename)
     try:
+        if receipt is not None and receipt.filename:
+            raw_receipt = read_capped(receipt.file)
+            enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(raw_receipt))
+            payload = (raw_receipt, receipt.filename)
         records.submit_claim(
             storage, settings, employee_id=employee_id, amount=_as_float(amount),
             expense_date=expense_date, category=category, description=description or None,

@@ -1449,7 +1449,7 @@ def retention_fund_analytics(storage: Storage) -> dict[str, Any]:
             lwd = exit_row.get("last_working_day")
             if exit_row.get("status") == "settled":
                 is_settled = True
-            elif exit_row.get("status") in ("pending", "approved"):
+            elif exit_row.get("status") in ("requested", "pending", "approved"):
                 is_exiting = True
 
         # Calculate upcoming held (future scheduled deductions)

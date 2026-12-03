@@ -31,6 +31,12 @@ def daily(
 ):
     target = orgtime.parse_date(day) if day else orgtime.today(settings)
     all_rows = attendance_service.daily_rows(storage, settings, target)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_rbac
+
+        scope = get_user_rbac(storage, user.id)["dept_scope"]
+        if scope:
+            all_rows = filter_by_dept_scope(all_rows, scope)
     counts = {
         "present": 0, "late": 0, "half_day": 0, "leave": 0, "absent": 0, "pending": 0,
         "wfh_present": 0, "office_present": 0, "total_wfh": 0, "total_office": 0,
@@ -146,6 +152,8 @@ def mark(
     return_url: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     target = return_day or work_date
     safe_return = _local(return_url) if return_url else ""
     try:
@@ -189,6 +197,8 @@ def waive_fine_route(
     return_url: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     safe_return = _local(return_url) if return_url else ""
     try:
         attendance_service.waive_fine(storage, employee_id=employee_id, work_date=work_date, reason=reason, actor=user.username)
@@ -223,6 +233,8 @@ def clear(
     return_day: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         attendance_service.clear_day(storage, employee_id=employee_id, work_date=work_date, actor=user.username)
     except Exception as exc:
@@ -250,6 +262,12 @@ def register(
         parsed = current
     data = attendance_service.monthly_register(storage, settings, parsed, department=department or None)
     all_rows = data["rows"]
+    if user.role == "staff":
+        from ..rbac import get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            allowed = {d.strip().lower() for d in scope if d and d.strip()}
+            all_rows = [r for r in all_rows if str((r.get("employee") or {}).get("department") or "").strip().lower() in allowed]
     q_norm = (q or "").strip().lower()
     if q_norm:
         terms = q_norm.split()
@@ -293,6 +311,12 @@ def register_csv(
 ):
     period = orgtime.parse_period(period) or orgtime.period_of(orgtime.today(settings))
     data = attendance_service.monthly_register(storage, settings, period, department=department or None)
+    if user.role == "staff":
+        from ..rbac import get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            allowed = {d.strip().lower() for d in scope if d and d.strip()}
+            data["rows"] = [r for r in data["rows"] if str((r.get("employee") or {}).get("department") or "").strip().lower() in allowed]
     return PlainTextResponse(
         attendance_service.register_csv(data),
         media_type="text/csv",
@@ -310,6 +334,12 @@ def summary_csv(
 ):
     period = orgtime.parse_period(period) or orgtime.period_of(orgtime.today(settings))
     data = attendance_service.monthly_register(storage, settings, period, department=department or None)
+    if user.role == "staff":
+        from ..rbac import get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            allowed = {d.strip().lower() for d in scope if d and d.strip()}
+            data["rows"] = [r for r in data["rows"] if str((r.get("employee") or {}).get("department") or "").strip().lower() in allowed]
     return PlainTextResponse(
         attendance_service.summary_csv(data),
         media_type="text/csv",

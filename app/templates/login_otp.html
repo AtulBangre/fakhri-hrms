@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-IN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="{{ brand.primary }}">
+  <title>Verify Login OTP · {{ org_name }} HRMS</title>
+  <link rel="icon" href="/static/img/icon-192.png?v={{ asset_version }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600;700&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
+</head>
+
+<body>
+  <div class="auth-wrap">
+    <div class="auth-card">
+      <div class="auth-head">
+        <span class="brand-mark">F</span>
+        <h1>{{ org_name }}</h1>
+        <p>Two-Step Login Verification</p>
+      </div>
+      <div class="auth-body">
+        <p class="small muted" style="margin-top:0;">Enter the 6-digit OTP sent to <strong>{{ masked_target }}</strong>.</p>
+        {% if error %}<div class="alert alert-err"><div>{{ error }}</div></div>{% endif %}
+        <form method="post" action="/login/otp" autocomplete="one-time-code">
+          <div class="field">
+            <label for="otp_code">6-Digit OTP</label>
+            <input id="otp_code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus placeholder="123456">
+          </div>
+          <button type="submit" class="btn btn-primary btn-block btn-lg">Verify &amp; Sign In</button>
+          <div class="center mt-2"><a class="small" href="/login">Back to sign in</a></div>
+        </form>
+      </div>
+    </div>
+  </div>
+</body>
+
+</html>

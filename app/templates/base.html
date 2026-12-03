@@ -4,62 +4,105 @@
   <a href="{{ href }}" class="{{ 'active' if active == key }}" {% if active == key %}aria-current="page"{% endif %}>{{ icon(ico) }}<span>{{ label }}</span>{% if badge %}<em class="badge-count">{{ badge }}</em>{% endif %}</a>
 {%- endmacro %}
 {% macro navlinks() -%}
+  {% set _mods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
   {% if user and user.is_employee %}
     <div class="nav-section">Overview</div>
     {{ navlink('/me', 'me', 'home', 'My day') }}
-    {{ navlink('/me/attendance', 'me-attendance', 'calendar', 'Attendance') }}
-    {{ navlink('/me/leave', 'me-leave', 'leave', 'Leave') }}
-    {{ navlink('/me/payslips', 'me-payslips', 'file', 'Payslips') }}
-    {{ navlink('/me/tax', 'me-tax', 'calculator', 'Income tax') }}
-    {{ navlink('/me/appraisal', 'me-appraisal', 'star', 'Appraisal') }}
+    {% if 'attendance' in _mods %}{{ navlink('/me/attendance', 'me-attendance', 'calendar', 'Attendance') }}{% endif %}
+    {% if 'attendance' in _mods %}{{ navlink('/me/leave', 'me-leave', 'leave', 'Leave') }}{% endif %}
+    {% if 'payroll' in _mods %}{{ navlink('/me/payslips', 'me-payslips', 'file', 'Payslips') }}{% endif %}
+    {% if 'payroll' in _mods %}{{ navlink('/me/tax', 'me-tax', 'calculator', 'Income tax') }}{% endif %}
+    {% if 'performance_docs' in _mods %}{{ navlink('/me/appraisal', 'me-appraisal', 'star', 'Appraisal') }}{% endif %}
     {{ navlink('/me/profile', 'me-profile', 'user', 'Profile') }}
     {% if is_manager %}
       <div class="nav-section">Management</div>
       {{ navlink('/me/team', 'me-team', 'users', 'My Team') }}
     {% endif %}
     <div class="nav-section">Work</div>
-    {% if remote_work_enabled %}{{ navlink('/kiosk', 'kiosk', 'scan', 'Kiosk punch') }}{% endif %}
-    {% if self_punch and self_punch != 'disabled' %}{{ navlink('/me/field', 'me-field', 'pin', 'Field attendance') }}{% endif %}
-    {% if needs_face_enrolment %}{{ navlink('/me/face', 'me-face', 'scan', 'Register face') }}{% endif %}
-    {{ navlink('/me/loans', 'me-loans', 'coins', 'Loans & Advances') }}
-    {{ navlink('/me/assets', 'me-assets', 'laptop', 'Assets') }}
-    {{ navlink('/me/expenses', 'me-expenses', 'receipt', 'Expenses') }}
-    {{ navlink('/me/exit', 'me-exit', 'user-x', 'Resignation') }}
+    {% if remote_work_enabled and ('biometric_kiosk' in _mods) %}{{ navlink('/kiosk', 'kiosk', 'scan', 'Kiosk punch') }}{% endif %}
+    {% if self_punch and self_punch != 'disabled' and ('biometric_kiosk' in _mods) %}{{ navlink('/me/field', 'me-field', 'pin', 'Field attendance') }}{% endif %}
+    {% if needs_face_enrolment and ('biometric_kiosk' in _mods) %}{{ navlink('/me/face', 'me-face', 'scan', 'Register face') }}{% endif %}
+    {% if 'loans_expenses' in _mods %}{{ navlink('/me/loans', 'me-loans', 'coins', 'Loans & Advances') }}{% endif %}
+    {% if 'performance_docs' in _mods %}{{ navlink('/me/assets', 'me-assets', 'laptop', 'Assets') }}{% endif %}
+    {% if 'loans_expenses' in _mods %}{{ navlink('/me/expenses', 'me-expenses', 'receipt', 'Expenses') }}{% endif %}
+    {% if 'payroll' in _mods %}{{ navlink('/me/exit', 'me-exit', 'user-x', 'Resignation') }}{% endif %}
   {% else %}
+    {% set _perms = user_permissions or ['*'] %}
+    {% set _all_p = (user.role in ('hr','admin')) or ('*' in _perms) %}
     <div class="nav-section">Overview</div>
     {{ navlink('/dashboard', 'dashboard', 'dashboard', 'Dashboard') }}
+    {% if 'attendance' in _mods %}
     <div class="nav-section">Attendance</div>
+    {% if _all_p or ('attendance.view' in _perms) or ('attendance.manage' in _perms) %}
     {{ navlink('/attendance', 'attendance', 'calendar', 'Daily board') }}
     {{ navlink('/attendance/register', 'register', 'grid', 'Monthly register') }}
-    {{ navlink('/attendance/regularizations', 'regularizations', 'clock-edit', 'Regularizations', _pending.get('regularizations')) }}
     {{ navlink('/attendance/lop', 'lop', 'calendar-x', 'Loss of pay') }}
+    {% endif %}
+    {% if _all_p or ('attendance.manage' in _perms) %}
+    {{ navlink('/attendance/regularizations', 'regularizations', 'clock-edit', 'Regularizations', _pending.get('regularizations')) }}
+    {% endif %}
+    {% if _all_p or ('leave.manage' in _perms) %}
     {{ navlink('/leave', 'leave', 'leave', 'Leave', _pending.get('leave')) }}
+    {% endif %}
+    {% endif %}
     <div class="nav-section">People</div>
+    {% if _all_p or ('employees.view' in _perms) or ('employees.manage' in _perms) %}
     {{ navlink('/employees', 'employees', 'users', 'Employees') }}
     {{ navlink('/celebrations', 'celebrations', 'gift', 'Celebrations') }}
-    {{ navlink('/appraisals', 'appraisals', 'star', 'Appraisals', _pending.get('appraisals')) }}
-    {{ navlink('/exits', 'exits', 'user-x', 'Exits & F&F', _pending.get('exits')) }}
     {{ navlink('/profile-requests', 'profile-requests', 'user-check', 'Profile changes', _pending.get('profile')) }}
+    {% endif %}
+    {% if 'performance_docs' in _mods and (_all_p or ('appraisals.manage' in _perms)) %}
+    {{ navlink('/appraisals', 'appraisals', 'star', 'Appraisals', _pending.get('appraisals')) }}
+    {% endif %}
+    {% if 'payroll' in _mods and (_all_p or ('tax_exits.manage' in _perms)) %}
+    {{ navlink('/exits', 'exits', 'user-x', 'Exits & F&F', _pending.get('exits')) }}
+    {% endif %}
+    {% if ('payroll' in _mods) or ('loans_expenses' in _mods) %}
     <div class="nav-section">Payroll</div>
+    {% if 'payroll' in _mods and (_all_p or ('payroll.manage' in _perms)) %}
     {{ navlink('/payroll', 'payroll', 'wallet', 'Payroll') }}
-    {{ navlink('/payslips', 'payslips', 'file-text', 'All Payslips') }}
     {{ navlink('/payroll/retention', 'retention', 'shield', 'Retention Funds') }}
     {{ navlink('/deductions', 'deductions', 'minus-circle', 'Deductions & Fines') }}
+    {% endif %}
+    {% if 'payroll' in _mods and (_all_p or ('payslips.release' in _perms)) %}
+    {{ navlink('/payslips', 'payslips', 'file-text', 'All Payslips') }}
+    {% endif %}
+    {% if 'loans_expenses' in _mods and (_all_p or ('loans_expenses.manage' in _perms)) %}
     {{ navlink('/loans', 'loans', 'coins', 'Loans & Advances') }}
-    {{ navlink('/tax', 'tax', 'calculator', 'Income tax / TDS') }}
     {{ navlink('/expenses', 'expenses', 'receipt', 'Expense claims', _pending.get('expenses')) }}
+    {% endif %}
+    {% if 'payroll' in _mods and (_all_p or ('tax_exits.manage' in _perms)) %}
+    {{ navlink('/tax', 'tax', 'calculator', 'Income tax / TDS') }}
+    {% endif %}
+    {% endif %}
+    {% if ('performance_docs' in _mods) or ('biometric_kiosk' in _mods) %}
     <div class="nav-section">Records</div>
+    {% if 'performance_docs' in _mods and (_all_p or ('letters_docs.manage' in _perms)) %}
     {{ navlink('/documents', 'documents', 'folder', 'Documents') }}
     {{ navlink('/letters', 'letters', 'file-text', 'HR Letters') }}
+    {% endif %}
+    {% if 'performance_docs' in _mods and (_all_p or ('assets.manage' in _perms)) %}
     {{ navlink('/assets', 'assets', 'laptop', 'Assets') }}
+    {% endif %}
+    {% if 'biometric_kiosk' in _mods %}
     {{ navlink('/locations', 'locations', 'pin', 'Field locations') }}
+    {% endif %}
+    {% endif %}
+    {% if _all_p or ('announcements.manage' in _perms) %}
     <div class="nav-section">Communicate</div>
     {{ navlink('/announcements', 'announcements', 'megaphone', 'Noticeboard') }}
     {{ navlink('/notifications', 'notifications', 'mail', 'Notifications') }}
+    {% endif %}
     <div class="nav-section">System</div>
+    {% if 'biometric_kiosk' in _mods %}
     {{ navlink('/kiosk', 'kiosk', 'scan', 'Gate scanner') }}
+    {% endif %}
+    {% if _all_p or ('settings.manage' in _perms) %}
     {{ navlink('/settings', 'settings', 'settings', 'Settings') }}
+    {% endif %}
+    {% if 'ai_cloud' in _mods and (_all_p or ('audit.view' in _perms)) %}
     {{ navlink('/audit', 'audit', 'history', 'Audit log') }}
+    {% endif %}
   {% endif %}
 {%- endmacro %}
 
@@ -109,7 +152,7 @@
   <header class="topbar no-print">
     <button class="icon-btn" id="menuToggle" aria-label="Open menu">{{ icon('menu') }}</button>
     <a href="{{ '/me' if user and user.is_employee else ('/kiosk' if user and user.is_kiosk else '/dashboard') }}" class="topbar-brand">
-      <span class="brand-mark">F</span>
+      <span class="brand-mark">{{ (org_name or 'H')[0] | upper }}</span>
       <span class="brand-text">
         <strong>{% block brandline %}{{ org_name }}{% endblock %}</strong>
         <span>{% block brandsub %}HRMS{% endblock %}</span>
@@ -135,7 +178,8 @@
             </div>
           </div>
         {% endif %}
-        {% if not user.is_employee or remote_work_enabled %}<a class="icon-btn" href="/kiosk" title="{{ 'Kiosk attendance scanner' if remote_work_enabled else 'Gate scanner' }}">{{ icon('scan') }}</a>{% endif %}
+        {% set _tmods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
+        {% if ('biometric_kiosk' in _tmods) and (not user.is_employee or remote_work_enabled) %}<a class="icon-btn" href="/kiosk" title="{{ 'Kiosk attendance scanner' if remote_work_enabled else 'Gate scanner' }}">{{ icon('scan') }}</a>{% endif %}
         <span class="topbar-user">
           <span class="avatar">{{ user | initials }}</span>
           <span class="who"><strong>{{ user.display_name }}</strong><small>{{ user.role | upper }}{% if user.device_label %} · {{ user.device_label }}{% endif %}</small></span>
@@ -192,16 +236,25 @@
         {{ navlink('/me/payslips', 'me-payslips', 'file', 'Payslips') }}
       {% endif %}
     {% else %}
+      {% set _bmods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
+      {% set _bperms = user_permissions or ['*'] %}
+      {% set _ball = (user.role in ('hr','admin')) or ('*' in _bperms) %}
       {{ navlink('/dashboard', 'dashboard', 'dashboard', 'Board') }}
+      {% if _ball or ('employees.view' in _bperms) or ('employees.manage' in _bperms) %}
       {{ navlink('/employees', 'employees', 'users', 'People') }}
+      {% endif %}
+      {% if 'attendance' in _bmods and (_ball or ('attendance.view' in _bperms) or ('attendance.manage' in _bperms)) %}
       {{ navlink('/attendance', 'attendance', 'calendar', 'Attendance') }}
+      {% endif %}
+      {% if 'payroll' in _bmods and (_ball or ('payroll.manage' in _bperms)) %}
       {{ navlink('/payroll', 'payroll', 'wallet', 'Payroll') }}
+      {% endif %}
     {% endif %}
     <a href="#menu" data-open-drawer>{{ icon('menu') }}<span>More</span></a>
   </nav>
 </div>
 
-{% if user and (user.is_hr or user.is_employee) %}
+{% if user and (user.is_hr or user.is_employee) and ('ai_cloud' in (enabled_modules or ['ai_cloud'])) %}
   <!-- Floating Ask HR Assistant Button -->
   <button type="button" class="ask-hr-fab no-print" id="openAskHrBtn" aria-label="Ask HR Assistant" aria-haspopup="dialog" aria-expanded="false" aria-controls="askHrDrawer">
     {{ icon('sparkles') }} <span>Ask HR</span>

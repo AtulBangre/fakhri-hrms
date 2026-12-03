@@ -53,9 +53,25 @@ FAILURE_NAME = "passkey"
 # ---------------------------------------------------------------- relying party
 def _relying_party(request: Request, settings: Settings) -> tuple[str, str] | None:
     """``(rp_id, origin)`` when this request came through the app's real address."""
+    req_host = request.url.hostname
+    if not req_host:
+        return None
+    tenant = getattr(request.state, "tenant", None)
+    if getattr(settings, "saas_mode", False) and tenant is not None:
+        base = urlsplit(settings.public_base_url)
+        allowed_hosts = {h for h in (base.hostname, tenant.get("custom_domain")) if h}
+        if tenant.get("is_primary") and settings.base_domain:
+            allowed_hosts.add(settings.base_domain)
+        if req_host not in allowed_hosts and not req_host.endswith(".localhost"):
+            return None
+        scheme = request.url.scheme or "https"
+        if scheme != "https" and req_host != "localhost" and not req_host.endswith(".localhost"):
+            return None
+        netloc = f"{req_host}:{request.url.port}" if request.url.port and request.url.port not in (80, 443) else req_host
+        return req_host, f"{scheme}://{netloc}"
     base = urlsplit(settings.public_base_url)
     host = base.hostname
-    if not host or request.url.hostname != host:
+    if not host or req_host != host:
         return None
     if base.scheme != "https" and host != "localhost":
         return None
@@ -276,6 +292,7 @@ async def login_verify(request: Request, storage=Depends(get_storage), settings=
     _save(storage, user["id"], rows)
     auth.clear_login_failures(storage, failure_name)
     lifetime = settings.hr_session_hours * 3600
+    user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = auth.create_session_token(user, settings, lifetime_seconds=lifetime)
     storage.audit(actor=user["username"], action="login", entity="user", entity_id=user["id"],
                   detail=f"{user['role']} via passkey", ip=ip)

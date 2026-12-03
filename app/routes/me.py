@@ -386,6 +386,12 @@ async def request_leave(
         payloads.append((upload.filename, data))
 
     stored_attachments: list[dict[str, Any]] = []
+    if payloads:
+        from ..uploads import enforce_storage_quota
+        try:
+            enforce_storage_quota(settings, getattr(request.state, "tenant", None), sum(len(d) for _, d in payloads))
+        except UploadError as exc:
+            return redirect("/me/leave", err=str(exc))
     for filename, data in payloads:
         stored = save_upload(settings, "leave", data, original_name=filename)
         stored_attachments.append({
@@ -586,7 +592,7 @@ def approve_team_leave(
             category="leave_requested",
             name=applicant["name"] if applicant else "Employee",
             code=applicant["code"] if applicant else "",
-            department=applicant.get("department") or "",
+            department=(applicant.get("department") or "") if applicant else "",
             manager_name=employee["name"],
             leave_type=orgtime.LEAVE_LABELS.get(updated["leave_type"], updated["leave_type"]),
             from_date=orgtime.human_date(updated["from_date"]),

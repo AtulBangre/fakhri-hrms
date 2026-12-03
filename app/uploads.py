@@ -43,6 +43,18 @@ class StoredFile:
     sha256: str
 
 
+def enforce_storage_quota(settings: Settings, tenant: dict | None, extra_bytes: int = 0) -> None:
+    """Enforce ``plan.max_storage_mb`` across tenant DB + uploads in SaaS mode."""
+    if not getattr(settings, "saas_mode", False) or not tenant or tenant.get("is_primary"):
+        return
+    cap_mb = int(tenant.get("max_storage_mb") or 512)
+    cap_bytes = cap_mb * 1024 * 1024
+    root = Path(settings.data_dir)
+    used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0
+    if used + extra_bytes > cap_bytes:
+        raise UploadError(f"Organization storage quota ({cap_mb} MB) reached. Upgrade plan for more space.")
+
+
 def read_capped(fileobj, limit: int = MAX_BYTES, chunk: int = 256 * 1024) -> bytes:
     """Read an upload in chunks and stop as soon as it passes ``limit`` (SEC-06).
 
@@ -76,7 +88,7 @@ def sniff(data: bytes) -> tuple[str, str] | None:
 
 def upload_dir(settings: Settings, kind: str) -> Path:
     """``data/uploads/<kind>/`` — ``kind`` is a fixed word chosen by our code."""
-    if kind not in ("documents", "receipts", "selfies", "proofs", "avatars", "punches", "face_requests", "leave"):
+    if kind not in ("documents", "receipts", "selfies", "proofs", "avatars", "punches", "face_requests", "leave", "branding", "letters"):
         raise ValueError("unknown upload kind")
     path = Path(settings.data_dir) / "uploads" / kind
     path.mkdir(parents=True, exist_ok=True)

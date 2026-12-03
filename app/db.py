@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS users (
     username      TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     salt          TEXT NOT NULL,
-    role          TEXT NOT NULL CHECK (role IN ('hr', 'kiosk', 'employee')),
+    role          TEXT NOT NULL CHECK (role IN ('hr', 'admin', 'staff', 'kiosk', 'employee')),
     display_name  TEXT,
     device_label  TEXT,
     active        INTEGER NOT NULL DEFAULT 1,
@@ -813,7 +813,7 @@ class Storage:
 
         create_sql = (row["sql"] or "").replace('"', "'")
         columns = {c["name"] for c in self._conn.execute("PRAGMA table_info(users)").fetchall()}
-        if "'employee'" in create_sql and "employee_id" in columns:
+        if "'admin'" in create_sql and "'employee'" in create_sql and "employee_id" in columns:
             return  # nothing to do
 
         self._conn.execute("PRAGMA foreign_keys=OFF")
@@ -825,7 +825,7 @@ class Storage:
                 username      TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 salt          TEXT NOT NULL,
-                role          TEXT NOT NULL CHECK (role IN ('hr', 'kiosk', 'employee')),
+                role          TEXT NOT NULL CHECK (role IN ('hr', 'admin', 'staff', 'kiosk', 'employee')),
                 display_name  TEXT,
                 device_label  TEXT,
                 active        INTEGER NOT NULL DEFAULT 1,

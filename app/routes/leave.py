@@ -71,7 +71,8 @@ async def import_balances(
     settings=Depends(get_settings_dep),
 ):
     verify_form_csrf(user, csrf)
-    raw = await file.read()
+    from ..uploads import read_capped
+    raw = read_capped(file.file)
     filename = file.filename or "import.xlsx"
     rows = leave_service.parse_spreadsheet_rows(raw, filename)
     res = leave_service.import_balances_data(storage, rows, actor=user.username)
@@ -159,6 +160,14 @@ def list_page(
         storage, period=period, employee_id=employee_id, leave_type=leave_type, status=status
     )
     people = employees_service.list_employees(storage, limit=500)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_rbac
+
+        scope = get_user_rbac(storage, user.id)["dept_scope"]
+        if scope:
+            people = filter_by_dept_scope(people, scope)
+            allowed_ids = {int(p["id"]) for p in people}
+            rows = [r for r in rows if int(r.get("employee_id") or 0) in allowed_ids]
     balances = leave_service.balances_for_employees(storage, settings, people)
     balances.sort(key=lambda item: item["balance"])
 

@@ -357,8 +357,6 @@
       .then(function(res) { return res.json(); })
       .then(function(data) {
         progress.classList.add("hidden");
-        results.classList.remove("hidden");
-        refreshBtn.classList.remove("hidden");
 
         if (!data.ok) {
           alert(data.error || "Upload failed. Please check the file.");
@@ -368,6 +366,9 @@
           refreshBtn.classList.add("hidden");
           return;
         }
+
+        results.classList.remove("hidden");
+        refreshBtn.classList.remove("hidden");
 
         document.getElementById("resTotal").textContent = data.total;
         document.getElementById("resSuccess").textContent = data.success_count;

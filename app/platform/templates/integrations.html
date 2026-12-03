@@ -1,0 +1,18 @@
+{% extends "base_platform.html" %}
+{% block title %}Platform Integrations — Fakhri HRMS{% endblock %}
+{% block heading %}Platform Integrations (Meta WhatsApp Cloud API){% endblock %}
+{% block content %}
+<div class="card">
+  <p style="color:var(--muted);font-size:14px;margin-top:0;">Platform-only credentials encrypted at rest in <code>master.db</code>. Never exposed in tenant <code>/settings</code>. Automatically serves eligible <strong>50+ employee</strong> tenants.</p>
+  <form method="post" action="/integrations" data-confirm="Save Platform-level Meta WhatsApp Cloud API credentials?">
+    <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+    <div class="form-grid">
+      <div><label for="m_waba">Meta WABA ID</label><input id="m_waba" name="meta_waba_id" value="{{ meta_waba_id }}" /></div>
+      <div><label for="m_pid">Phone Number ID</label><input id="m_pid" name="meta_phone_number_id" value="{{ meta_phone_number_id }}" /></div>
+      <div><label for="m_min">Min Employees Threshold</label><input id="m_min" type="number" min="1" name="meta_min_employees" value="{{ meta_min_employees }}" /></div>
+      <div><label for="m_tok">Access Token {% if has_meta_token %}<span class="badge active">Encrypted &amp; Saved</span>{% endif %}</label><input id="m_tok" type="password" name="meta_access_token" placeholder="Leave blank to keep existing" /></div>
+    </div>
+    <button type="submit" class="btn" style="margin-top:14px;">Save Platform Integrations</button>
+  </form>
+</div>
+{% endblock %}

@@ -6,7 +6,7 @@ import base64
 import logging
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Form, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from .. import auth
@@ -42,6 +42,8 @@ def is_safe_redirect(url: str | None) -> bool:
 
 
 def _show_demo_hint(request: Request, settings: Settings) -> bool:
+    if getattr(settings, "saas_mode", False):
+        return False
     host = request.client.host if request.client else ""
     is_local = host in ("127.0.0.1", "::1", "localhost", "testclient")
     return is_local and (settings.data_dir / "initial_credentials.txt").exists()
@@ -115,7 +117,58 @@ def login_submit(
                 except OSError:
                     pass
 
+    # Staff Login OTP gate (when login_otp_mode is 'self' or 'approver')
+    otp_mode = (user.get("login_otp_mode") or "off").strip().lower()
+    if otp_mode in ("self", "approver"):
+        import hashlib, hmac, json, secrets
+        from datetime import datetime, timedelta, timezone
+        from .. import notify
+        from ..rbac import resolve_login_otp_recipient
+
+        recipient = resolve_login_otp_recipient(storage, user)
+        if recipient is None or not recipient.get("email"):
+            return render(
+                request,
+                "login.html",
+                active="login",
+                user=None,
+                error="Login OTP is required, but no email is configured for your account or approver.",
+                username_value=username,
+                next_url=next,
+                demo_hint=_show_demo_hint(request, settings),
+                status_code=403,
+            )
+
+        code = f"{secrets.randbelow(900000) + 100000}"
+        code_hash = hashlib.sha256(f"{settings.secret_key}:{user['id']}:{code}".encode()).hexdigest()
+        now_dt = datetime.now(timezone.utc)
+        exp = (now_dt + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        storage.execute(
+            "INSERT INTO otp_codes (user_id, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (user["id"], code_hash, now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), exp),
+        )
+        notify.queue(
+            storage,
+            channel="email",
+            recipient=recipient["email"],
+            subject=f"Login OTP for {user['username']}",
+            body=f"Your 6-digit login verification code for {user['username']} is: {code} (valid 5 minutes).",
+            category="login_otp",
+            settings=settings,
+        )
+        safe_next = next if is_safe_redirect(next) else ""
+        pending_payload = json.dumps(
+            {"uid": user["id"], "next": safe_next, "target": recipient["email"], "exp": int(now_dt.timestamp()) + 300},
+            separators=(",", ":"),
+        )
+        sig = hmac.new(settings.secret_key.encode("utf-8"), pending_payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        pending_tok = base64.urlsafe_b64encode(pending_payload.encode("utf-8")).decode("ascii") + "." + sig
+        resp = RedirectResponse("/login/otp", status_code=303)
+        resp.set_cookie("hrms_pending_otp", pending_tok, httponly=True, samesite="lax", secure=settings.secure_cookies, max_age=300)
+        return resp
+
     lifetime = settings.kiosk_session_days * 86400 if user["role"] == ROLE_KIOSK else settings.hr_session_hours * 3600
+    user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = create_session_token(user, settings, lifetime_seconds=lifetime)
     storage.audit(
         actor=user["username"], action="login", entity="user", entity_id=user["id"],
@@ -134,6 +187,118 @@ def login_submit(
     redirect_response = RedirectResponse(target, status_code=303)
     set_session_cookie(redirect_response, token, settings, max_age=lifetime)
     return redirect_response
+
+
+def _read_pending_otp(token: str | None, settings: Settings) -> dict | None:
+    import hashlib, hmac, json, time
+    if not token or "." not in token:
+        return None
+    b64, sig = token.rsplit(".", 1)
+    try:
+        raw = base64.urlsafe_b64decode(b64.encode("ascii")).decode("utf-8")
+        expected = hmac.new(settings.secret_key.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        data = json.loads(raw)
+        if int(data.get("exp", 0)) < int(time.time()):
+            return None
+        return data
+    except Exception:
+        return None
+
+
+@router.get("/login/otp")
+def login_otp_page(request: Request):
+    settings = get_settings_dep(request)
+    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings)
+    if not pending:
+        return RedirectResponse("/login", status_code=303)
+    return render(request, "login_otp.html", active="login", user=None, masked_target=pending.get("target", "approver"), error=None)
+
+
+@router.post("/login/otp")
+def login_otp_verify(request: Request, code: str = Form("")):
+    import hashlib, hmac
+    from datetime import datetime, timezone
+    settings = get_settings_dep(request)
+    storage = get_storage(request)
+    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings)
+    if not pending:
+        return RedirectResponse("/login", status_code=303)
+
+    uid = int(pending["uid"])
+    row = storage.query_one(
+        "SELECT * FROM otp_codes WHERE user_id = ? AND used_at IS NULL ORDER BY id DESC LIMIT 1",
+        (uid,),
+    )
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if row is None or row["expires_at"] < now_iso or int(row["attempts"] or 0) >= 5:
+        return render(
+            request, "login_otp.html", active="login", user=None,
+            masked_target=pending.get("target", "approver"),
+            error="OTP expired or maximum attempts exceeded. Please log in again.",
+            status_code=401,
+        )
+
+    candidate = hashlib.sha256(f"{settings.secret_key}:{uid}:{code.strip()}".encode()).hexdigest()
+    if not hmac.compare_digest(candidate, row["code_hash"]):
+        storage.execute("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?", (row["id"],))
+        return render(
+            request, "login_otp.html", active="login", user=None,
+            masked_target=pending.get("target", "approver"),
+            error="Incorrect OTP code.",
+            status_code=401,
+        )
+
+    storage.execute("UPDATE otp_codes SET used_at = ? WHERE id = ?", (now_iso, row["id"]))
+    user_row = storage.query_one("SELECT * FROM users WHERE id = ? AND active = 1", (uid,))
+    if user_row is None:
+        return RedirectResponse("/login", status_code=303)
+    user_dict = dict(user_row)
+    user_dict["tenant_slug"] = getattr(request.state, "tenant_slug", None)
+    lifetime = settings.hr_session_hours * 3600
+    token, session = create_session_token(user_dict, settings, lifetime_seconds=lifetime)
+    next_target = pending.get("next")
+    target = next_target if is_safe_redirect(next_target) else _home_for(session)
+    resp = RedirectResponse(target, status_code=303)
+    resp.delete_cookie("hrms_pending_otp")
+    set_session_cookie(resp, token, settings, max_age=lifetime)
+    return resp
+
+
+@router.get("/auth/support-login")
+def support_login(request: Request, token: str = ""):
+    """Audited 1-click Platform Support Login into a tenant."""
+    from ..platform.auth import verify_support_token
+
+    settings = get_settings_dep(request)
+    storage = get_storage(request)
+    slug = getattr(request.state, "tenant_slug", None) or ""
+    claims = verify_support_token(settings, token, slug)
+    if claims is None:
+        raise HTTPException(status_code=403, detail="Invalid or expired platform support token.")
+
+    admin_row = storage.query_one(
+        "SELECT * FROM users WHERE role IN ('admin', 'hr') AND active = 1 ORDER BY id ASC LIMIT 1"
+    )
+    if admin_row is None:
+        raise HTTPException(status_code=404, detail="No active admin login found for this organization.")
+
+    admin_user = dict(admin_row)
+    admin_user["tenant_slug"] = slug
+    admin_user["support_mode"] = True
+    session_token, _ = create_session_token(admin_user, settings, lifetime_seconds=900)
+    storage.audit(
+        actor=f"platform:{claims['admin']}",
+        action="SUPPORT_LOGIN",
+        entity="user",
+        entity_id=admin_user["id"],
+        detail=f"support impersonation by {claims['admin']}",
+        ip=request.client.host if request.client else None,
+    )
+    resp = RedirectResponse("/dashboard", status_code=303)
+    set_session_cookie(resp, session_token, settings, max_age=900)
+    return resp
 
 
 @router.post("/logout")
@@ -171,7 +336,10 @@ def offline(request: Request):
 
 
 # ---------------------------------------------------- face recognition sign-in
-@router.get("/api/auth/face-available")
+from ..entitlements import require_module
+
+
+@router.get("/api/auth/face-available", dependencies=[Depends(require_module("biometric_kiosk"))])
 def face_available(face: FaceService = Depends(get_face)):
     """Check if the face recognition service is healthy and available for login."""
     try:
@@ -181,7 +349,7 @@ def face_available(face: FaceService = Depends(get_face)):
         return {"available": False, "detail": "unavailable"}
 
 
-@router.post("/api/auth/face-login")
+@router.post("/api/auth/face-login", dependencies=[Depends(require_module("biometric_kiosk"))])
 async def face_login(
     request: Request,
     response: Response,
@@ -216,6 +384,8 @@ async def face_login(
                 if raw_image and isinstance(raw_image, str):
                     if "," in raw_image:
                         raw_image = raw_image.split(",", 1)[1]
+                    if len(raw_image) > 12_000_000:
+                        return JSONResponse({"ok": False, "detail": "Image payload too large."}, status_code=413)
                     image_bytes = base64.b64decode(raw_image)
         except Exception:
             return JSONResponse({"ok": False, "detail": "Invalid image payload."}, status_code=400)
@@ -327,6 +497,7 @@ async def face_login(
     auth.clear_login_failures(storage, failure_key)
     auth.clear_login_failures(storage, user["username"])
     lifetime = settings.hr_session_hours * 3600
+    user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = create_session_token(user, settings, lifetime_seconds=lifetime)
 
     storage.audit(

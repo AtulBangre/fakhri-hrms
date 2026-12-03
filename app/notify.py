@@ -901,7 +901,41 @@ def _waha_headers(settings: Settings) -> dict[str, str]:
     return headers
 
 
-_last_waha_alive_check: float = 0.0
+_last_waha_alive_checks: dict[str, float] = {}
+
+META_TEMPLATE_REGISTRY: dict[str, str] = {
+    "otp": "hrms_login_otp",
+    "punch": "hrms_punch_alert",
+    "leave": "hrms_leave_decision",
+    "payslip": "hrms_payslip_ready",
+    "reminder": "hrms_shift_reminder",
+    "announcement": "hrms_announcement",
+}
+
+
+def resolve_tenant_whatsapp_route(
+    master: Any,
+    tenant: dict[str, Any],
+    active_employees: int,
+    *,
+    min_employees: int = 50,
+) -> dict[str, Any]:
+    """Decide WhatsApp provider per tenant:
+    - ``>= 50`` active employees (or sticky ``whatsapp_meta_unlocked`` / ``meta_cloud``): Platform Meta Cloud API
+    - ``whatsapp_mode == 'waha_plus'``: independent WAHA Plus session keyed by ``tenant['slug']``
+    - Otherwise (``< 50`` employees): disabled (use Push + Email).
+    """
+    mode = str(tenant.get("whatsapp_mode") or "inherit")
+    unlocked = bool(tenant.get("whatsapp_meta_unlocked"))
+    if active_employees >= min_employees and not unlocked and master is not None:
+        master.execute("UPDATE tenants SET whatsapp_meta_unlocked = 1 WHERE id = ?", (tenant["id"],))
+        unlocked = True
+
+    if mode == "meta_cloud" or unlocked or active_employees >= min_employees:
+        return {"enabled": True, "provider": "meta", "session": tenant["slug"], "all_roles": True}
+    if mode == "waha_plus":
+        return {"enabled": True, "provider": "waha", "session": tenant["slug"], "all_roles": True}
+    return {"enabled": False, "provider": "none", "session": tenant["slug"], "all_roles": False}
 
 
 def ensure_waha_session_alive(settings: Settings, *, force: bool = False) -> bool:
@@ -912,18 +946,18 @@ def ensure_waha_session_alive(settings: Settings, *, force: bool = False) -> boo
     in status 'WORKING' with 'presence: offline'. This function verifies the socket is active
     and triggers an automatic restart if it has dropped or stalled, restoring live delivery.
     """
-    global _last_waha_alive_check
+    session_name = getattr(settings, "waha_session", "default")
     now = time.monotonic()
-    if not force and (now - _last_waha_alive_check) < 60.0:
+    last_check = _last_waha_alive_checks.get(session_name, 0.0)
+    if not force and (now - last_check) < 60.0:
         return True
 
     base_url = getattr(settings, "waha_api_url", "http://waha:3000").rstrip("/")
     headers = _waha_headers(settings)
-    session_name = getattr(settings, "waha_session", "default")
 
     try:
         res = httpx.get(f"{base_url}/api/sessions/{session_name}", headers=headers, timeout=6.0)
-        _last_waha_alive_check = now
+        _last_waha_alive_checks[session_name] = now
         if res.status_code == 200:
             data = res.json()
             status = data.get("status")
@@ -1367,10 +1401,20 @@ class NotificationWorker:
     this is the right size, and it keeps the deployment to a single container.
     """
 
-    def __init__(self, storage: Storage, settings: Settings, *, interval: float | None = None) -> None:
+    def __init__(
+        self,
+        storage: Storage,
+        settings: Settings,
+        *,
+        interval: float | None = None,
+        master_db: Any = None,
+        tenant_pool: Any = None,
+    ) -> None:
         self.storage = storage
         self.settings = settings
         self.interval = float(interval if interval is not None else settings.notify_interval_seconds)
+        self.master_db = master_db
+        self.tenant_pool = tenant_pool
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.sent = 0
@@ -1400,6 +1444,12 @@ class NotificationWorker:
                 break
             try:
                 now_mono = time.monotonic()
+                if self.master_db is not None and self.tenant_pool is not None:
+                    self._run_saas_cycle(alerts, now_mono >= next_alerts)
+                    if now_mono >= next_alerts:
+                        next_alerts = now_mono + ALERT_CHECK_SECONDS
+                    continue
+
                 if now_mono >= next_alerts:
                     next_alerts = now_mono + ALERT_CHECK_SECONDS
                     alerts.run_due(self.storage, self.settings)
@@ -1418,6 +1468,53 @@ class NotificationWorker:
                         break
             except Exception:  # pragma: no cover - the worker must never die
                 logger.exception("notification worker iteration failed")
+
+    def _run_saas_cycle(self, alerts_mod: Any, run_alerts: bool) -> None:
+        """Fair round-robin dispatch across all active tenants (max 20 per tenant per tick)."""
+        from dataclasses import replace
+        from .platform.auth import decrypt_secret
+        from .platform.billing import run_daily_billing_checks
+
+        if run_alerts:
+            run_daily_billing_checks(self.master_db, self.tenant_pool)
+
+        plat_rows = {r["key"]: r["value"] for r in self.master_db.query("SELECT key, value FROM platform_settings")}
+        min_emp = int(plat_rows["meta_min_employees"]) if str(plat_rows.get("meta_min_employees", "")).isdigit() else 50
+        meta_phone_id = plat_rows.get("meta_phone_number_id", "")
+        meta_token = ""
+        if plat_rows.get("meta_access_token"):
+            try:
+                meta_token = decrypt_secret(self.settings, plat_rows["meta_access_token"])
+            except Exception:
+                meta_token = ""
+
+        for tenant in self.master_db.list_active_tenants():
+            if self._stop.is_set():
+                break
+            try:
+                t_storage, t_settings = self.tenant_pool.get(tenant)
+                active_cnt = int((t_storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status='active'") or {}).get("n") or 0)
+                wa_route = resolve_tenant_whatsapp_route(self.master_db, tenant, active_cnt, min_employees=min_emp)
+                if wa_route["enabled"] and wa_route["provider"] == "meta" and meta_phone_id and meta_token:
+                    t_settings = replace(
+                        t_settings,
+                        whatsapp_provider="meta",
+                        meta_phone_id=meta_phone_id,
+                        meta_token=meta_token,
+                    )
+                elif wa_route["enabled"] and wa_route["provider"] == "waha":
+                    t_settings = replace(t_settings, whatsapp_provider="waha", waha_session=wa_route["session"])
+                    ensure_waha_session_alive(t_settings)
+                else:
+                    t_settings = replace(t_settings, whatsapp_provider="console")
+
+                if run_alerts:
+                    alerts_mod.run_due(t_storage, t_settings)
+                results = dispatch(t_storage, t_settings, limit=20)
+                self.sent += sum(1 for r in results if r.get("ok"))
+                self.failed += sum(1 for r in results if not r.get("ok"))
+            except Exception:
+                logger.exception("saas notification cycle failed for tenant=%s", tenant.get("slug"))
 
 
 def queue_many(

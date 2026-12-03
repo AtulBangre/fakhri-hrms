@@ -483,7 +483,9 @@ function submitBulkSlipStatus(status, reason) {
   });
   document.getElementById('bulk-target-status').value = status;
   document.getElementById('bulk-target-reason').value = reason || '';
-  document.getElementById('bulk-status-form').submit();
+  var form = document.getElementById('bulk-status-form');
+  form.action = '/payroll/slips/bulk-status';
+  form.submit();
 }
 
 function promptHoldReason() {

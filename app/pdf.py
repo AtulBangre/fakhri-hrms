@@ -514,6 +514,7 @@ def payslip_document(
         "attendance_calendar": att_cal,
         "show_verification_code": bool(look.get("show_verification_code", True)),
         "verification_number": str(slip_no) if look.get("show_verification_code", True) else "",
+        "verify_url": f"{getattr(settings, 'public_base_url', '').rstrip('/')}/verify-payslip?number={slip_no}" if slip_no else "",
         "net_label": f"Net pay for {period_label}",
         "net_amount_text": numfmt.inr(net, paise="always"),
         "net_words": numfmt.in_words(net),
@@ -853,12 +854,13 @@ def render_document_pdf(doc: dict[str, Any]) -> bytes:
         pdf.set_x(MARGIN)
         pdf.multi_cell(0, 4.2, _text(note), new_x="LEFT", new_y="NEXT")
     if doc.get("verification_number"):
+        verify_url = doc.get("verify_url") or f"/verify-payslip?number={doc['verification_number']}"
         pdf.set_x(MARGIN)
         pdf.set_font("Helvetica", "B", 7.8)
         pdf.multi_cell(
             0,
             4.2,
-            _text(f"Verification: Payslip no. {doc['verification_number']} (verify via /verify-payslip)."),
+            _text(f"Verification: Payslip no. {doc['verification_number']} — Verify at {verify_url}"),
             new_x="LEFT",
             new_y="NEXT",
         )

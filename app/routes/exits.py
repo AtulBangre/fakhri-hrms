@@ -46,10 +46,18 @@ def exits_page(
 ):
     status = status if status in ("open", "settled", "withdrawn", "rejected", "all") else "open"
     today = orgtime.today(settings)
+    rows = exits.list_exits(storage, status=status)
+    employees = employees_service.list_employees(storage, status="active", limit=2000)
+    if user.role == "staff":
+        from ..rbac import filter_by_dept_scope, get_user_dept_scope
+        scope = get_user_dept_scope(storage, user.id)
+        if scope:
+            rows = filter_by_dept_scope(rows, scope)
+            employees = filter_by_dept_scope(employees, scope)
     return render(
         request, "exits.html", active="exits", user=user,
-        rows=exits.list_exits(storage, status=status), status=status, counts=exits.counts(storage),
-        employees=employees_service.list_employees(storage, status="active", limit=2000),
+        rows=rows, status=status, counts=exits.counts(storage),
+        employees=employees,
         exit_types=exits.EXIT_TYPES, notice_days=exits.notice_period(storage),
         today=today, preselect=employee_id,
     )
@@ -71,6 +79,8 @@ def record_exit(
     reason: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         row = exits.record_exit(
             storage, settings, employee_id=employee_id, exit_type=exit_type,
@@ -95,6 +105,8 @@ def exit_detail(
         row = exits.get(storage, exit_id)
     except exits.ValidationError as exc:
         return redirect("/exits", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(row["employee_id"]))
     return render(
         request, "exit_detail.html", active="exits", user=user, row=row,
         checklist=exits.checklist(storage, exit_id),
@@ -168,6 +180,12 @@ def approve(
     notice_waived: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    try:
+        target_row = exits.get(storage, exit_id)
+    except exits.ValidationError as exc:
+        return redirect(f"/exits/{exit_id}", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(target_row["employee_id"]))
     try:
         exits.approve(storage, exit_id, last_working_day=last_working_day,
                       notice_days=_as_int(notice_days, 30), notice_waived=bool(notice_waived),

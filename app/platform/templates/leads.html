@@ -1,0 +1,41 @@
+{% extends "base_platform.html" %}
+{% block title %}Trial Leads — Fakhri HRMS{% endblock %}
+{% block heading %}Pending Trial Leads (from hrms.com){% endblock %}
+{% block content %}
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Company</th><th>Slug</th><th>Contact</th><th>Phone</th><th>Staff Est.</th><th>Plan</th><th>Created</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for l in leads %}
+        <tr>
+          <td><strong>{{ l.company_name }}</strong></td>
+          <td><code>{{ l.requested_slug }}</code></td>
+          <td>{{ l.contact_name }}<br><span style="color:var(--muted);font-size:12px;">{{ l.email }}</span></td>
+          <td>{{ l.phone or '-' }}</td>
+          <td>{{ l.employee_count_est }}</td>
+          <td><code>{{ l.plan_slug }}</code></td>
+          <td>{{ l.created_at[:10] }}</td>
+          <td><span class="badge {{ l.status }}">{{ l.status }}</span></td>
+          <td style="text-align:right;white-space:nowrap;">
+            {% if l.status == 'pending' %}
+            <form method="post" action="/leads/{{ l.id }}/approve" style="display:inline-flex;gap:6px;align-items:center;" data-confirm="Approve lead '{{ l.company_name }}' and provision its isolated HRMS database?">
+              <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+              <input name="requested_slug" value="{{ l.requested_slug }}" pattern="[a-z0-9][a-z0-9-]{1,30}[a-z0-9]" title="Subdomain slug" style="width:120px;padding:4px 6px;font-size:12px;" />
+              <button type="submit" class="btn btn-sm">1-Click Approve</button>
+            </form>
+            <form method="post" action="/leads/{{ l.id }}/reject" style="display:inline;" data-confirm="Reject trial lead '{{ l.company_name }}'?">
+              <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+              <button type="submit" class="btn btn-ghost btn-sm">Reject</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="empty-row">No trial leads submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
