@@ -654,12 +654,13 @@ class Storage:
         self._data_version: int | None = None
         self._conn = sqlite3.connect(str(settings.db_path) if self._is_memory else str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._mmap_size = 33554432 if getattr(settings, "saas_mode", False) else 268435456
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.execute("PRAGMA busy_timeout=10000;")
             self._conn.execute("PRAGMA cache_size=-128000;")
-            self._conn.execute("PRAGMA mmap_size=268435456;")
+            self._conn.execute(f"PRAGMA mmap_size={self._mmap_size};")
             self._conn.execute("PRAGMA temp_store=MEMORY;")
             self._conn.execute("PRAGMA foreign_keys=ON;")
             self._conn.executescript(SCHEMA)
@@ -905,6 +906,10 @@ class Storage:
             ("email", "TEXT"),
             ("phone", "TEXT"),
             ("session_version", "INTEGER NOT NULL DEFAULT 0"),
+            ("permissions_json", "TEXT NOT NULL DEFAULT '[\"*\"]'"),
+            ("dept_scope_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("login_otp_mode", "TEXT NOT NULL DEFAULT 'off'"),
+            ("login_otp_approver_id", "INTEGER"),
         ],
         "payslips": [
             ("tds", "REAL NOT NULL DEFAULT 0"),
@@ -1125,7 +1130,7 @@ class Storage:
             conn.execute("PRAGMA query_only=ON;")
             conn.execute("PRAGMA busy_timeout=10000;")
             conn.execute("PRAGMA cache_size=-32000;")
-            conn.execute("PRAGMA mmap_size=268435456;")
+            conn.execute(f"PRAGMA mmap_size={self._mmap_size};")
             conn.execute("PRAGMA temp_store=MEMORY;")
             self._read_local.conn = conn
             with self._lock:

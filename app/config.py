@@ -103,6 +103,14 @@ class Settings:
     kiosk_session_days: int = field(default_factory=lambda: int(_env("HRMS_KIOSK_SESSION_DAYS", "7")))
     secure_cookies: bool = field(default_factory=lambda: _env_bool("HRMS_SECURE_COOKIES", False))
 
+    # --- multi-tenant SaaS (disabled by default for v1 safety) ------------
+    saas_mode: bool = field(default_factory=lambda: _env_bool("HRMS_SAAS_MODE", False))
+    platform_host: str = field(default_factory=lambda: _env("HRMS_PLATFORM_HOST", "platform.hrms.fakhriitservices.com"))
+    base_domain: str = field(default_factory=lambda: _env("HRMS_BASE_DOMAIN", "hrms.fakhriitservices.com"))
+    pool_max_dbs: int = field(default_factory=lambda: int(_env("HRMS_POOL_MAX_DBS", "32")))
+    platform_admin_email: str = field(default_factory=lambda: _env("HRMS_PLATFORM_ADMIN_EMAIL", "kuldeepmaurya4296@gmail.com"))
+    platform_admin_password: str = field(default_factory=lambda: _env("HRMS_PLATFORM_ADMIN_PASSWORD", ""))
+
     # --- misc -------------------------------------------------------------
     public_base_url: str = field(default_factory=lambda: _env("HRMS_PUBLIC_BASE_URL", "https://hrms.fakhriitservices.com"))
     log_level: str = field(default_factory=lambda: _env("HRMS_LOG_LEVEL", "INFO"))
