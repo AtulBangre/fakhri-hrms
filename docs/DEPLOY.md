@@ -314,3 +314,19 @@ requests, recreates the primary container, and cleans up.
 
 No migrations: `app/db.py` creates missing tables and seeds new settings on
 startup. Take a backup before jumping many versions.
+
+---
+
+## Firebase Cloud Messaging (FCM) & Android APK Setup
+
+1. **Firebase Project & Android Config:**
+   - Register Android app `com.fakhriitservices.hrms` in Firebase Console and place `google-services.json` at `mobile/android/app/google-services.json`.
+   - Enable **Firebase Cloud Messaging API** (`fcm.googleapis.com`) in Google Cloud Console for the project.
+   - Pushing changes under `mobile/` triggers `.github/workflows/android-apk.yml`, which builds `app-debug.apk` and publishes it to the `android-latest` GitHub Release (served via `/download/android-app`).
+2. **Server Credentials:**
+   - Generate a Firebase Admin SDK private key JSON and copy it into the `api` container at `/app/data/firebase-service-account.json` (`chmod 600`, owned by `hrms:hrms`):
+     ```bash
+     docker compose cp firebase-service-account.json api:/app/data/firebase-service-account.json
+     docker compose restart api
+     ```
+   - `docker-compose.yml` sets `HRMS_FIREBASE_CREDENTIALS=/app/data/firebase-service-account.json` by default. Never commit service-account JSON files to git (`.gitignore` excludes `*firebase-adminsdk*.json`).

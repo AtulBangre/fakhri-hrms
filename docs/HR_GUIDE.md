@@ -630,3 +630,26 @@ Manage personal loans and short-term advances with structured monthly EMI recove
    - **Close / Settle:** Marks the loan as fully recovered or settled early.
 4. Every decision automatically dispatches multi-channel notifications (In-App Push + Email + WhatsApp) to the employee.
 5. Active loan EMIs are reflected under the **Salary Advance** deduction column in monthly payroll.
+
+---
+
+## 13. Android Mobile App, Voice Alerts & Quick Productivity Tools
+
+### A. Android Mobile App (APK) & Lock-Screen Voice Alerts
+1. When an employee opens `https://hrms.fakhriitservices.com` in an **Android mobile browser**, a **Download APK** card appears automatically on `/login` and `/me` (hidden inside the installed app and on desktop/iOS).
+2. Installing and signing into the **Fakhri HRMS** Android app enables:
+   - **Lock-screen spoken voice notifications** for check-in/check-out, HR attendance updates, leave approvals/rejections, payslips, and Noticeboard announcements (respects Silent/Vibrate mode and active phone calls).
+   - **Bell controls:** Tap the Bell icon (`🔔`) for **Test**, **Voice: ON / OFF**, and **Clear all**.
+
+### B. Employee Salary Privacy Toggle (`/me` & `/me/payslips`)
+- Salary figures on `/me` and `/me/payslips` are **masked by default (`₹••••••`)** on every login/load.
+- Employees tap the **Eye (`👁`)** button to reveal or hide their Net Pay and Monthly Gross.
+
+### C. Gate Kiosk Split Confirmation, Celebrations & Voice (`/kiosk`)
+- Successful scans show a split confirmation screen (centered employee photo on top, crisp white details panel below) and speak a short confirmation (*"Welcome \<Name\>, checked in"* / *"Goodbye \<Name\>, checked out"*).
+- On an employee's **Birthday, Wedding Anniversary, or Work Anniversary**, the kiosk launches a celebratory **fireworks animation**, displays a wishing banner, and includes the wish in both the kiosk voice and the employee's mobile push notification.
+
+### D. HR Speed Tools (`Cmd+K`, Bulk Leave & Setup Checklist)
+- Press **`Cmd+K` / `Ctrl+K`** (or `/`) anywhere to jump to any page or search employees by name, code, or department.
+- On **Leave → Pending Approvals**, select multiple requests with checkboxes to **Approve selected** or **Reject selected** in one click.
+- On any active employee's profile (`/employees/{id}`), a **Setup checklist** highlights missing Salary, Face enrolment, Portal login, or Bank details.

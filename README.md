@@ -31,7 +31,11 @@ font families (Poppins headings, Inter body).
 | 12 | **Mobile-first responsive PWA & Geofencing** | Sidebar on desktop, bottom tab bar on phones, installable manifests, GPS geofenced mobile punch for remote staff (`/field`) |
 | 13 | **Offline gate scans & Passkeys** | Encrypted offline scanning buffer with automatic sync, fingerprint / Face ID biometric passkey sign-in |
 | 14 | **HR, Gate Kiosk & Employee Roles** | `hr` role (full management), `kiosk` role (locked-down camera scanner), and `employee` role (self-service portal) |
-| 15 | **Hybrid SQLite WAL + Supabase Cloud Sync** | Local SQLite WAL engine with an optional mirror to Supabase PostgreSQL, off by default |
+| 15 | **Hybrid SQLite WAL + Supabase Cloud Sync** | Local SQLite WAL engine with parallel thread-local reads and an optional mirror to Supabase PostgreSQL |
+| 16 | **All Payslips Hub, Templates & Verification** | `/payslips` archive & per-template designer (live logo preview, aspect-ratio PDFs, 12 toggles, `{SEQ}/{FY}/{EMP}` numbering) + public `/verify-payslip` |
+| 17 | **Capacitor Android App & Lock-Screen Voice** | `mobile/` Android APK (`com.fakhriitservices.hrms`) with FCM high-priority data push + Android TTS voice alerts and smart browser-only `/download/android-app` CTA |
+| 18 | **Kiosk Celebration Fireworks & Voice** | Split confirmation screen (centered photo + white details panel), canvas fireworks, wishing banner & spoken voice on check-in/out and birthdays/anniversaries |
+| 19 | **Quick Search (`Cmd+K`), Bulk Leave & Salary Privacy** | Global `Cmd+K` employee/page jump (`/api/quick-search`), `/leave/bulk` approve/reject, `/attendance/register` pagination, and default-masked salary eye toggle on `/me` & `/me/payslips` |
 
 ### Notifications, noticeboard and self-service
 
