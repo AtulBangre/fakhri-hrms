@@ -2612,3 +2612,26 @@ td[data-label="Source"] .chip { white-space: normal; height: auto; padding-block
 .push-prompt-text strong { font-size: .92rem; color: var(--ink); }
 .push-prompt-text span { font-size: .82rem; color: var(--muted); }
 .push-prompt-actions { display: flex; align-items: center; gap: .45rem; flex-shrink: 0; }
+.apk-cta-card {
+  margin-top: 1rem; padding: .85rem 1rem; border-radius: 14px;
+  border: 1px solid rgba(153, 27, 27, .25);
+  background: linear-gradient(135deg, #fff5f5 0%, #ffffff 100%);
+  box-shadow: 0 4px 14px rgba(153, 27, 27, .07);
+}
+.apk-cta-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.apk-cta-icon {
+  width: 42px; height: 42px; border-radius: 11px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--primary); color: #fff;
+  box-shadow: 0 4px 10px rgba(153, 27, 27, .22);
+}
+.apk-cta-text { flex: 1; min-width: 170px; }
+.apk-cta-text strong { display: block; font-size: .92rem; color: var(--ink); line-height: 1.25; }
+.apk-cta-text span { display: block; font-size: .8rem; color: var(--muted); margin-top: .15rem; line-height: 1.35; }
+.apk-cta-actions { display: flex; align-items: center; gap: .45rem; flex-shrink: 0; }
+.apk-dl-btn { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; font-weight: 600; }
+@media (max-width: 480px) {
+  .apk-cta-actions { width: 100%; }
+  .apk-dl-btn { flex: 1; min-height: 40px; }
+  .apk-cta-dismiss { min-height: 40px; }
+}
