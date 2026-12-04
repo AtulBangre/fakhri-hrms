@@ -187,7 +187,7 @@ def _verify_scoped_token(
         with _USED_NONCES_LOCK:
             for k, v in list(_USED_SUPPORT_NONCES.items()):
                 if v < now:
-                    _USED_NONCES.pop(k, None)
+                    _USED_SUPPORT_NONCES.pop(k, None)
             if nonce in _USED_SUPPORT_NONCES:
                 return None
             _USED_SUPPORT_NONCES[nonce] = exp

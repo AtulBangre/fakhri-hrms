@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
 from .. import notify
@@ -129,6 +129,12 @@ def daily(
     )
 
 
+def _require_attendance_manage(storage, user: SessionUser) -> None:
+    from ..rbac import user_has_permission
+    if not user_has_permission(storage, user, "attendance.manage"):
+        raise HTTPException(status_code=403, detail="Permission 'attendance.manage' is required.")
+
+
 @router.post("/mark")
 def mark(
     request: Request,
@@ -152,6 +158,7 @@ def mark(
     return_url: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    _require_attendance_manage(storage, user)
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     target = return_day or work_date
@@ -197,6 +204,7 @@ def waive_fine_route(
     return_url: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    _require_attendance_manage(storage, user)
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     safe_return = _local(return_url) if return_url else ""
@@ -233,6 +241,7 @@ def clear(
     return_day: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    _require_attendance_manage(storage, user)
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     try:
@@ -363,6 +372,7 @@ def add_holiday(
     return_to: str = Form("/attendance"),
 ):
     verify_form_csrf(user, csrf)
+    _require_attendance_manage(storage, user)
     from ..db import utcnow_iso
 
     return_to = _local(return_to)
@@ -392,6 +402,7 @@ def delete_holiday(
     return_to: str = Form("/attendance"),
 ):
     verify_form_csrf(user, csrf)
+    _require_attendance_manage(storage, user)
     return_to = _local(return_to)
     row = storage.query_one("SELECT day FROM holidays WHERE id = ?", (holiday_id,))
     if row:

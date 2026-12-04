@@ -243,10 +243,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         def caddy_allow_domain(domain: str = ""):
             clean = normalize_host(domain)
             base = normalize_host(settings.base_domain)
-            if clean == normalize_host(settings.platform_host) or clean == base or clean.endswith(f".{base}"):
+            if clean == normalize_host(settings.platform_host) or clean == base:
                 return PlainTextResponse("ok", status_code=200)
             master = getattr(app.state, "master_db", None)
-            if master is not None and master.get_tenant_by_domain(clean) is not None:
+            if master is None:
+                return PlainTextResponse("Platform not ready", status_code=503)
+            if base and clean.endswith(f".{base}"):
+                slug = clean[: -(len(base) + 1)]
+                if slug and "." not in slug and master.get_tenant_by_slug(slug) is not None:
+                    return PlainTextResponse("ok", status_code=200)
+                return PlainTextResponse("Tenant not registered", status_code=404)
+            if master.get_tenant_by_domain(clean) is not None:
                 return PlainTextResponse("ok", status_code=200)
             return PlainTextResponse("Domain not registered", status_code=404)
 

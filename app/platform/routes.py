@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import hmac
+import html as html_lib
 import io
 import json
 import re
@@ -1156,6 +1157,13 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             ok=f"Billing check complete: {len(res['expired'])} expired, {len(res['reminders'])} reminder candidates.",
         )
 
+    def _expected_plan_amount_inr(plan: dict[str, Any], tenant: dict[str, Any], billing_cycle: str) -> float:
+        base_amt = float(plan["yearly_base_inr"] if billing_cycle == "yearly" else plan["monthly_base_inr"])
+        per_emp = float(plan.get("per_employee_inr") or 0.0)
+        emp_count = int(_tenant_metrics(tenant)["active_employees"])
+        mult = 12 if billing_cycle == "yearly" else 1
+        return round(base_amt + (per_emp * emp_count * mult), 2)
+
     @router.post("/tenants/{slug}/razorpay-order")
     def create_tenant_razorpay_order(
         request: Request,
@@ -1174,11 +1182,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             raise HTTPException(status_code=404, detail="Tenant or plan not found.")
         if billing_cycle not in ("monthly", "yearly"):
             raise HTTPException(status_code=400, detail="Invalid billing cycle.")
-        base_amt = float(plan["yearly_base_inr"] if billing_cycle == "yearly" else plan["monthly_base_inr"])
-        per_emp = float(plan.get("per_employee_inr") or 0.0)
-        emp_count = int(_tenant_metrics(tenant)["active_employees"])
-        mult = 12 if billing_cycle == "yearly" else 1
-        amount = base_amt + (per_emp * emp_count * mult)
+        amount = _expected_plan_amount_inr(plan, tenant, billing_cycle)
         if amount <= 0:
             raise HTTPException(status_code=400, detail="Plan amount must be greater than zero for online checkout.")
         try:
@@ -1210,18 +1214,24 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         master = _get_master(request)
         settings = _get_base_settings(request)
         tenant = master.get_tenant_by_slug(slug)
-        if tenant is None:
-            raise HTTPException(status_code=404, detail="Tenant not found.")
+        plan = master.query_one("SELECT * FROM plans WHERE id = ?", (plan_id,))
+        if tenant is None or plan is None:
+            raise HTTPException(status_code=404, detail="Tenant or plan not found.")
+        if billing_cycle not in ("monthly", "yearly"):
+            raise HTTPException(status_code=400, detail="Invalid billing cycle.")
         if not verify_razorpay_payment_signature(
             razorpay_order_id, razorpay_payment_id, razorpay_signature, settings.razorpay_key_secret
         ):
             raise HTTPException(status_code=403, detail="Invalid Razorpay payment signature.")
+        expected_amount = _expected_plan_amount_inr(plan, tenant, billing_cycle)
+        if expected_amount <= 0 or abs(float(amount_inr) - expected_amount) > 1.0:
+            raise HTTPException(status_code=400, detail="Payment amount does not match server plan pricing.")
         sub = record_subscription(
             master,
             tenant_id=tenant["id"],
             plan_id=plan_id,
-            billing_cycle=billing_cycle if billing_cycle in ("monthly", "yearly") else "monthly",
-            amount_paid_inr=amount_inr,
+            billing_cycle=billing_cycle,
+            amount_paid_inr=expected_amount,
             payment_method="razorpay",
             gateway_payment_id=razorpay_payment_id.strip(),
             admin_email=admin.email,
@@ -1250,21 +1260,22 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         )
         if sub is None:
             return _redir(f"/tenants/{slug}", err="Invoice not found.", anchor="tab-billing")
-        html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Invoice {sub['invoice_number']}</title>
+        e = lambda v: html_lib.escape(str(v or ""), quote=True)
+        html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Invoice {e(sub['invoice_number'])}</title>
         <style>body{{font-family:system-ui,sans-serif;max-width:680px;margin:40px auto;padding:24px;color:#0f172a}}
         .box{{border:1px solid #e2e8f0;border-radius:10px;padding:24px}}table{{width:100%;border-collapse:collapse;margin-top:16px}}
         td,th{{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left}}@media print{{.noprint{{display:none}}}}</style></head>
         <body><div class="box"><div style="display:flex;justify-content:space-between;align-items:center">
-        <h2 style="margin:0">Tax Invoice / Receipt</h2><code>{sub['invoice_number']}</code></div>
-        <p style="color:#64748b">Billed To: <strong>{tenant['org_name']}</strong> (<code>{tenant['slug']}</code>)</p>
-        <table><tr><th>Plan</th><td>{sub['plan_name']} ({sub['billing_cycle']})</td></tr>
-        <tr><th>Amount Paid</th><td><strong>₹{sub['amount_paid_inr']}</strong></td></tr>
-        <tr><th>Payment Method</th><td>{sub['payment_method']} {sub.get('gateway_payment_id') or ''}</td></tr>
-        <tr><th>Valid From</th><td>{sub['starts_at'][:10]}</td></tr>
-        <tr><th>Expires On</th><td>{sub['expires_at'][:10]}</td></tr></table>
+        <h2 style="margin:0">Tax Invoice / Receipt</h2><code>{e(sub['invoice_number'])}</code></div>
+        <p style="color:#64748b">Billed To: <strong>{e(tenant['org_name'])}</strong> (<code>{e(tenant['slug'])}</code>)</p>
+        <table><tr><th>Plan</th><td>{e(sub['plan_name'])} ({e(sub['billing_cycle'])})</td></tr>
+        <tr><th>Amount Paid</th><td><strong>₹{e(sub['amount_paid_inr'])}</strong></td></tr>
+        <tr><th>Payment Method</th><td>{e(sub['payment_method'])} {e(sub.get('gateway_payment_id'))}</td></tr>
+        <tr><th>Valid From</th><td>{e(str(sub['starts_at'])[:10])}</td></tr>
+        <tr><th>Expires On</th><td>{e(str(sub['expires_at'])[:10])}</td></tr></table>
         <div class="noprint" style="margin-top:20px;display:flex;gap:10px">
         <button onclick="window.print()" style="padding:8px 16px;cursor:pointer">Print / Save PDF</button>
-        <a href="/tenants/{slug}#tab-billing" style="padding:8px 16px">Back to Tenant</a></div></div></body></html>"""
+        <a href="/tenants/{e(slug)}#tab-billing" style="padding:8px 16px">Back to Tenant</a></div></div></body></html>"""
         return HTMLResponse(html)
 
     @router.post("/webhooks/razorpay")

@@ -123,11 +123,13 @@ def update_user_rbac(
         raise HTTPException(status_code=403, detail="Permission 'settings.manage' is required.")
     if role not in ("admin", "hr", "staff"):
         raise HTTPException(status_code=400, detail="Invalid staff role.")
-    if user.role == "staff" and role == "admin":
-        raise HTTPException(status_code=403, detail="Staff users cannot grant Company Admin role.")
+    if user_id == user.id:
+        raise HTTPException(status_code=403, detail="You cannot modify your own role or permissions.")
+    if user.role == "staff" and role in ("admin", "hr"):
+        raise HTTPException(status_code=403, detail="Staff users cannot grant Admin or HR roles.")
     target_row = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
-    if user.role == "staff" and target_row and target_row["role"] == "admin":
-        raise HTTPException(status_code=403, detail="Staff users cannot modify a Company Admin account.")
+    if user.role == "staff" and target_row and target_row["role"] in ("admin", "hr"):
+        raise HTTPException(status_code=403, detail="Staff users cannot modify an Admin or HR account.")
     if login_otp_mode not in ("off", "self", "approver"):
         raise HTTPException(status_code=400, detail="Invalid OTP mode.")
 
@@ -145,7 +147,8 @@ def update_user_rbac(
         """
         UPDATE users
         SET role = ?, permissions_json = ?, dept_scope_json = ?,
-            login_otp_mode = ?, login_otp_approver_id = ?
+            login_otp_mode = ?, login_otp_approver_id = ?,
+            session_version = session_version + 1
         WHERE id = ?
         """,
         (
