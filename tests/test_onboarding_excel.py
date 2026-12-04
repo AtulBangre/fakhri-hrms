@@ -28,15 +28,15 @@ def _make_png_bytes() -> bytes:
 
 
 def _replace_template_employees(base_xlsx: bytes, extra_rows_xml: str) -> bytes:
-    """Replace sample rows 50-51 in sheet1.xml with custom XML rows for testing."""
+    """Replace sample rows 51-52 in sheet1.xml with custom XML rows for testing."""
     buf = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(base_xlsx), "r") as zin, zipfile.ZipFile(buf, "w") as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
             if item.filename == "xl/worksheets/sheet1.xml":
                 text = data.decode("utf-8")
-                text = re.sub(r'<row r="50".*?</row>', "", text)
                 text = re.sub(r'<row r="51".*?</row>', "", text)
+                text = re.sub(r'<row r="52".*?</row>', "", text)
                 text = text.replace("</sheetData>", f"{extra_rows_xml}</sheetData>")
                 data = text.encode("utf-8")
             zout.writestr(item, data)
@@ -50,10 +50,15 @@ def test_template_xlsx_has_single_sheet_guide_and_dropdowns():
         assert "xl/worksheets/sheet1.xml" in names
         assert "xl/worksheets/sheet2.xml" not in names
         sheet_xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        styles_xml = zf.read("xl/styles.xml").decode("utf-8")
         assert "SECTION B" in sheet_xml
         assert "SECTION C" in sheet_xml
         assert "<dataValidations" in sheet_xml
         assert "full_time,part_time,contract,intern" in sheet_xml
+        assert "retention_enabled" not in sheet_xml
+        assert "retention_percent" not in sheet_xml
+        assert "retention_months" not in sheet_xml
+        assert '<fills count="8">' in styles_xml
 
     # Untouched sample rows are skipped when skip_samples=True, parsed when False
     skipped = parse_and_validate_onboarding_xlsx(raw, skip_samples=True)
@@ -69,19 +74,19 @@ def test_template_xlsx_has_single_sheet_guide_and_dropdowns():
 
 def test_parser_handles_serial_dates_and_rejects_bad_inputs():
     base = build_onboarding_template_xlsx()
-    # Serial date 46113 -> 2026-04-01; col I=joined_on, col N=monthly_gross, col AG=create_portal_login, col AH=portal_role
+    # Serial date 46113 -> 2026-04-01; col I=joined_on, col N=monthly_gross, col AD=create_portal_login, col AE=portal_role
     row_xml = (
-        '<row r="50">'
-        '<c r="A50" t="inlineStr"><is><t>ACME01</t></is></c>'
-        '<c r="B50" t="inlineStr"><is><t>Rohan Das</t></is></c>'
-        '<c r="C50" t="inlineStr"><is><t>rohan@acme.in</t></is></c>'
-        '<c r="G50" t="inlineStr"><is><t>full_time</t></is></c>'
-        '<c r="H50" t="inlineStr"><is><t>active</t></is></c>'
-        '<c r="I50"><v>46113</v></c>'
-        '<c r="N50"><v>52000</v></c>'
-        '<c r="S50" t="inlineStr"><is><t>abcde1234f</t></is></c>'
-        '<c r="AG50" t="inlineStr"><is><t>yes</t></is></c>'
-        '<c r="AH50" t="inlineStr"><is><t>manager</t></is></c>'
+        '<row r="51">'
+        '<c r="A51" t="inlineStr"><is><t>ACME01</t></is></c>'
+        '<c r="B51" t="inlineStr"><is><t>Rohan Das</t></is></c>'
+        '<c r="C51" t="inlineStr"><is><t>rohan@acme.in</t></is></c>'
+        '<c r="G51" t="inlineStr"><is><t>full_time</t></is></c>'
+        '<c r="H51" t="inlineStr"><is><t>active</t></is></c>'
+        '<c r="I51"><v>46113</v></c>'
+        '<c r="N51"><v>52000</v></c>'
+        '<c r="S51" t="inlineStr"><is><t>abcde1234f</t></is></c>'
+        '<c r="AD51" t="inlineStr"><is><t>yes</t></is></c>'
+        '<c r="AE51" t="inlineStr"><is><t>manager</t></is></c>'
         "</row>"
     )
     custom_xlsx = _replace_template_employees(base, row_xml)
@@ -158,23 +163,48 @@ def test_e2e_provision_with_logo_excel_and_rollback(tmp_path: Path):
     assert starter is not None
     master.close()
 
+    # 2b. Test /tenants/onboarding-preview endpoint with mixed valid + error rows
+    mixed_xml = (
+        '<row r="51">'
+        '<c r="A51" t="inlineStr"><is><t>OK01</t></is></c>'
+        '<c r="B51" t="inlineStr"><is><t>Valid Emp</t></is></c>'
+        '<c r="C51" t="inlineStr"><is><t>valid@acme.test</t></is></c>'
+        "</row>"
+        '<row r="52">'
+        '<c r="A52" t="inlineStr"><is><t>BAD01</t></is></c>'
+        '<c r="B52" t="inlineStr"><is><t></t></is></c>'
+        '<c r="C52" t="inlineStr"><is><t>bad-email</t></is></c>'
+        "</row>"
+    )
+    mixed_xlsx = _replace_template_employees(tpl_resp.content, mixed_xml)
+    prev_resp = client.post(
+        "/tenants/onboarding-preview",
+        data={"_csrf": csrf, "plan_id": str(starter["id"]), "skip_sample_rows": "1"},
+        files={"onboarding_excel": ("mixed.xlsx", mixed_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert prev_resp.status_code == 200
+    pj = prev_resp.json()
+    assert pj["ok"] is True
+    assert len(pj["valid_rows"]) == 1
+    assert len(pj["error_rows"]) >= 2
+
     # 3. Provision with custom Excel + PNG Logo (including manager_code linking)
     row_xml = (
-        '<row r="50">'
-        '<c r="A50" t="inlineStr"><is><t>ACME01</t></is></c>'
-        '<c r="B50" t="inlineStr"><is><t>=CMD|A1</t></is></c>'
-        '<c r="C50" t="inlineStr"><is><t>emp1@acme.test</t></is></c>'
-        '<c r="L50" t="inlineStr"><is><t>General Shift</t></is></c>'
-        '<c r="M50" t="inlineStr"><is><t>ACME02</t></is></c>'
-        '<c r="AG50" t="inlineStr"><is><t>yes</t></is></c>'
-        '<c r="AH50" t="inlineStr"><is><t>employee</t></is></c>'
-        "</row>"
         '<row r="51">'
-        '<c r="A51" t="inlineStr"><is><t>ACME02</t></is></c>'
-        '<c r="B51" t="inlineStr"><is><t>Lead Manager</t></is></c>'
-        '<c r="C51" t="inlineStr"><is><t>mgr@acme.test</t></is></c>'
-        '<c r="AG51" t="inlineStr"><is><t>yes</t></is></c>'
-        '<c r="AH51" t="inlineStr"><is><t>staff</t></is></c>'
+        '<c r="A51" t="inlineStr"><is><t>ACME01</t></is></c>'
+        '<c r="B51" t="inlineStr"><is><t>=CMD|A1</t></is></c>'
+        '<c r="C51" t="inlineStr"><is><t>emp1@acme.test</t></is></c>'
+        '<c r="L51" t="inlineStr"><is><t>General Shift</t></is></c>'
+        '<c r="M51" t="inlineStr"><is><t>ACME02</t></is></c>'
+        '<c r="AD51" t="inlineStr"><is><t>yes</t></is></c>'
+        '<c r="AE51" t="inlineStr"><is><t>employee</t></is></c>'
+        "</row>"
+        '<row r="52">'
+        '<c r="A52" t="inlineStr"><is><t>ACME02</t></is></c>'
+        '<c r="B52" t="inlineStr"><is><t>Lead Manager</t></is></c>'
+        '<c r="C52" t="inlineStr"><is><t>mgr@acme.test</t></is></c>'
+        '<c r="AD52" t="inlineStr"><is><t>yes</t></is></c>'
+        '<c r="AE52" t="inlineStr"><is><t>staff</t></is></c>'
         "</row>"
     )
     custom_xlsx = _replace_template_employees(tpl_resp.content, row_xml)

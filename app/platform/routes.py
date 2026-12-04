@@ -52,6 +52,7 @@ from .billing import (
 from .master_db import MasterStorage
 from .onboarding_excel import (
     MAX_XLSX_BYTES,
+    analyze_onboarding_xlsx,
     build_onboarding_template_xlsx,
     parse_and_validate_onboarding_xlsx,
 )
@@ -524,6 +525,63 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 "Content-Disposition": 'attachment; filename="fakhri_hrms_org_setup_template.xlsx"',
                 "Cache-Control": "no-store",
             },
+        )
+
+    @router.post("/tenants/onboarding-preview")
+    async def preview_onboarding_excel(
+        request: Request,
+        csrf: str = Form(..., alias="_csrf"),
+        plan_id: int = Form(0),
+        skip_sample_rows: str = Form("1"),
+        onboarding_excel: UploadFile = File(...),
+    ):
+        admin = _require_admin(request)
+        verify_platform_csrf(admin, csrf)
+        master = _get_master(request)
+
+        if not onboarding_excel.filename or not onboarding_excel.filename.lower().endswith(".xlsx"):
+            return JSONResponse({"ok": False, "error": "Please upload a valid .xlsx Excel file."}, status_code=400)
+        xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
+        if len(xlsx_bytes) > MAX_XLSX_BYTES:
+            return JSONResponse({"ok": False, "error": "Excel file exceeds 5 MB limit."}, status_code=400)
+
+        try:
+            analysis = analyze_onboarding_xlsx(xlsx_bytes, skip_samples=(skip_sample_rows == "1"))
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        plan = master.query_one("SELECT name, max_employees FROM plans WHERE id = ?", (plan_id,)) if plan_id else None
+        max_emp = int(plan["max_employees"] or 0) if plan else 0
+        incoming_active = sum(1 for e in analysis.payload.employees if e.get("status", "active") == "active")
+        within_quota = (max_emp == 0) or (incoming_active <= max_emp)
+        if not within_quota and plan:
+            analysis.error_rows.append(
+                {
+                    "row_num": 0,
+                    "emp_code": "-",
+                    "field": "plan_quota",
+                    "message": f"{incoming_active} active employees exceed {plan['name']} plan limit ({max_emp}).",
+                }
+            )
+
+        return JSONResponse(
+            {
+                "ok": True,
+                "filename": onboarding_excel.filename,
+                "settings": analysis.payload.settings,
+                "shifts": analysis.payload.shifts,
+                "holidays": [{"day": d, "name": n} for d, n in analysis.payload.holidays],
+                "valid_rows": analysis.valid_rows,
+                "error_rows": analysis.error_rows,
+                "warnings": analysis.warnings,
+                "skipped_samples": analysis.payload.skipped_samples,
+                "quota": {
+                    "plan_name": plan["name"] if plan else "Selected Plan",
+                    "max_employees": max_emp,
+                    "incoming_active": incoming_active,
+                    "within_quota": within_quota,
+                },
+            }
         )
 
     @router.post("/tenants")

@@ -16,22 +16,18 @@
       <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('provision-card').style.display='none'">Cancel</button>
     </div>
   </div>
-  <form method="post" action="/tenants" enctype="multipart/form-data"
-        data-confirm-fn="buildProvisionSummary"
-        data-confirm-title="Confirm Organization Provisioning"
-        data-confirm-ok="Confirm &amp; Provision"
-        data-loading-text="Provisioning &amp; Onboarding...">
+  <form id="provisionForm" method="post" action="/tenants" enctype="multipart/form-data" novalidate>
     <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
     <div class="form-grid">
       <div><label for="p_org">Company Name *</label><input id="p_org" name="org_name" placeholder="Acme Technologies" required /></div>
       <div><label for="p_slug">Subdomain Slug * (3-32 lowercase/hyphen)</label><input id="p_slug" name="slug" pattern="[a-z0-9][a-z0-9-]{1,30}[a-z0-9]" placeholder="acme" required /></div>
       <div><label for="p_plan">Plan *</label>
-        <select id="p_plan" name="plan_id" required>
+        <select id="p_plan" name="plan_id" required onchange="if(document.getElementById('p_excel').files.length) analyzeOnboardingExcel();">
           {% for p in plans %}<option value="{{ p.id }}">{{ p.name }}</option>{% else %}<option value="">No active plans available</option>{% endfor %}
         </select>
       </div>
-      <div><label for="p_status">Initial Status</label>
-        <select id="p_status" name="tenant_status"><option value="trial">trial</option><option value="active">active</option></select>
+      <div><label for="p_status">Initial Status *</label>
+        <select id="p_status" name="tenant_status" required><option value="trial">trial</option><option value="active">active</option></select>
       </div>
       <div><label for="p_aname">Admin Name *</label><input id="p_aname" name="admin_name" placeholder="Full Name" required /></div>
       <div><label for="p_aemail">Admin Email *</label><input id="p_aemail" type="email" name="admin_email" placeholder="admin@company.com" required /></div>
@@ -39,7 +35,7 @@
     </div>
 
     <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line);">
-      <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:10px;">Logo &amp; Initial HRMS Settings (Optional — overrides Excel values if filled)</div>
+      <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:10px;">Logo &amp; Mandatory Initial HRMS Settings</div>
       <div class="form-grid">
         <div>
           <label for="p_logo">Organization Logo (PNG / JPG / WebP, max 2 MB)</label>
@@ -49,28 +45,27 @@
             <span id="p_logo_name" style="font-size:12px;color:var(--muted);"></span>
           </div>
         </div>
-        <div><label for="p_tagline">Tagline</label><input id="p_tagline" name="org_tagline" placeholder="People &amp; Attendance Portal" /></div>
-        <div><label for="p_curr">Currency Symbol</label>
-          <select id="p_curr" name="currency_symbol">
-            <option value="">Use Excel / Default (₹)</option>
-            <option value="₹">₹ (INR)</option>
+        <div><label for="p_tagline">Tagline</label><input id="p_tagline" name="org_tagline" value="People & Attendance Portal" placeholder="People &amp; Attendance Portal" /></div>
+        <div><label for="p_curr">Currency Symbol *</label>
+          <select id="p_curr" name="currency_symbol" required>
+            <option value="₹" selected>₹ (INR)</option>
             <option value="$">$ (USD)</option>
             <option value="€">€ (EUR)</option>
             <option value="£">£ (GBP)</option>
             <option value="AED">AED</option>
           </select>
         </div>
-        <div><label for="p_wo">Weekly Off Days</label>
-          <select id="p_wo" name="week_off_days">
-            <option value="">Use Excel / Default (Sunday)</option>
-            <option value="6">Sunday only</option>
+        <div><label for="p_wo">Weekly Off Days *</label>
+          <select id="p_wo" name="week_off_days" required>
+            <option value="6" selected>Sunday only</option>
             <option value="5,6">Saturday &amp; Sunday</option>
             <option value="4">Friday only</option>
+            <option value="none">None (7 days)</option>
           </select>
         </div>
-        <div><label for="p_sstart">Shift Start (HH:MM)</label><input id="p_sstart" name="shift_start" placeholder="09:30" pattern="([01]\d|2[0-3]):[0-5]\d" /></div>
-        <div><label for="p_send">Shift End (HH:MM)</label><input id="p_send" name="shift_end" placeholder="18:30" pattern="([01]\d|2[0-3]):[0-5]\d" /></div>
-        <div><label for="p_grace">Late Grace (minutes)</label><input id="p_grace" name="late_grace_minutes" type="number" min="0" max="240" placeholder="15" /></div>
+        <div><label for="p_sstart">Shift Start (HH:MM) *</label><input id="p_sstart" name="shift_start" value="10:00" placeholder="10:00" pattern="([01]\d|2[0-3]):[0-5]\d" required /></div>
+        <div><label for="p_send">Shift End (HH:MM) *</label><input id="p_send" name="shift_end" value="18:30" placeholder="18:30" pattern="([01]\d|2[0-3]):[0-5]\d" required /></div>
+        <div><label for="p_grace">Late Grace (minutes) *</label><input id="p_grace" name="late_grace_minutes" type="number" value="15" min="0" max="240" placeholder="15" required /></div>
       </div>
     </div>
 
@@ -79,72 +74,299 @@
         <label for="p_excel" style="margin:0;font-weight:700;">Upload Filled Onboarding Excel (.xlsx, max 5 MB)</label>
         <span style="font-size:12px;color:var(--muted);">Single sheet <code>HRMS_Setup</code> with Settings + Employees</span>
       </div>
-      <input id="p_excel" type="file" name="onboarding_excel" accept=".xlsx" onchange="validateExcelFileInput(this)" />
+      <input id="p_excel" type="file" name="onboarding_excel" accept=".xlsx" onchange="analyzeOnboardingExcel()" />
       <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500;font-size:12.5px;color:var(--muted);cursor:pointer;">
-        <input type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" />
+        <input id="p_skip_samples" type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" onchange="if(document.getElementById('p_excel').files.length) analyzeOnboardingExcel();" />
         Skip untouched sample rows (EMP001 / EMP002) if still present in the sheet
       </label>
+      <div id="excelStatusBar" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;font-size:12.5px;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"></div>
     </div>
 
-    <button type="submit" class="btn" style="margin-top:14px;" {% if not plans %}disabled title="Create an active plan first"{% endif %}>Create Isolated Tenant</button>
+    <button type="button" id="openPreviewBtn" class="btn" style="margin-top:14px;" onclick="openProvisionPreview()" {% if not plans %}disabled title="Create an active plan first"{% endif %}>Create Isolated Tenant</button>
   </form>
 </div>
+
+<!-- Excel Analysis Dialog -->
+<dialog id="excelPreviewDialog" style="max-width:860px;width:94vw;padding:0;border:none;border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.28);">
+  <div style="padding:18px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;background:#faf9f9;">
+    <div>
+      <h3 style="margin:0;font-size:16.5px;">Excel Sheet Analysis &amp; Validation</h3>
+      <div id="ep_subtitle" style="font-size:12.5px;color:var(--muted);margin-top:2px;"></div>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('excelPreviewDialog').close()">Close</button>
+  </div>
+  <div style="padding:18px 22px;max-height:70vh;overflow-y:auto;">
+    <div id="ep_kpis" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;"></div>
+    <div id="ep_warnings" style="display:none;margin-bottom:14px;padding:10px 12px;border-radius:9px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12.5px;"></div>
+    <div id="ep_errors_wrap" style="display:none;margin-bottom:16px;">
+      <div style="font-size:12.5px;font-weight:700;color:#991b1b;margin-bottom:6px;">Errors Found (Fix in Excel before provisioning)</div>
+      <div class="table-wrap" style="border:1px solid #fecaca;border-radius:9px;">
+        <table>
+          <thead><tr><th>Row</th><th>Emp Code</th><th>Field</th><th>Error Details</th></tr></thead>
+          <tbody id="ep_errors_body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="ep_settings_wrap" style="margin-bottom:16px;">
+      <div style="font-size:12.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">Detected Settings, Shifts &amp; Holidays</div>
+      <div id="ep_settings_grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;font-size:12.5px;"></div>
+    </div>
+    <div id="ep_valid_wrap">
+      <div style="font-size:12.5px;font-weight:700;color:#065f46;margin-bottom:6px;">Valid Employees Ready to Onboard</div>
+      <div class="table-wrap" style="border:1px solid var(--line);border-radius:9px;max-height:240px;overflow-y:auto;">
+        <table>
+          <thead><tr><th>Row</th><th>Code</th><th>Name</th><th>Email</th><th>Department</th><th>Designation</th><th>Gross</th><th>Role</th><th>Shift</th><th>Manager</th></tr></thead>
+          <tbody id="ep_valid_body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div style="padding:14px 22px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px;background:#faf9f9;">
+    <button type="button" class="btn btn-ghost btn-sm" onclick="clearExcelSelection()">Clear File &amp; Fix Excel</button>
+    <button type="button" id="ep_use_btn" class="btn btn-sm" onclick="document.getElementById('excelPreviewDialog').close()">Use This Sheet</button>
+  </div>
+</dialog>
+
+<!-- Complete Provisioning Preview Dialog -->
+<dialog id="provisionPreviewDialog" style="max-width:740px;width:94vw;padding:0;border:none;border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.28);">
+  <div style="padding:18px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;background:#faf9f9;">
+    <div>
+      <h3 style="margin:0;font-size:16.5px;">Complete Organization Setup Preview</h3>
+      <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">Review all details carefully before creating the isolated database &amp; onboarding employees.</div>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('provisionPreviewDialog').close()">Back to Edit</button>
+  </div>
+  <div id="pp_body" style="padding:18px 22px;max-height:70vh;overflow-y:auto;display:grid;gap:14px;"></div>
+  <div style="padding:14px 22px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px;background:#faf9f9;">
+    <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('provisionPreviewDialog').close()">Back to Edit</button>
+    <button type="button" id="pp_confirm_btn" class="btn btn-sm" onclick="submitProvisionForm()">Confirm &amp; Create Isolated Tenant</button>
+  </div>
+</dialog>
+
 <script>
+  let _logoDataUrl = '';
+  let _excelAnalysis = null;
+
+  function _escHtml(s) {
+    return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
   function previewProvisionLogo(input) {
     const wrap = document.getElementById('p_logo_preview_wrap');
     const img = document.getElementById('p_logo_preview');
     const lbl = document.getElementById('p_logo_name');
     const file = input.files && input.files[0];
-    if (!file) { wrap.style.display = 'none'; return; }
+    if (!file) { wrap.style.display = 'none'; _logoDataUrl = ''; return; }
     if (file.size > 2 * 1024 * 1024) {
       window.showToast && window.showToast('Logo must be 2 MB or smaller.', 'error');
-      input.value = '';
-      wrap.style.display = 'none';
+      input.value = ''; wrap.style.display = 'none'; _logoDataUrl = '';
       return;
     }
     const reader = new FileReader();
     reader.onload = function(e) {
-      img.src = e.target.result;
+      _logoDataUrl = e.target.result;
+      img.src = _logoDataUrl;
       lbl.textContent = file.name + ' (' + Math.round(file.size / 1024) + ' KB)';
       wrap.style.display = 'flex';
     };
     reader.readAsDataURL(file);
   }
-  function validateExcelFileInput(input) {
+
+  function clearExcelSelection() {
+    document.getElementById('p_excel').value = '';
+    _excelAnalysis = null;
+    const bar = document.getElementById('excelStatusBar');
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    document.getElementById('excelPreviewDialog').close();
+    window.showToast && window.showToast('Excel file cleared. Upload corrected .xlsx when ready.', 'info');
+  }
+
+  async function analyzeOnboardingExcel() {
+    const input = document.getElementById('p_excel');
+    const bar = document.getElementById('excelStatusBar');
     const file = input.files && input.files[0];
-    if (!file) return true;
+    if (!file) { _excelAnalysis = null; bar.style.display = 'none'; return; }
     if (!file.name.toLowerCase().endsWith('.xlsx')) {
       window.showToast && window.showToast('Please select a valid .xlsx Excel file.', 'error');
-      input.value = '';
-      return false;
+      input.value = ''; _excelAnalysis = null; bar.style.display = 'none';
+      return;
     }
     if (file.size > 5 * 1024 * 1024) {
       window.showToast && window.showToast('Excel file exceeds 5 MB limit.', 'error');
-      input.value = '';
-      return false;
+      input.value = ''; _excelAnalysis = null; bar.style.display = 'none';
+      return;
     }
-    window.showToast && window.showToast('Excel attached: ' + file.name, 'info');
-    return true;
+
+    bar.style.display = 'flex';
+    bar.style.background = '#eff6ff';
+    bar.style.border = '1px solid #bfdbfe';
+    bar.style.color = '#1e40af';
+    bar.innerHTML = '<span>Analyzing Excel sheet...</span>';
+
+    const fd = new FormData();
+    fd.append('_csrf', document.querySelector('#provisionForm input[name="_csrf"]').value);
+    fd.append('plan_id', document.getElementById('p_plan').value || '0');
+    fd.append('skip_sample_rows', document.getElementById('p_skip_samples').checked ? '1' : '0');
+    fd.append('onboarding_excel', file);
+
+    try {
+      const resp = await fetch('/tenants/onboarding-preview', { method: 'POST', body: fd });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        _excelAnalysis = { error_rows: [{ row_num: 0, emp_code: '-', field: 'file', message: data.error || 'Failed to parse Excel.' }], valid_rows: [], warnings: [], settings: {}, shifts: [], holidays: [], quota: {} };
+        window.showToast && window.showToast(data.error || 'Excel validation failed.', 'error');
+      } else {
+        _excelAnalysis = data;
+      }
+      renderExcelDialog(_excelAnalysis, file.name);
+      document.getElementById('excelPreviewDialog').showModal();
+    } catch (err) {
+      window.showToast && window.showToast('Network error analyzing Excel file.', 'error');
+      bar.style.display = 'none';
+    }
   }
-  window.buildProvisionSummary = function(form) {
-    const org = (form.org_name.value || '').trim();
-    const slug = (form.slug.value || '').trim().toLowerCase();
-    const planSel = form.plan_id;
-    const planName = planSel.options[planSel.selectedIndex] ? planSel.options[planSel.selectedIndex].text : '';
-    const status = form.tenant_status.value;
-    const logoFile = form.org_logo && form.org_logo.files && form.org_logo.files[0];
-    const excelFile = form.onboarding_excel && form.onboarding_excel.files && form.onboarding_excel.files[0];
-    if (excelFile && !validateExcelFileInput(form.onboarding_excel)) return false;
-    return [
-      'Organization: ' + org + ' (' + slug + ')',
-      'Plan & Status: ' + planName + ' · ' + status,
-      'Admin Email: ' + (form.admin_email.value || '').trim(),
-      'Logo Attached: ' + (logoFile ? logoFile.name : 'None'),
-      'Onboarding Excel: ' + (excelFile ? excelFile.name : 'None (empty org)'),
-      '',
-      'Proceed to create isolated database and run onboarding?'
-    ].join('\n');
-  };
+
+  function renderExcelDialog(data, filename) {
+    const errCount = (data.error_rows || []).length;
+    const validCount = (data.valid_rows || []).length;
+    const skipCount = data.skipped_samples || 0;
+    const q = data.quota || {};
+
+    document.getElementById('ep_subtitle').textContent = filename + ' · Single sheet HRMS_Setup';
+    document.getElementById('ep_kpis').innerHTML = [
+      '<span style="padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;">Valid Employees: ' + validCount + '</span>',
+      '<span style="padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;background:' + (errCount ? '#fef2f2;color:#991b1b;border:1px solid #fecaca' : '#f3f4f6;color:#374151;border:1px solid #e5e7eb') + ';">Errors: ' + errCount + '</span>',
+      '<span style="padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;background:#f3f4f6;color:#4b5563;border:1px solid #e5e7eb;">Skipped Samples: ' + skipCount + '</span>',
+      '<span style="padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;">Settings: ' + Object.keys(data.settings || {}).length + ' · Shifts: ' + (data.shifts || []).length + ' · Holidays: ' + (data.holidays || []).length + '</span>',
+      (q.max_employees ? '<span style="padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;background:' + (q.within_quota ? '#ecfdf5;color:#065f46;border:1px solid #a7f3d0' : '#fef2f2;color:#991b1b;border:1px solid #fecaca') + ';">Quota: ' + q.incoming_active + ' / ' + q.max_employees + ' (' + _escHtml(q.plan_name) + ')</span>' : '')
+    ].join('');
+
+    const warnEl = document.getElementById('ep_warnings');
+    if (data.warnings && data.warnings.length) {
+      warnEl.style.display = 'block';
+      warnEl.innerHTML = data.warnings.map(w => '<div>• ' + _escHtml(w) + '</div>').join('');
+    } else {
+      warnEl.style.display = 'none';
+    }
+
+    const errWrap = document.getElementById('ep_errors_wrap');
+    const errBody = document.getElementById('ep_errors_body');
+    if (errCount) {
+      errWrap.style.display = 'block';
+      errBody.innerHTML = data.error_rows.map(er =>
+        '<tr><td>' + (er.row_num || '-') + '</td><td><code>' + _escHtml(er.emp_code) + '</code></td><td><code>' + _escHtml(er.field) + '</code></td><td style="color:#991b1b;font-weight:600;">' + _escHtml(er.message) + '</td></tr>'
+      ).join('');
+    } else {
+      errWrap.style.display = 'none';
+    }
+
+    const sGrid = document.getElementById('ep_settings_grid');
+    const s = data.settings || {};
+    const keysToShow = ['currency_symbol', 'week_off_days', 'shift_start', 'shift_end', 'late_grace_minutes', 'late_policy_mode', 'pl_annual_quota', 'sl_annual_quota', 'cl_annual_quota'];
+    sGrid.innerHTML = keysToShow.filter(k => s[k] !== undefined && s[k] !== '').map(k =>
+      '<div style="padding:6px 9px;background:#faf9f9;border:1px solid var(--line);border-radius:7px;"><span style="color:var(--muted);">' + _escHtml(k) + ':</span> <strong>' + _escHtml(s[k]) + '</strong></div>'
+    ).join('') || '<div style="color:var(--muted);">Default settings will be used.</div>';
+
+    const vBody = document.getElementById('ep_valid_body');
+    vBody.innerHTML = validCount ? data.valid_rows.map(vr =>
+      '<tr><td>' + vr.row_num + '</td><td><code>' + _escHtml(vr.emp_code) + '</code></td><td><strong>' + _escHtml(vr.name) + '</strong></td><td>' + _escHtml(vr.email) + '</td><td>' + _escHtml(vr.department) + '</td><td>' + _escHtml(vr.designation) + '</td><td>' + vr.monthly_gross + '</td><td>' + _escHtml(vr.portal_role) + '</td><td>' + _escHtml(vr.shift_name) + '</td><td>' + _escHtml(vr.manager_code) + '</td></tr>'
+    ).join('') : '<tr><td colspan="10" class="empty-row">No employee rows to onboard (settings-only import).</td></tr>';
+
+    const useBtn = document.getElementById('ep_use_btn');
+    useBtn.disabled = errCount > 0;
+    useBtn.textContent = errCount > 0 ? 'Fix Errors to Continue' : 'Use This Sheet (' + validCount + ' Employees)';
+
+    const bar = document.getElementById('excelStatusBar');
+    bar.style.display = 'flex';
+    if (errCount > 0) {
+      bar.style.background = '#fef2f2'; bar.style.border = '1px solid #fecaca'; bar.style.color = '#991b1b';
+      bar.innerHTML = '<span><strong>' + errCount + ' error(s) found</strong> in ' + _escHtml(filename) + ' (' + validCount + ' valid rows).</span><button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById(\'excelPreviewDialog\').showModal()">View Errors</button>';
+    } else {
+      bar.style.background = '#ecfdf5'; bar.style.border = '1px solid #a7f3d0'; bar.style.color = '#065f46';
+      bar.innerHTML = '<span><strong>Ready:</strong> ' + validCount + ' valid employee(s), ' + Object.keys(s).length + ' settings, ' + (data.holidays || []).length + ' holidays parsed.</span><button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById(\'excelPreviewDialog\').showModal()">View Details</button>';
+    }
+  }
+
+  function openProvisionPreview() {
+    const form = document.getElementById('provisionForm');
+    if (!form.reportValidity()) {
+      window.showToast && window.showToast('Please fill all mandatory (*) fields correctly.', 'error');
+      return;
+    }
+    if (_excelAnalysis && (_excelAnalysis.error_rows || []).length > 0) {
+      window.showToast && window.showToast('Please fix or clear the Excel errors before creating the tenant.', 'error');
+      document.getElementById('excelPreviewDialog').showModal();
+      return;
+    }
+
+    const org = document.getElementById('p_org').value.trim();
+    const slug = document.getElementById('p_slug').value.trim().toLowerCase();
+    const planSel = document.getElementById('p_plan');
+    const planText = planSel.options[planSel.selectedIndex] ? planSel.options[planSel.selectedIndex].text : '';
+    const status = document.getElementById('p_status').value;
+    const aname = document.getElementById('p_aname').value.trim();
+    const aemail = document.getElementById('p_aemail').value.trim();
+    const apass = document.getElementById('p_apass').value;
+    const tagline = document.getElementById('p_tagline').value.trim() || 'People & Attendance Portal';
+    const curr = document.getElementById('p_curr').value;
+    const woSel = document.getElementById('p_wo');
+    const woText = woSel.options[woSel.selectedIndex] ? woSel.options[woSel.selectedIndex].text : '';
+    const sStart = document.getElementById('p_sstart').value.trim();
+    const sEnd = document.getElementById('p_send').value.trim();
+    const grace = document.getElementById('p_grace').value.trim();
+    const logoFile = document.getElementById('p_logo').files[0];
+    const excelFile = document.getElementById('p_excel').files[0];
+
+    const empListHtml = (_excelAnalysis && _excelAnalysis.valid_rows && _excelAnalysis.valid_rows.length)
+      ? '<div style="margin-top:8px;max-height:140px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;">' +
+        _excelAnalysis.valid_rows.map(r => '<div><code>' + _escHtml(r.emp_code) + '</code> — <strong>' + _escHtml(r.name) + '</strong> (' + _escHtml(r.department) + ', ' + _escHtml(r.portal_role) + ')</div>').join('') +
+        '</div>'
+      : '';
+
+    document.getElementById('pp_body').innerHTML =
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">' +
+        '<div style="padding:12px;border:1px solid var(--line);border-radius:10px;background:#faf9f9;">' +
+          '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px;">Organization &amp; Domain</div>' +
+          '<div><strong>' + _escHtml(org) + '</strong></div>' +
+          '<div style="font-size:12.5px;color:var(--muted);margin-top:2px;"><code>' + _escHtml(slug) + '.hrms.fakhriitservices.com</code></div>' +
+          '<div style="font-size:12.5px;margin-top:6px;">Plan: <strong>' + _escHtml(planText) + '</strong> · Status: <span class="badge ' + _escHtml(status) + '">' + _escHtml(status) + '</span></div>' +
+        '</div>' +
+        '<div style="padding:12px;border:1px solid var(--line);border-radius:10px;background:#faf9f9;">' +
+          '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px;">Company Admin</div>' +
+          '<div><strong>' + _escHtml(aname) + '</strong></div>' +
+          '<div style="font-size:12.5px;margin-top:2px;">' + _escHtml(aemail) + '</div>' +
+          '<div style="font-size:12px;color:var(--muted);margin-top:6px;">Password: ' + (apass ? 'Custom password set' : 'Auto-generated (shown once)') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">' +
+        '<div style="padding:12px;border:1px solid var(--line);border-radius:10px;">' +
+          '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px;">Branding &amp; Logo</div>' +
+          (_logoDataUrl ? '<img src="' + _logoDataUrl + '" style="height:40px;max-width:140px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:3px;margin-bottom:6px;" />' : '<div style="font-size:12.5px;color:var(--muted);">No logo uploaded</div>') +
+          '<div style="font-size:12.5px;">Tagline: <strong>' + _escHtml(tagline) + '</strong></div>' +
+        '</div>' +
+        '<div style="padding:12px;border:1px solid var(--line);border-radius:10px;">' +
+          '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px;">HRMS &amp; Shift Configuration</div>' +
+          '<div style="font-size:12.5px;">Currency: <strong>' + _escHtml(curr) + '</strong> · Week Off: <strong>' + _escHtml(woText) + '</strong></div>' +
+          '<div style="font-size:12.5px;margin-top:4px;">Shift: <strong>' + _escHtml(sStart) + ' – ' + _escHtml(sEnd) + '</strong> · Grace: <strong>' + _escHtml(grace) + ' min</strong></div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="padding:12px;border:1px solid var(--line);border-radius:10px;background:#fffafa;">' +
+        '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px;">Bulk Onboarding Excel</div>' +
+        (excelFile
+          ? '<div style="font-size:13px;">File: <strong>' + _escHtml(excelFile.name) + '</strong> · Employees to onboard: <strong>' + ((_excelAnalysis && _excelAnalysis.valid_rows) ? _excelAnalysis.valid_rows.length : 0) + '</strong></div>' + empListHtml
+          : '<div style="font-size:12.5px;color:var(--muted);">No Excel uploaded (organization will be provisioned with form settings only).</div>') +
+      '</div>';
+
+    document.getElementById('provisionPreviewDialog').showModal();
+  }
+
+  function submitProvisionForm() {
+    const btn = document.getElementById('pp_confirm_btn');
+    btn.disabled = true;
+    btn.textContent = 'Provisioning & Onboarding...';
+    document.getElementById('provisionForm').submit();
+  }
 </script>
 
 <div class="card">

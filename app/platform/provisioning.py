@@ -186,9 +186,8 @@ def _apply_onboarding_to_storage(
                     pan, aadhaar_last4, uan, esic_ip, address, emergency_contact,
                     self_punch_mode, remote_work_enabled,
                     custom_pl_accrual, custom_sl_quota, custom_cl_quota,
-                    retention_enabled, retention_percent, retention_months,
                     notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     emp["code"],
@@ -219,9 +218,6 @@ def _apply_onboarding_to_storage(
                     emp.get("custom_pl_accrual"),
                     emp.get("custom_sl_quota"),
                     emp.get("custom_cl_quota"),
-                    emp["retention_enabled"],
-                    emp["retention_percent"],
-                    emp["retention_months"],
                     emp["notes"],
                     now,
                     now,

@@ -5,7 +5,7 @@ of Fakhri HRMS in ONE single worksheet (``HRMS_Setup``):
 - Section A: Step-by-step Setup Guide
 - Section B: Complete Organization, Attendance, Late Policy, Leave, Payroll & Shift Settings
 - Section C: Complete 32-column Employee Master Table (Identity, Hierarchy, Bank, Statutory,
-  Retention, Custom Quotas/Shift, Portal Access) with native Excel dropdowns
+  Custom Quotas, Portal Access) with native Excel dropdowns (retention columns excluded)
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ WEEK_OFF_MAP = {
 # Section B: Exact production app_settings keys + onboarding helpers (key, default, dropdown, description)
 SETTINGS_SPEC: list[tuple[str, str, str | None, str]] = [
     ("org_name", "", None, "Official legal company name (blank = use Provision Form Company Name)"),
+    ("org_tagline", "People & Attendance Portal", None, "Subtitle shown on login & header"),
     ("currency_symbol", "₹", "₹,$,€,£,AED", "Currency symbol used across payroll & payslips"),
     ("hr_whatsapp_phone", "", None, "HR contact WhatsApp number (10 digits or E.164)"),
     ("week_off_days", "sun", "sun,sat+sun,fri,none", "Weekly off days (sun -> 6, sat+sun -> 5,6)"),
@@ -104,12 +105,12 @@ SETTINGS_SPEC: list[tuple[str, str, str | None, str]] = [
 SETTINGS_ROW_START = 9
 SETTINGS_KEYS = frozenset(item[0] for item in SETTINGS_SPEC)
 
-EMP_SECTION_ROW = SETTINGS_ROW_START + len(SETTINGS_SPEC) + 1  # Row 48
-EMP_HEADER_ROW = EMP_SECTION_ROW + 1                            # Row 49
-EMP_DATA_START_ROW = EMP_HEADER_ROW + 1                         # Row 50
+EMP_SECTION_ROW = SETTINGS_ROW_START + len(SETTINGS_SPEC) + 1  # Row 49
+EMP_HEADER_ROW = EMP_SECTION_ROW + 1                            # Row 50
+EMP_DATA_START_ROW = EMP_HEADER_ROW + 1                         # Row 51
 EMP_MAX_VALIDATION_ROW = 550
 
-# Section C: Complete production employees columns (key, label, width, dropdown, allow_custom)
+# Section C: Complete 32-column Employee Master (retention columns removed)
 EMPLOYEE_COLS: list[tuple[str, str, int, str | None, bool]] = [
     ("emp_code", "emp_code *", 14, None, True),
     ("full_name", "full_name *", 22, None, True),
@@ -146,9 +147,6 @@ EMPLOYEE_COLS: list[tuple[str, str, int, str | None, bool]] = [
     ("custom_pl_accrual", "custom_pl_accrual", 17, None, True),
     ("custom_sl_quota", "custom_sl_quota", 16, None, True),
     ("custom_cl_quota", "custom_cl_quota", 16, None, True),
-    ("retention_enabled", "retention_enabled", 17, "no,yes", False),
-    ("retention_percent", "retention_percent", 17, None, True),
-    ("retention_months", "retention_months", 17, None, True),
     ("create_portal_login", "create_portal_login", 19, "yes,no", False),
     ("portal_role", "portal_role", 14, "employee,staff,hr,admin", False),
     ("notes", "notes", 26, None, True),
@@ -185,9 +183,6 @@ SAMPLE_EMPLOYEES: list[dict[str, str]] = [
         "custom_pl_accrual": "",
         "custom_sl_quota": "",
         "custom_cl_quota": "",
-        "retention_enabled": "no",
-        "retention_percent": "20",
-        "retention_months": "3",
         "create_portal_login": "yes",
         "portal_role": "staff",
         "notes": "Sample row - replace or remove before upload",
@@ -222,9 +217,6 @@ SAMPLE_EMPLOYEES: list[dict[str, str]] = [
         "custom_pl_accrual": "",
         "custom_sl_quota": "",
         "custom_cl_quota": "",
-        "retention_enabled": "no",
-        "retention_percent": "20",
-        "retention_months": "3",
         "create_portal_login": "yes",
         "portal_role": "employee",
         "notes": "Sample row - replace or remove before upload",
@@ -239,6 +231,14 @@ class OnboardingPayload:
     holidays: list[tuple[str, str]] = field(default_factory=list)
     employees: list[dict[str, Any]] = field(default_factory=list)
     skipped_samples: int = 0
+
+
+@dataclass
+class OnboardingAnalysis:
+    payload: OnboardingPayload
+    valid_rows: list[dict[str, Any]] = field(default_factory=list)
+    error_rows: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def _col_letter(idx_1based: int) -> str:
@@ -281,7 +281,7 @@ def build_onboarding_template_xlsx() -> bytes:
         "1. Single-Sheet Setup: Fill ALL Organization Settings (Section B) and Employee Records (Section C) in this single sheet (HRMS_Setup).",
         "2. Settings & Shifts: Use cell dropdowns in Column B. Define multiple shifts in 'shifts_spec' and holidays in 'holidays_csv'.",
         "3. Employees: * emp_code & full_name are required. Dates must be YYYY-MM-DD. Link reporting managers via 'manager_code' & shifts via 'shift_name'.",
-        "4. Banking & Statutory: Bank account, IFSC, PAN, Aadhaar last 4, UAN, ESIC IP & Retention rules are ready for payroll from Day 1.",
+        "4. Banking & Statutory: Bank account, IFSC, PAN, Aadhaar last 4, UAN, ESIC IP & custom leave quotas are ready for payroll from Day 1.",
         "5. Sample Rows (EMP001, EMP002): Replace or delete before uploading (or keep 'Skip untouched sample rows' checked in Platform Portal).",
     ]
     for i, line in enumerate(guide_lines, start=2):
@@ -309,7 +309,8 @@ def build_onboarding_template_xlsx() -> bytes:
         )
         if dropdown:
             validations.append(
-                f'<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" sqref="B{r}">'
+                f'<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" '
+                f'promptTitle="Select Option" prompt="{_xml_esc(desc)}" sqref="B{r}">'
                 f'<formula1>"{_xml_esc(dropdown)}"</formula1></dataValidation>'
             )
 
@@ -375,6 +376,7 @@ def build_onboarding_template_xlsx() -> bytes:
         "</worksheet>"
     )
 
+    # Note: fills count="8" matches the exact 8 <fill> children below
     styles_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="5">
@@ -384,7 +386,7 @@ def build_onboarding_template_xlsx() -> bytes:
     <font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>
     <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF111827"/></font>
   </fonts>
-  <fills count="7">
+  <fills count="8">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF870808"/></patternFill></fill>
@@ -583,14 +585,15 @@ def _opt_float(raw: str, field_label: str, row_num: int) -> float | None:
         raise ValueError(f"Row {row_num}: {field_label} must be a non-negative number.") from exc
 
 
-def parse_and_validate_onboarding_xlsx(
+def analyze_onboarding_xlsx(
     raw_bytes: bytes,
     *,
     skip_samples: bool = True,
-) -> OnboardingPayload:
-    """Parse and strictly validate the production-aligned ``HRMS_Setup`` .xlsx file."""
+) -> OnboardingAnalysis:
+    """Parse entire sheet, collecting all valid rows, row-level errors, and warnings."""
     rows = _extract_sheet_rows(raw_bytes)
     payload = OnboardingPayload()
+    analysis = OnboardingAnalysis(payload=payload)
 
     emp_header_row_idx: int | None = None
     for r_idx in sorted(rows.keys()):
@@ -608,7 +611,9 @@ def parse_and_validate_onboarding_xlsx(
 
     for t_key in ("shift_start", "shift_end"):
         if payload.settings.get(t_key) and not _TIME_RE.match(payload.settings[t_key]):
-            raise ValueError(f"Setting '{t_key}' must be 24-hour HH:MM (e.g. 10:00).")
+            analysis.error_rows.append(
+                {"row_num": 0, "emp_code": "-", "field": t_key, "message": f"Setting '{t_key}' must be 24-hour HH:MM."}
+            )
 
     for int_key in (
         "late_grace_minutes",
@@ -627,8 +632,10 @@ def parse_and_validate_onboarding_xlsx(
                 if v < 0:
                     raise ValueError()
                 payload.settings[int_key] = str(v)
-            except ValueError as exc:
-                raise ValueError(f"Setting '{int_key}' must be a valid non-negative integer.") from exc
+            except ValueError:
+                analysis.error_rows.append(
+                    {"row_num": 0, "emp_code": "-", "field": int_key, "message": f"Setting '{int_key}' must be a valid non-negative integer."}
+                )
 
     for flt_key in (
         "pl_accrual_per_month",
@@ -644,8 +651,10 @@ def parse_and_validate_onboarding_xlsx(
                 if v < 0:
                     raise ValueError()
                 payload.settings[flt_key] = str(v)
-            except ValueError as exc:
-                raise ValueError(f"Setting '{flt_key}' must be a valid non-negative number.") from exc
+            except ValueError:
+                analysis.error_rows.append(
+                    {"row_num": 0, "emp_code": "-", "field": flt_key, "message": f"Setting '{flt_key}' must be a valid non-negative number."}
+                )
 
     shifts_raw = payload.settings.pop("shifts_spec", "")
     if shifts_raw:
@@ -654,19 +663,19 @@ def parse_and_validate_onboarding_xlsx(
             if not item:
                 continue
             parts = [p.strip() for p in item.split("|")]
-            if len(parts) < 3:
-                raise ValueError(f"Shift '{item}' must be Name|HH:MM|HH:MM[|Grace|HalfDay|default].")
-            s_name, s_start, s_end = parts[0], parts[1], parts[2]
-            if not s_name or not _TIME_RE.match(s_start) or not _TIME_RE.match(s_end):
-                raise ValueError(f"Shift '{item}' has invalid name or HH:MM times.")
+            if len(parts) < 3 or not parts[0] or not _TIME_RE.match(parts[1]) or not _TIME_RE.match(parts[2]):
+                analysis.error_rows.append(
+                    {"row_num": 0, "emp_code": "-", "field": "shifts_spec", "message": f"Shift '{item}' must be Name|HH:MM|HH:MM[|Grace|HalfDay|default]."}
+                )
+                continue
             grace = int(parts[3]) if len(parts) > 3 and parts[3] else int(payload.settings.get("late_grace_minutes") or 15)
             half_d = int(parts[4]) if len(parts) > 4 and parts[4] else int(payload.settings.get("half_day_min_minutes") or 240)
             is_def = 1 if (len(parts) > 5 and parts[5].lower() == "default") else 0
             payload.shifts.append(
                 {
-                    "name": s_name,
-                    "start_time": s_start,
-                    "end_time": s_end,
+                    "name": parts[0],
+                    "start_time": parts[1],
+                    "end_time": parts[2],
                     "grace_minutes": grace,
                     "half_day_minutes": half_d,
                     "is_default": is_def,
@@ -680,16 +689,26 @@ def parse_and_validate_onboarding_xlsx(
             if not item:
                 continue
             if ":" not in item:
-                raise ValueError(f"Holiday '{item}' must be in YYYY-MM-DD:Holiday Name format.")
+                analysis.error_rows.append(
+                    {"row_num": 0, "emp_code": "-", "field": "holidays_csv", "message": f"Holiday '{item}' must be YYYY-MM-DD:Holiday Name."}
+                )
+                continue
             d_part, h_name = item.split(":", 1)
-            norm_day = _normalize_date(d_part, "holidays_csv", 46)
+            try:
+                norm_day = _normalize_date(d_part, "holidays_csv", 47)
+            except ValueError as exc:
+                analysis.error_rows.append({"row_num": 0, "emp_code": "-", "field": "holidays_csv", "message": str(exc)})
+                continue
             clean_name = h_name.strip()
             if not clean_name:
-                raise ValueError(f"Holiday name missing for date '{norm_day}'.")
+                analysis.error_rows.append(
+                    {"row_num": 0, "emp_code": "-", "field": "holidays_csv", "message": f"Holiday name missing for '{norm_day}'."}
+                )
+                continue
             payload.holidays.append((norm_day, clean_name))
 
     if emp_header_row_idx is None:
-        return payload
+        return analysis
 
     hdr_row = rows[emp_header_row_idx]
     col_map: dict[str, int] = {}
@@ -698,7 +717,10 @@ def parse_and_validate_onboarding_xlsx(
         if clean_hdr:
             col_map[clean_hdr] = ci
     if "emp_code" not in col_map or "full_name" not in col_map:
-        raise ValueError("Employee table must contain 'emp_code' and 'full_name' columns.")
+        analysis.error_rows.append(
+            {"row_num": emp_header_row_idx, "emp_code": "-", "field": "header", "message": "Employee table must contain 'emp_code' and 'full_name' columns."}
+        )
+        return analysis
 
     seen_codes: set[str] = set()
     seen_emails: set[str] = set()
@@ -721,88 +743,141 @@ def parse_and_validate_onboarding_xlsx(
             payload.skipped_samples += 1
             continue
 
+        row_err = False
         if not code:
-            raise ValueError(f"Row {r_idx}: emp_code is required.")
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": "-", "field": "emp_code", "message": "emp_code is required."})
+            row_err = True
+        elif code.lower() in seen_codes:
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": code, "field": "emp_code", "message": f"Duplicate emp_code '{code}'."})
+            row_err = True
+        else:
+            seen_codes.add(code.lower())
+
         if not name:
-            raise ValueError(f"Row {r_idx}: full_name is required.")
-        if code.lower() in seen_codes:
-            raise ValueError(f"Row {r_idx}: duplicate emp_code '{code}' in Excel.")
-        seen_codes.add(code.lower())
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "full_name", "message": "full_name is required."})
+            row_err = True
 
         if email:
             if not _EMAIL_RE.match(email):
-                raise ValueError(f"Row {r_idx}: invalid email '{email}'.")
-            if email in seen_emails:
-                raise ValueError(f"Row {r_idx}: duplicate email '{email}' in Excel.")
-            seen_emails.add(email)
+                analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "email", "message": f"Invalid email '{email}'."})
+                row_err = True
+            elif email in seen_emails:
+                analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "email", "message": f"Duplicate email '{email}'."})
+                row_err = True
+            else:
+                seen_emails.add(email)
 
         emp_type = (_get("employment_type", "full_time") or "full_time").lower()
         if emp_type not in ("full_time", "part_time", "contract", "intern"):
-            raise ValueError(f"Row {r_idx}: invalid employment_type '{emp_type}'.")
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "employment_type", "message": f"Invalid employment_type '{emp_type}'."})
+            row_err = True
 
         status = (_get("status", "active") or "active").lower()
         if status not in ("active", "inactive"):
-            raise ValueError(f"Row {r_idx}: invalid status '{status}' (use active or inactive).")
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "status", "message": f"Invalid status '{status}'."})
+            row_err = True
 
         self_punch = (_get("self_punch_mode", "inherit") or "inherit").lower()
         if self_punch not in ("inherit", "disabled", "enabled", "field_only"):
-            raise ValueError(f"Row {r_idx}: invalid self_punch_mode '{self_punch}'.")
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "self_punch_mode", "message": f"Invalid self_punch_mode '{self_punch}'."})
+            row_err = True
 
         portal_role = (_get("portal_role", "employee") or "employee").lower()
         if portal_role == "manager":
             portal_role = "staff"
         if portal_role not in ("employee", "staff", "hr", "admin"):
-            raise ValueError(f"Row {r_idx}: invalid portal_role '{portal_role}'.")
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "portal_role", "message": f"Invalid portal_role '{portal_role}'."})
+            row_err = True
 
-        monthly_gross = _opt_float(_get("monthly_gross", "0") or "0", "monthly_gross", r_idx) or 0.0
-        ret_enabled = 1 if _parse_bool_flag(_get("retention_enabled", "no"), False) else 0
-        remote_enabled = 1 if _parse_bool_flag(_get("remote_work_enabled", "no"), False) else 0
-        create_login = _parse_bool_flag(_get("create_portal_login", "yes"), True)
-
-        ret_pct = _opt_float(_get("retention_percent", "20") or "20", "retention_percent", r_idx) or 20.0
         try:
-            ret_months = int(float(_get("retention_months", "3") or 3))
+            monthly_gross = _opt_float(_get("monthly_gross", "0") or "0", "monthly_gross", r_idx) or 0.0
+            remote_enabled = 1 if _parse_bool_flag(_get("remote_work_enabled", "no"), False) else 0
+            create_login = _parse_bool_flag(_get("create_portal_login", "yes"), True)
+            joined_on = _normalize_date(_get("joined_on"), "joined_on", r_idx) or None
+            dob = _normalize_date(_get("date_of_birth"), "date_of_birth", r_idx) or None
+            anniv = _normalize_date(_get("anniversary"), "anniversary", r_idx) or None
+            cpl = _opt_float(_get("custom_pl_accrual"), "custom_pl_accrual", r_idx)
+            csl = _opt_float(_get("custom_sl_quota"), "custom_sl_quota", r_idx)
+            ccl = _opt_float(_get("custom_cl_quota"), "custom_cl_quota", r_idx)
         except ValueError as exc:
-            raise ValueError(f"Row {r_idx}: invalid retention_months.") from exc
+            analysis.error_rows.append({"row_num": r_idx, "emp_code": code or "-", "field": "data", "message": str(exc)})
+            row_err = True
 
-        payload.employees.append(
+        if row_err:
+            continue
+
+        emp_dict = {
+            "code": code,
+            "name": name,
+            "email": email or None,
+            "phone": _get("phone") or None,
+            "department": _get("department") or None,
+            "designation": _get("designation") or None,
+            "employment_type": emp_type,
+            "status": status,
+            "joined_on": joined_on,
+            "date_of_birth": dob,
+            "anniversary": anniv,
+            "shift_name": _get("shift_name") or None,
+            "manager_code": _get("manager_code") or None,
+            "monthly_gross": monthly_gross,
+            "bank_name": _get("bank_name") or None,
+            "account_holder": _get("account_holder") or None,
+            "account_number": _get("account_number") or None,
+            "ifsc": _get("ifsc").upper() or None,
+            "pan": _get("pan").upper() or None,
+            "aadhaar_last4": _get("aadhaar_last4") or None,
+            "uan": _get("uan") or None,
+            "esic_ip": _get("esic_ip") or None,
+            "address": _get("address") or None,
+            "emergency_contact": _get("emergency_contact") or None,
+            "self_punch_mode": self_punch,
+            "remote_work_enabled": remote_enabled,
+            "custom_pl_accrual": cpl,
+            "custom_sl_quota": csl,
+            "custom_cl_quota": ccl,
+            "create_portal_login": create_login,
+            "portal_role": portal_role,
+            "notes": _get("notes") or None,
+        }
+        payload.employees.append(emp_dict)
+        analysis.valid_rows.append(
             {
-                "code": code,
+                "row_num": r_idx,
+                "emp_code": code,
                 "name": name,
-                "email": email or None,
-                "phone": _get("phone") or None,
-                "department": _get("department") or None,
-                "designation": _get("designation") or None,
-                "employment_type": emp_type,
-                "status": status,
-                "joined_on": _normalize_date(_get("joined_on"), "joined_on", r_idx) or None,
-                "date_of_birth": _normalize_date(_get("date_of_birth"), "date_of_birth", r_idx) or None,
-                "anniversary": _normalize_date(_get("anniversary"), "anniversary", r_idx) or None,
-                "shift_name": _get("shift_name") or None,
-                "manager_code": _get("manager_code") or None,
+                "email": email or "-",
+                "department": emp_dict["department"] or "-",
+                "designation": emp_dict["designation"] or "-",
                 "monthly_gross": monthly_gross,
-                "bank_name": _get("bank_name") or None,
-                "account_holder": _get("account_holder") or None,
-                "account_number": _get("account_number") or None,
-                "ifsc": _get("ifsc").upper() or None,
-                "pan": _get("pan").upper() or None,
-                "aadhaar_last4": _get("aadhaar_last4") or None,
-                "uan": _get("uan") or None,
-                "esic_ip": _get("esic_ip") or None,
-                "address": _get("address") or None,
-                "emergency_contact": _get("emergency_contact") or None,
-                "self_punch_mode": self_punch,
-                "remote_work_enabled": remote_enabled,
-                "custom_pl_accrual": _opt_float(_get("custom_pl_accrual"), "custom_pl_accrual", r_idx),
-                "custom_sl_quota": _opt_float(_get("custom_sl_quota"), "custom_sl_quota", r_idx),
-                "custom_cl_quota": _opt_float(_get("custom_cl_quota"), "custom_cl_quota", r_idx),
-                "retention_enabled": ret_enabled,
-                "retention_percent": ret_pct,
-                "retention_months": ret_months,
-                "create_portal_login": create_login,
-                "portal_role": portal_role,
-                "notes": _get("notes") or None,
+                "portal_role": portal_role if create_login else "no login",
+                "shift_name": emp_dict["shift_name"] or "Default",
+                "manager_code": emp_dict["manager_code"] or "-",
             }
         )
 
-    return payload
+    # Cross-check manager_code and shift_name warnings
+    shift_names = {s["name"].strip().lower() for s in payload.shifts}
+    for vr in analysis.valid_rows:
+        if vr["manager_code"] != "-" and vr["manager_code"].lower() not in seen_codes:
+            analysis.warnings.append(f"Row {vr['row_num']} ({vr['emp_code']}): manager_code '{vr['manager_code']}' not found in sheet.")
+        if vr["shift_name"] != "Default" and shift_names and vr["shift_name"].lower() not in shift_names:
+            analysis.warnings.append(f"Row {vr['row_num']} ({vr['emp_code']}): shift_name '{vr['shift_name']}' not defined in shifts_spec.")
+
+    if payload.skipped_samples:
+        analysis.warnings.append(f"{payload.skipped_samples} untouched sample row(s) (EMP001/EMP002) will be skipped.")
+
+    return analysis
+
+
+def parse_and_validate_onboarding_xlsx(
+    raw_bytes: bytes,
+    *,
+    skip_samples: bool = True,
+) -> OnboardingPayload:
+    """Parse and strictly validate the ``HRMS_Setup`` .xlsx file (raises ValueError on errors)."""
+    analysis = analyze_onboarding_xlsx(raw_bytes, skip_samples=skip_samples)
+    if analysis.error_rows:
+        first = analysis.error_rows[0]
+        raise ValueError(first["message"])
+    return analysis.payload

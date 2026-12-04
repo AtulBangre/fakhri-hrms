@@ -301,6 +301,46 @@ def support_login(request: Request, token: str = ""):
     return resp
 
 
+@router.get("/auth/handoff")
+def mobile_handoff_login(request: Request, token: str = ""):
+    """Single-use signed token login handoff from the universal mobile app."""
+    from ..db import utcnow_iso
+    from ..platform.auth import verify_mobile_handoff_token
+
+    settings = get_settings_dep(request)
+    storage = get_storage(request)
+    slug = getattr(request.state, "tenant_slug", None) or ""
+    claims = verify_mobile_handoff_token(settings, token, slug)
+    if claims is None:
+        return RedirectResponse("/login", status_code=303)
+
+    user_row = storage.query_one(
+        "SELECT * FROM users WHERE id = ? AND active = 1",
+        (int(claims["uid"]),),
+    )
+    if user_row is None:
+        return RedirectResponse("/login", status_code=303)
+
+    user_dict = dict(user_row)
+    user_dict["tenant_slug"] = slug
+    session_token, _ = create_session_token(
+        user_dict, settings, lifetime_seconds=settings.hr_session_hours * 3600
+    )
+    storage.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (utcnow_iso(), user_dict["id"]))
+    storage.audit(
+        actor=user_dict["username"],
+        action="MOBILE_HANDOFF_LOGIN",
+        entity="user",
+        entity_id=user_dict["id"],
+        ip=request.client.host if request.client else None,
+    )
+    role = (user_dict.get("role") or "").lower()
+    target = "/kiosk" if role == "kiosk" else ("/me" if role == "employee" else "/dashboard")
+    resp = RedirectResponse(target, status_code=303)
+    set_session_cookie(resp, session_token, settings, max_age=settings.hr_session_hours * 3600)
+    return resp
+
+
 @router.post("/logout")
 def logout(request: Request, csrf: str = Form("", alias="_csrf")):
     session = get_session(request)

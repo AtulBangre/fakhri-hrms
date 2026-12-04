@@ -5,12 +5,18 @@ from __future__ import annotations
 import json
 import threading
 import time
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ..auth import authenticate
+from ..config import Settings
+from ..db import Storage
+from .auth import create_mobile_handoff_token
 from .master_db import MasterStorage
 from .provisioning import validate_slug
 
@@ -20,6 +26,9 @@ ALLOWED_PUBLIC_ORIGINS = frozenset(
         "https://www.hrms.com",
         "https://hrms.fakhriitservices.com",
         "http://localhost:3000",
+        "https://localhost",
+        "http://localhost",
+        "capacitor://localhost",
     }
 )
 
@@ -72,11 +81,18 @@ class TrialSignupPayload(BaseModel):
     plan_slug: str = Field(default="growth", max_length=32)
 
 
+class MobileLoginPayload(BaseModel):
+    identifier: str = Field(..., min_length=2, max_length=120)
+    password: str = Field(..., min_length=1, max_length=200)
+    slug: str | None = Field(default=None, max_length=32)
+
+
 def build_public_router(get_master_fn: Any) -> APIRouter:
     router = APIRouter(prefix="/api/public", tags=["platform-public"])
 
     @router.options("/plans")
     @router.options("/signup-trial")
+    @router.options("/mobile-login")
     def public_options(request: Request) -> Response:
         return Response(status_code=204, headers=_cors_headers(request))
 
@@ -164,6 +180,94 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
                 "message": "Your trial request has been submitted for approval.",
             },
             status_code=201,
+            headers=_cors_headers(request),
+        )
+
+    @router.post("/mobile-login")
+    def mobile_auto_login(request: Request, payload: MobileLoginPayload) -> Response:
+        ip = _client_ip(request)
+        _check_lead_rate_limit(f"mob:{ip}", limit=15, window_sec=600)
+
+        master: MasterStorage = get_master_fn(request)
+        base_settings: Settings = getattr(request.app.state, "settings", None) or Settings()
+        ident = payload.identifier.strip()
+        req_slug = (payload.slug or "").strip().lower() or None
+
+        if req_slug:
+            tenants = master.query(
+                "SELECT * FROM tenants WHERE slug = ? AND status IN ('active', 'trial') AND archived_at IS NULL",
+                (req_slug,),
+            )
+        else:
+            tenants = master.query(
+                "SELECT * FROM tenants WHERE status IN ('active', 'trial') AND archived_at IS NULL ORDER BY is_primary DESC, id ASC"
+            )
+
+        matches: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        pool = getattr(request.app.state, "tenant_pool", None)
+        for t in tenants:
+            t_dict = dict(t)
+            db_path = Path(t_dict["db_path"])
+            if not db_path.is_file():
+                continue
+            if pool is not None:
+                t_storage, _ = pool.get(t_dict)
+                user = authenticate(t_storage, ident, payload.password)
+            else:
+                t_settings = replace(
+                    base_settings,
+                    saas_mode=True,
+                    org_name=t_dict["org_name"],
+                    data_dir=db_path.parent,
+                    db_filename=db_path.name,
+                    face_collection=t_dict["face_collection"],
+                )
+                t_storage = Storage(t_settings)
+                try:
+                    user = authenticate(t_storage, ident, payload.password)
+                finally:
+                    t_storage.close()
+            if user is not None:
+                matches.append((t_dict, dict(user)))
+
+        if not matches:
+            return JSONResponse(
+                {"ok": False, "error": "Invalid username, email, mobile or password."},
+                status_code=401,
+                headers=_cors_headers(request),
+            )
+
+        base_dom = base_settings.base_domain or "hrms.fakhriitservices.com"
+        scheme = "http" if base_dom == "localhost" else "https"
+        if len(matches) > 1 and not req_slug:
+            orgs = [
+                {
+                    "slug": t["slug"],
+                    "org_name": t["org_name"],
+                    "domain": t.get("custom_domain") or f"{t['slug']}.{base_dom}",
+                }
+                for t, _ in matches
+            ]
+            return JSONResponse(
+                {"ok": True, "status": "multiple", "organizations": orgs},
+                status_code=200,
+                headers=_cors_headers(request),
+            )
+
+        t, user = matches[0]
+        tok = create_mobile_handoff_token(base_settings, t["slug"], int(user["id"]))
+        host = t.get("custom_domain") or f"{t['slug']}.{base_dom}"
+        workspace_url = f"{scheme}://{host}"
+        return JSONResponse(
+            {
+                "ok": True,
+                "status": "authenticated",
+                "slug": t["slug"],
+                "org_name": t["org_name"],
+                "workspace_url": workspace_url,
+                "handoff_url": f"{workspace_url}/auth/handoff?token={tok}",
+            },
+            status_code=200,
             headers=_cors_headers(request),
         )
 

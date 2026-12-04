@@ -142,9 +142,26 @@ def clear_platform_login_failures(key: str) -> None:
         _LOGIN_FAILS.pop(key, None)
 
 
-def verify_support_token(
+_MOBILE_HANDOFF_DOMAIN = "fakhri-mobile-handoff-v1"
+
+
+def _sign_scoped_token(settings: Settings, domain: str, claims: dict[str, Any], ttl_seconds: int) -> str:
+    payload_data = {
+        **claims,
+        "dom": domain,
+        "exp": int(time.time()) + ttl_seconds,
+        "nonce": secrets.token_urlsafe(12),
+    }
+    payload = json.dumps(payload_data, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    raw = base64.urlsafe_b64encode(payload).decode("ascii")
+    sig = hmac.new(_signing_key(settings), raw.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{raw}.{sig}"
+
+
+def _verify_scoped_token(
     settings: Settings,
     token: str | None,
+    domain: str,
     expected_slug: str,
     *,
     consume: bool = True,
@@ -159,7 +176,7 @@ def verify_support_token(
         data = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8"))
     except Exception:
         return None
-    if data.get("dom") != _SUPPORT_DOMAIN or data.get("slug") != expected_slug:
+    if data.get("dom") != domain or data.get("slug") != expected_slug:
         return None
     now = int(time.time())
     exp = int(data.get("exp", 0))
@@ -175,6 +192,46 @@ def verify_support_token(
                 return None
             _USED_SUPPORT_NONCES[nonce] = exp
     return data
+
+
+def create_mobile_handoff_token(
+    settings: Settings,
+    tenant_slug: str,
+    user_id: int,
+    *,
+    ttl_seconds: int = 60,
+) -> str:
+    """Create a short-lived, single-use signed handoff token for mobile auto-login."""
+    return _sign_scoped_token(
+        settings,
+        _MOBILE_HANDOFF_DOMAIN,
+        {"slug": tenant_slug, "uid": int(user_id)},
+        ttl_seconds,
+    )
+
+
+def verify_mobile_handoff_token(
+    settings: Settings,
+    token: str | None,
+    expected_slug: str,
+    *,
+    consume: bool = True,
+) -> dict[str, Any] | None:
+    return _verify_scoped_token(
+        settings, token, _MOBILE_HANDOFF_DOMAIN, expected_slug, consume=consume
+    )
+
+
+def verify_support_token(
+    settings: Settings,
+    token: str | None,
+    expected_slug: str,
+    *,
+    consume: bool = True,
+) -> dict[str, Any] | None:
+    return _verify_scoped_token(
+        settings, token, _SUPPORT_DOMAIN, expected_slug, consume=consume
+    )
 
 
 # ------------------------------------------- Stdlib Authenticated Encryption

@@ -3,42 +3,187 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <title>Fakhri HRMS — Select Workspace</title>
+  <title>Fakhri HRMS — Sign In</title>
   <style>
-    body { margin:0; min-height:100vh; display:grid; place-items:center; background:#140c0e; color:#f4f4f5; font-family:system-ui,-apple-system,sans-serif; padding:20px; }
-    .card { width:100%; max-width:380px; background:#1f1316; border:1px solid rgba(255,255,255,.12); border-radius:16px; padding:24px; }
-    h1 { margin:0 0 6px; font-size:20px; }
-    p { margin:0 0 18px; color:#a1a1aa; font-size:13px; }
-    input { width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,.16); background:#140c0e; color:#fff; font-size:15px; }
-    button { margin-top:14px; width:100%; padding:12px; border:none; border-radius:10px; background:#8b1e32; color:#fff; font-weight:600; font-size:15px; cursor:pointer; }
-    .preset { background:transparent; border:1px solid rgba(255,255,255,.2); margin-top:10px; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; background:radial-gradient(circle at top right,#3b0710 0%,#140c0e 55%,#090607 100%); color:#f4f4f5; font-family:system-ui,-apple-system,sans-serif; padding:20px; }
+    .card { width:100%; max-width:390px; background:#1f1316; border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:26px; box-shadow:0 24px 60px rgba(0,0,0,.45); }
+    .brand { display:flex; align-items:center; gap:12px; margin-bottom:18px; }
+    .mark { width:42px; height:42px; border-radius:11px; background:linear-gradient(135deg,#a90a0a,#870808); color:#fff; display:grid; place-items:center; font-weight:700; font-size:20px; flex-shrink:0; }
+    h1 { margin:0; font-size:19px; }
+    .sub { margin:2px 0 0; color:#a1a1aa; font-size:12.5px; }
+    label { display:block; font-size:12.5px; font-weight:600; color:#d4d4d8; margin:12px 0 6px; }
+    input { width:100%; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,.16); background:#140c0e; color:#fff; font-size:15px; }
+    input:focus { outline:none; border-color:#b91c1c; box-shadow:0 0 0 3px rgba(185,28,28,.22); }
+    .pw-wrap { position:relative; display:flex; align-items:center; }
+    .pw-wrap input { padding-right:46px; }
+    .pw-eye { position:absolute; right:0; top:0; bottom:0; width:44px; background:none; border:none; color:#a1a1aa; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0; margin:0; }
+    .btn { margin-top:16px; width:100%; padding:13px; border:none; border-radius:10px; background:linear-gradient(180deg,#a90a0a,#870808); color:#fff; font-weight:600; font-size:15px; cursor:pointer; }
+    .btn:disabled { opacity:.65; cursor:wait; }
+    .btn-ghost { background:transparent; border:1px solid rgba(255,255,255,.18); margin-top:10px; }
+    .err { display:none; background:rgba(220,38,38,.16); border:1px solid rgba(248,113,113,.35); color:#fecaca; padding:10px 12px; border-radius:9px; font-size:13px; margin-bottom:12px; }
+    .org-item { width:100%; text-align:left; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,.16); background:#140c0e; color:#fff; margin-top:8px; cursor:pointer; }
+    .org-item strong { display:block; font-size:14.5px; }
+    .org-item span { font-size:12px; color:#a1a1aa; }
+    .toggle-link { display:block; text-align:center; margin-top:16px; font-size:12.5px; color:#a1a1aa; cursor:pointer; background:none; border:none; width:100%; padding:4px; }
+    .toggle-link:hover { color:#fff; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Fakhri HRMS</h1>
-    <p>Enter your company workspace code (e.g. <code>acme</code>) or custom domain (e.g. <code>hr.company.com</code>)</p>
-    <input id="slug" placeholder="company-code or hr.company.com" autocapitalize="none" autocomplete="off" />
-    <button onclick="go(document.getElementById('slug').value)">Continue to Workspace</button>
-    <button class="preset" onclick="go('fakhri')">Fakhri IT Services (Primary)</button>
+    <div class="brand">
+      <div class="mark">F</div>
+      <div>
+        <h1>Fakhri HRMS</h1>
+        <p class="sub">Sign in — your organization is detected automatically</p>
+      </div>
+    </div>
+
+    <div id="errBox" class="err" role="alert"></div>
+
+    <!-- Direct Credential Login -->
+    <form id="directLoginForm">
+      <label for="ident">Username, Email or Mobile</label>
+      <input id="ident" type="text" placeholder="email / username / mobile" autocapitalize="none" autocomplete="username" required autofocus />
+      <label for="pass">Password</label>
+      <div class="pw-wrap">
+        <input id="pass" type="password" placeholder="Enter password" autocomplete="current-password" required />
+        <button type="button" id="togglePw" class="pw-eye" aria-label="Show or hide password">
+          <svg id="eyeOn" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+          <svg id="eyeOff" style="display:none" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+        </button>
+      </div>
+      <button id="loginBtn" class="btn" type="submit">Sign In</button>
+    </form>
+
+    <!-- Multi-Org Picker (shown only if credentials match multiple companies) -->
+    <div id="orgPicker" style="display:none;">
+      <p class="sub" style="margin-bottom:8px;">Multiple organizations matched. Choose your workspace:</p>
+      <div id="orgList"></div>
+      <button type="button" class="btn btn-ghost" onclick="resetToLogin()">Back to Sign In</button>
+    </div>
+
+    <!-- Manual Workspace Override -->
+    <div id="manualBox" style="display:none;">
+      <label for="slug">Company Code or Domain</label>
+      <input id="slug" placeholder="company-code or hr.company.com" autocapitalize="none" autocomplete="off" />
+      <button type="button" class="btn" onclick="goManual(document.getElementById('slug').value)">Continue to Workspace</button>
+      <button type="button" class="btn btn-ghost" onclick="goManual('fakhri')">Fakhri IT Services (Primary)</button>
+    </div>
+
+    <button type="button" id="modeToggle" class="toggle-link" onclick="toggleManual()">Have a company code? Enter workspace manually</button>
   </div>
+
   <script>
     const BASE = "hrms.fakhriitservices.com";
+    const API_URL = "https://platform." + BASE + "/api/public/mobile-login";
+
     const saved = localStorage.getItem("hrms_workspace_url") || localStorage.getItem("hrms_workspace_slug");
     if (saved && !location.search.includes("switch=1")) {
       const target = saved.startsWith("http") ? saved : ("https://" + saved + "." + BASE);
       location.replace(target);
     }
-    function go(raw) {
+
+    document.getElementById("togglePw").addEventListener("click", function() {
+      const inp = document.getElementById("pass");
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      document.getElementById("eyeOn").style.display = show ? "none" : "inline-block";
+      document.getElementById("eyeOff").style.display = show ? "inline-block" : "none";
+    });
+
+    function showErr(msg) {
+      const el = document.getElementById("errBox");
+      el.textContent = msg;
+      el.style.display = msg ? "block" : "none";
+    }
+
+    function resetToLogin() {
+      document.getElementById("orgPicker").style.display = "none";
+      document.getElementById("directLoginForm").style.display = "block";
+      document.getElementById("modeToggle").style.display = "block";
+      showErr("");
+    }
+
+    function toggleManual() {
+      const m = document.getElementById("manualBox");
+      const f = document.getElementById("directLoginForm");
+      const t = document.getElementById("modeToggle");
+      const showManual = m.style.display === "none";
+      m.style.display = showManual ? "block" : "none";
+      f.style.display = showManual ? "none" : "block";
+      t.textContent = showManual ? "Back to Email / Mobile Sign In" : "Have a company code? Enter workspace manually";
+      showErr("");
+    }
+
+    async function doMobileLogin(slugOverride) {
+      const ident = document.getElementById("ident").value.trim();
+      const pass = document.getElementById("pass").value;
+      const btn = document.getElementById("loginBtn");
+      if (!ident || !pass) { showErr("Please enter your username/email/mobile and password."); return; }
+      showErr("");
+      btn.disabled = true;
+      btn.textContent = "Verifying...";
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier: ident, password: pass, slug: slugOverride || null })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showErr(data.error || data.detail || "Invalid credentials.");
+          return;
+        }
+        if (data.status === "multiple" && Array.isArray(data.organizations)) {
+          document.getElementById("directLoginForm").style.display = "none";
+          document.getElementById("modeToggle").style.display = "none";
+          const list = document.getElementById("orgList");
+          list.innerHTML = "";
+          data.organizations.forEach(function(o) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "org-item";
+            const strong = document.createElement("strong");
+            strong.textContent = o.org_name;
+            const sp = document.createElement("span");
+            sp.textContent = o.domain;
+            b.appendChild(strong);
+            b.appendChild(sp);
+            b.onclick = function() { doMobileLogin(o.slug); };
+            list.appendChild(b);
+          });
+          document.getElementById("orgPicker").style.display = "block";
+          return;
+        }
+        if (data.status === "authenticated" && data.handoff_url) {
+          localStorage.setItem("hrms_workspace_slug", data.slug);
+          localStorage.setItem("hrms_workspace_url", data.workspace_url);
+          location.replace(data.handoff_url);
+        }
+      } catch (e) {
+        showErr("Unable to reach server. Check your internet connection and try again.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Sign In";
+      }
+    }
+
+    document.getElementById("directLoginForm").addEventListener("submit", function(e) {
+      e.preventDefault();
+      doMobileLogin(null);
+    });
+
+    function goManual(raw) {
       const val = String(raw || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-      if (!val || val.length < 3) { alert("Enter a valid workspace code or domain."); return; }
+      if (!val || val.length < 3) { showErr("Enter a valid workspace code or domain."); return; }
       let targetUrl = "";
       if (val.includes(".")) {
-        if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(val)) { alert("Enter a valid domain name."); return; }
+        if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(val)) { showErr("Enter a valid domain name."); return; }
         targetUrl = "https://" + val;
       } else {
         const slug = val.replace(/[^a-z0-9-]/g, "");
-        if (slug.length < 3) { alert("Enter a valid 3+ character workspace code."); return; }
+        if (slug.length < 3) { showErr("Enter a valid 3+ character workspace code."); return; }
         localStorage.setItem("hrms_workspace_slug", slug);
         targetUrl = "https://" + slug + "." + BASE;
       }
