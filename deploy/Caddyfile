@@ -16,6 +16,9 @@
 }
 
 platform.hrms.fakhriitservices.com {
+	tls {
+		on_demand
+	}
 	encode zstd gzip
 	reverse_proxy api:8100 {
 		header_up X-Real-IP {remote_host}
