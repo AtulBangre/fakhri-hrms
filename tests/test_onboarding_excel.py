@@ -28,15 +28,15 @@ def _make_png_bytes() -> bytes:
 
 
 def _replace_template_employees(base_xlsx: bytes, extra_rows_xml: str) -> bytes:
-    """Replace sample rows 29-30 in sheet1.xml with custom XML rows for testing."""
+    """Replace sample rows 50-51 in sheet1.xml with custom XML rows for testing."""
     buf = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(base_xlsx), "r") as zin, zipfile.ZipFile(buf, "w") as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
             if item.filename == "xl/worksheets/sheet1.xml":
                 text = data.decode("utf-8")
-                text = re.sub(r'<row r="29".*?</row>', "", text)
-                text = re.sub(r'<row r="30".*?</row>', "", text)
+                text = re.sub(r'<row r="50".*?</row>', "", text)
+                text = re.sub(r'<row r="51".*?</row>', "", text)
                 text = text.replace("</sheetData>", f"{extra_rows_xml}</sheetData>")
                 data = text.encode("utf-8")
             zout.writestr(item, data)
@@ -69,18 +69,19 @@ def test_template_xlsx_has_single_sheet_guide_and_dropdowns():
 
 def test_parser_handles_serial_dates_and_rejects_bad_inputs():
     base = build_onboarding_template_xlsx()
-    # Serial date 46113 -> 2026-04-01
+    # Serial date 46113 -> 2026-04-01; col I=joined_on, col N=monthly_gross, col AG=create_portal_login, col AH=portal_role
     row_xml = (
-        '<row r="29">'
-        '<c r="A29" t="inlineStr"><is><t>ACME01</t></is></c>'
-        '<c r="B29" t="inlineStr"><is><t>Rohan Das</t></is></c>'
-        '<c r="C29" t="inlineStr"><is><t>rohan@acme.in</t></is></c>'
-        '<c r="G29" t="inlineStr"><is><t>full_time</t></is></c>'
-        '<c r="H29" t="inlineStr"><is><t>active</t></is></c>'
-        '<c r="I29"><v>46113</v></c>'
-        '<c r="L29"><v>52000</v></c>'
-        '<c r="P29" t="inlineStr"><is><t>yes</t></is></c>'
-        '<c r="Q29" t="inlineStr"><is><t>manager</t></is></c>'
+        '<row r="50">'
+        '<c r="A50" t="inlineStr"><is><t>ACME01</t></is></c>'
+        '<c r="B50" t="inlineStr"><is><t>Rohan Das</t></is></c>'
+        '<c r="C50" t="inlineStr"><is><t>rohan@acme.in</t></is></c>'
+        '<c r="G50" t="inlineStr"><is><t>full_time</t></is></c>'
+        '<c r="H50" t="inlineStr"><is><t>active</t></is></c>'
+        '<c r="I50"><v>46113</v></c>'
+        '<c r="N50"><v>52000</v></c>'
+        '<c r="S50" t="inlineStr"><is><t>abcde1234f</t></is></c>'
+        '<c r="AG50" t="inlineStr"><is><t>yes</t></is></c>'
+        '<c r="AH50" t="inlineStr"><is><t>manager</t></is></c>'
         "</row>"
     )
     custom_xlsx = _replace_template_employees(base, row_xml)
@@ -88,7 +89,10 @@ def test_parser_handles_serial_dates_and_rejects_bad_inputs():
     assert len(parsed.employees) == 1
     assert parsed.employees[0]["joined_on"] == "2026-04-01"
     assert parsed.employees[0]["monthly_gross"] == 52000.0
-    assert parsed.employees[0]["portal_role"] == "manager"
+    assert parsed.employees[0]["pan"] == "ABCDE1234F"
+    assert parsed.employees[0]["portal_role"] == "staff"
+    assert parsed.settings["week_off_days"] == "6"
+    assert len(parsed.shifts) == 1
 
     with pytest.raises(ValueError, match="Invalid .xlsx"):
         parse_and_validate_onboarding_xlsx(b"not-a-zip")
@@ -154,14 +158,23 @@ def test_e2e_provision_with_logo_excel_and_rollback(tmp_path: Path):
     assert starter is not None
     master.close()
 
-    # 3. Provision with custom Excel + PNG Logo
+    # 3. Provision with custom Excel + PNG Logo (including manager_code linking)
     row_xml = (
-        '<row r="29">'
-        '<c r="A29" t="inlineStr"><is><t>ACME01</t></is></c>'
-        '<c r="B29" t="inlineStr"><is><t>=CMD|A1</t></is></c>'
-        '<c r="C29" t="inlineStr"><is><t>emp1@acme.test</t></is></c>'
-        '<c r="P29" t="inlineStr"><is><t>yes</t></is></c>'
-        '<c r="Q29" t="inlineStr"><is><t>employee</t></is></c>'
+        '<row r="50">'
+        '<c r="A50" t="inlineStr"><is><t>ACME01</t></is></c>'
+        '<c r="B50" t="inlineStr"><is><t>=CMD|A1</t></is></c>'
+        '<c r="C50" t="inlineStr"><is><t>emp1@acme.test</t></is></c>'
+        '<c r="L50" t="inlineStr"><is><t>General Shift</t></is></c>'
+        '<c r="M50" t="inlineStr"><is><t>ACME02</t></is></c>'
+        '<c r="AG50" t="inlineStr"><is><t>yes</t></is></c>'
+        '<c r="AH50" t="inlineStr"><is><t>employee</t></is></c>'
+        "</row>"
+        '<row r="51">'
+        '<c r="A51" t="inlineStr"><is><t>ACME02</t></is></c>'
+        '<c r="B51" t="inlineStr"><is><t>Lead Manager</t></is></c>'
+        '<c r="C51" t="inlineStr"><is><t>mgr@acme.test</t></is></c>'
+        '<c r="AG51" t="inlineStr"><is><t>yes</t></is></c>'
+        '<c r="AH51" t="inlineStr"><is><t>staff</t></is></c>'
         "</row>"
     )
     custom_xlsx = _replace_template_employees(tpl_resp.content, row_xml)
@@ -176,7 +189,7 @@ def test_e2e_provision_with_logo_excel_and_rollback(tmp_path: Path):
             "admin_name": "Acme Admin",
             "admin_email": "hr@acme.test",
             "org_tagline": "Acme People",
-            "weekly_off_days": "sat,sun",
+            "week_off_days": "5,6",
             "skip_sample_rows": "1",
         },
         files={

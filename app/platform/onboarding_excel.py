@@ -1,12 +1,11 @@
-"""Single-sheet Organization Setup & Bulk Employee Onboarding Excel (.xlsx) generator & parser.
+"""Production-aligned single-sheet Organization Setup & Bulk Employee Onboarding Excel (.xlsx).
 
-Generates a styled, self-documented ``HRMS_Setup`` worksheet containing:
+Matches the exact ``app_settings``, ``shifts``, ``holidays``, and ``employees`` schema
+of Fakhri HRMS in ONE single worksheet (``HRMS_Setup``):
 - Section A: Step-by-step Setup Guide
-- Section B: Organization & HRMS Settings (with Excel dropdown validations)
-- Section C: Employee Master Onboarding Table (with Excel dropdown validations + sample rows)
-
-Uses pure Python stdlib (zipfile + xml) matching ``app/services/employees_export.py``
-with strict ZIP-bomb, XML entity, and formula-injection guards.
+- Section B: Complete Organization, Attendance, Late Policy, Leave, Payroll & Shift Settings
+- Section C: Complete 32-column Employee Master Table (Identity, Hierarchy, Bank, Statutory,
+  Retention, Custom Quotas/Shift, Portal Access) with native Excel dropdowns
 """
 
 from __future__ import annotations
@@ -29,75 +28,131 @@ _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _DATE_YMD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DATE_DMY_RE = re.compile(r"^(\d{2})[/-](\d{2})[/-](\d{4})$")
 _CELL_REF_RE = re.compile(r"^([A-Z]+)(\d+)$")
-
 _EXCEL_EPOCH = date(1899, 12, 30)
 
-# Section B: Settings definitions (key, default, dropdown_csv_or_none, description)
+# Human-friendly dropdown values -> exact DB app_settings week_off_days codes (Mon=0 .. Sun=6)
+WEEK_OFF_MAP = {
+    "sun": "6",
+    "sunday": "6",
+    "6": "6",
+    "sat+sun": "5,6",
+    "sat,sun": "5,6",
+    "5,6": "5,6",
+    "fri": "4",
+    "friday": "4",
+    "4": "4",
+    "none": "",
+}
+
+# Section B: Exact production app_settings keys + onboarding helpers (key, default, dropdown, description)
 SETTINGS_SPEC: list[tuple[str, str, str | None, str]] = [
-    ("org_tagline", "People & Attendance Portal", None, "Subtitle shown on login & header"),
-    ("currency_symbol", "₹", "₹,$,€,£,AED", "Currency symbol for payroll & payslips"),
-    ("weekly_off_days", "sun", "sun,sat+sun,fri,none", "Weekly off days (sat+sun = Saturday & Sunday)"),
-    ("alternate_saturdays_off", "", None, "e.g. 2,4 (leave blank if all Saturdays working or off)"),
-    ("default_shift_name", "General Shift", None, "Primary work shift name"),
-    ("shift_start", "09:30", None, "24-hr HH:MM shift start time"),
-    ("shift_end", "18:30", None, "24-hr HH:MM shift end time"),
-    ("late_grace_minutes", "15", None, "Grace period in minutes before late mark"),
-    ("half_day_min_minutes", "240", None, "Minimum worked minutes for half-day"),
+    ("org_name", "", None, "Official legal company name (blank = use Provision Form Company Name)"),
+    ("currency_symbol", "₹", "₹,$,€,£,AED", "Currency symbol used across payroll & payslips"),
+    ("hr_whatsapp_phone", "", None, "HR contact WhatsApp number (10 digits or E.164)"),
+    ("week_off_days", "sun", "sun,sat+sun,fri,none", "Weekly off days (sun -> 6, sat+sun -> 5,6)"),
+    ("saturday_off_weeks", "", None, "Alternate Saturdays off (e.g. 2,4 or leave blank)"),
+    ("shift_start", "10:00", None, "Default shift start time (24-hr HH:MM)"),
+    ("shift_end", "18:30", None, "Default shift end time (24-hr HH:MM)"),
+    ("late_grace_minutes", "15", None, "Grace minutes after shift start before late mark"),
+    ("half_day_min_minutes", "240", None, "Minimum worked minutes for a half day"),
+    ("standard_work_minutes", "480", None, "Standard full-day work minutes (e.g. 480 = 8 hrs)"),
     (
-        "late_arrival_policy",
+        "late_policy_mode",
         "tiered_fine_only",
         "none,record_only,lop_count_only,tiered_fine_only,hybrid_both",
         "Late arrival deduction rule",
     ),
-    ("paid_leave_monthly", "1.5", None, "Paid leave accrued per month"),
-    ("sick_leave_yearly", "6", None, "Annual sick leave quota"),
-    ("casual_leave_yearly", "6", None, "Annual casual leave quota"),
-    ("carry_forward_leaves", "no", "no,yes", "Carry forward unused leaves at year end"),
-    ("payslip_auto_email", "no", "no,yes", "Auto-email PDF payslips on payroll finalization"),
-    ("employee_self_punch", "disabled", "disabled,enabled,field_only", "Mobile self check-in mode"),
+    ("late_slab_1_minutes", "15", None, "Late slab 1 threshold (minutes after grace)"),
+    ("late_slab_1_penalty", "50", None, "Late slab 1 fine amount"),
+    ("late_slab_2_minutes", "30", None, "Late slab 2 threshold (minutes after grace)"),
+    ("late_slab_2_penalty", "100", None, "Late slab 2 fine amount"),
+    ("late_marks_per_half_lop", "3", None, "Late marks per 0.5 LOP (for lop_count_only/hybrid)"),
+    ("auto_half_day_late_minutes", "60", None, "Auto half-day if late by >= N minutes (0 = off)"),
+    ("missing_punch_policy", "absent", "absent,half_day_lop,none", "Incomplete punch-in/out rule"),
+    ("on_leave_punch_policy", "auto_reverse", "auto_reverse,block", "Punch-in on approved leave day"),
+    ("pl_policy_mode", "fixed", "fixed,accrual", "Paid leave mode: fixed annual or monthly accrual"),
+    ("pl_accrual_per_month", "0.5", None, "Paid leave accrued per month (if accrual mode)"),
+    ("pl_annual_quota", "6.0", None, "Annual Paid Leave (PL) quota"),
+    ("sl_annual_quota", "6.0", None, "Annual Sick Leave (SL) quota"),
+    ("cl_annual_quota", "6.0", None, "Annual Casual Leave (CL) quota"),
+    ("leave_carry_forward", "no", "no,yes", "Carry forward unused leaves to next cycle"),
+    ("leave_carry_forward_cycle", "calendar_year", "calendar_year,financial_year", "Leave reset cycle"),
+    ("leave_max_carry_forward", "0", None, "Max carry forward days (0 = unlimited when yes)"),
+    ("annual_leave_types", "paid,sick,casual,unpaid", None, "Comma-separated enabled leave types"),
+    ("notice_period_days", "30", None, "Default employee notice period (days)"),
+    ("allow_employee_self_punch", "disabled", "disabled,enabled,field_only", "Mobile self check-in mode"),
+    ("payroll_basis_days", "calendar", "calendar,30,working", "Payroll day divisor basis"),
+    ("statutory_deductions_enabled", "no", "no,yes", "Enable PF / ESIC / PT statutory deductions"),
+    ("payroll_auto_send_email", "no", "no,yes", "Auto-email PDF payslips on finalization"),
+    ("payroll_auto_send_whatsapp", "no", "no,yes", "Auto-send WhatsApp payslips on finalization"),
+    ("kiosk_scan_mode", "tap", "tap,auto", "Gate kiosk scan trigger mode"),
+    ("kiosk_confirmation", "full", "full,quick", "Gate kiosk confirmation screen mode"),
+    (
+        "shifts_spec",
+        "General Shift|10:00|18:30|15|240|default",
+        None,
+        "Shifts: Name|Start|End|GraceMin|HalfDayMin|default (comma-separated)",
+    ),
     (
         "holidays_csv",
         "2026-01-26:Republic Day, 2026-08-15:Independence Day, 2026-10-02:Gandhi Jayanti",
         None,
-        "Comma-separated YYYY-MM-DD:Holiday Name",
+        "Holidays: YYYY-MM-DD:Holiday Name (comma-separated)",
     ),
 ]
 
 SETTINGS_ROW_START = 9
 SETTINGS_KEYS = frozenset(item[0] for item in SETTINGS_SPEC)
 
-# Section C: Employee columns (key, header_label, width, dropdown_csv_or_none, allow_custom)
+EMP_SECTION_ROW = SETTINGS_ROW_START + len(SETTINGS_SPEC) + 1  # Row 48
+EMP_HEADER_ROW = EMP_SECTION_ROW + 1                            # Row 49
+EMP_DATA_START_ROW = EMP_HEADER_ROW + 1                         # Row 50
+EMP_MAX_VALIDATION_ROW = 550
+
+# Section C: Complete production employees columns (key, label, width, dropdown, allow_custom)
 EMPLOYEE_COLS: list[tuple[str, str, int, str | None, bool]] = [
     ("emp_code", "emp_code *", 14, None, True),
     ("full_name", "full_name *", 22, None, True),
     ("email", "email", 26, None, True),
-    ("phone", "phone", 16, None, True),
+    ("phone", "phone", 15, None, True),
     (
         "department",
         "department",
         20,
-        "Engineering,HR & Admin,Sales & Marketing,Finance & Accounts,Operations,Support,Management",
+        "Engineering,HR Department,Sales & Marketing,Finance & Accounts,Operations,Support,Management",
         True,
     ),
-    ("designation", "designation", 20, None, True),
-    ("employment_type", "employment_type", 17, "full_time,part_time,contract,intern", False),
+    ("designation", "designation", 22, None, True),
+    ("employment_type", "employment_type", 16, "full_time,part_time,contract,intern", False),
     ("status", "status", 12, "active,inactive", False),
     ("joined_on", "joined_on (YYYY-MM-DD)", 21, None, True),
     ("date_of_birth", "date_of_birth (YYYY-MM-DD)", 23, None, True),
     ("anniversary", "anniversary (YYYY-MM-DD)", 22, None, True),
+    ("shift_name", "shift_name", 18, None, True),
+    ("manager_code", "manager_code", 16, None, True),
     ("monthly_gross", "monthly_gross", 15, None, True),
-    ("retention_enabled", "retention_enabled", 18, "no,yes", False),
+    ("bank_name", "bank_name", 18, None, True),
+    ("account_holder", "account_holder", 20, None, True),
+    ("account_number", "account_number", 20, None, True),
+    ("ifsc", "ifsc", 14, None, True),
+    ("pan", "pan", 14, None, True),
+    ("aadhaar_last4", "aadhaar_last4", 15, None, True),
+    ("uan", "uan", 15, None, True),
+    ("esic_ip", "esic_ip", 15, None, True),
+    ("address", "address", 28, None, True),
+    ("emergency_contact", "emergency_contact", 20, None, True),
+    ("self_punch_mode", "self_punch_mode", 17, "inherit,disabled,enabled,field_only", False),
+    ("remote_work_enabled", "remote_work_enabled", 19, "no,yes", False),
+    ("custom_pl_accrual", "custom_pl_accrual", 17, None, True),
+    ("custom_sl_quota", "custom_sl_quota", 16, None, True),
+    ("custom_cl_quota", "custom_cl_quota", 16, None, True),
+    ("retention_enabled", "retention_enabled", 17, "no,yes", False),
     ("retention_percent", "retention_percent", 17, None, True),
     ("retention_months", "retention_months", 17, None, True),
     ("create_portal_login", "create_portal_login", 19, "yes,no", False),
-    ("portal_role", "portal_role", 14, "employee,manager,hr", False),
+    ("portal_role", "portal_role", 14, "employee,staff,hr,admin", False),
     ("notes", "notes", 26, None, True),
 ]
-
-EMP_SECTION_ROW = 27
-EMP_HEADER_ROW = 28
-EMP_DATA_START_ROW = 29
-EMP_MAX_VALIDATION_ROW = 500
 
 SAMPLE_EMPLOYEES: list[dict[str, str]] = [
     {
@@ -106,18 +161,35 @@ SAMPLE_EMPLOYEES: list[dict[str, str]] = [
         "email": "aarav.sharma@example.com",
         "phone": "9876543210",
         "department": "Engineering",
-        "designation": "Software Engineer",
+        "designation": "Operations Manager",
         "employment_type": "full_time",
         "status": "active",
         "joined_on": "2026-04-01",
-        "date_of_birth": "1996-05-14",
+        "date_of_birth": "1994-05-14",
         "anniversary": "",
-        "monthly_gross": "45000",
+        "shift_name": "General Shift",
+        "manager_code": "",
+        "monthly_gross": "65000",
+        "bank_name": "HDFC Bank",
+        "account_holder": "Aarav Sharma",
+        "account_number": "50100234567890",
+        "ifsc": "HDFC0001234",
+        "pan": "ABCDE1234F",
+        "aadhaar_last4": "4321",
+        "uan": "",
+        "esic_ip": "",
+        "address": "Indore, MP",
+        "emergency_contact": "9876500001",
+        "self_punch_mode": "inherit",
+        "remote_work_enabled": "no",
+        "custom_pl_accrual": "",
+        "custom_sl_quota": "",
+        "custom_cl_quota": "",
         "retention_enabled": "no",
         "retention_percent": "20",
         "retention_months": "3",
         "create_portal_login": "yes",
-        "portal_role": "employee",
+        "portal_role": "staff",
         "notes": "Sample row - replace or remove before upload",
     },
     {
@@ -125,19 +197,36 @@ SAMPLE_EMPLOYEES: list[dict[str, str]] = [
         "full_name": "Priya Verma",
         "email": "priya.verma@example.com",
         "phone": "9876543211",
-        "department": "HR & Admin",
-        "designation": "HR Executive",
+        "department": "HR Department",
+        "designation": "Software Developer",
         "employment_type": "full_time",
         "status": "active",
         "joined_on": "2026-04-01",
-        "date_of_birth": "1995-11-20",
+        "date_of_birth": "1997-11-20",
         "anniversary": "",
-        "monthly_gross": "38000",
+        "shift_name": "General Shift",
+        "manager_code": "EMP001",
+        "monthly_gross": "40000",
+        "bank_name": "ICICI Bank",
+        "account_holder": "Priya Verma",
+        "account_number": "000123456789",
+        "ifsc": "ICIC0000123",
+        "pan": "FGHIJ5678K",
+        "aadhaar_last4": "8765",
+        "uan": "",
+        "esic_ip": "",
+        "address": "Bhopal, MP",
+        "emergency_contact": "9876500002",
+        "self_punch_mode": "inherit",
+        "remote_work_enabled": "no",
+        "custom_pl_accrual": "",
+        "custom_sl_quota": "",
+        "custom_cl_quota": "",
         "retention_enabled": "no",
         "retention_percent": "20",
         "retention_months": "3",
         "create_portal_login": "yes",
-        "portal_role": "manager",
+        "portal_role": "employee",
         "notes": "Sample row - replace or remove before upload",
     },
 ]
@@ -146,6 +235,7 @@ SAMPLE_EMPLOYEES: list[dict[str, str]] = [
 @dataclass
 class OnboardingPayload:
     settings: dict[str, str] = field(default_factory=dict)
+    shifts: list[dict[str, Any]] = field(default_factory=list)
     holidays: list[tuple[str, str]] = field(default_factory=list)
     employees: list[dict[str, Any]] = field(default_factory=list)
     skipped_samples: int = 0
@@ -178,27 +268,26 @@ def _cell_inline(col_1based: int, row: int, val: Any, style_id: int = 0) -> str:
 
 
 def build_onboarding_template_xlsx() -> bytes:
-    """Build a single-sheet ``HRMS_Setup`` .xlsx template with guide, settings, and dropdowns."""
+    """Build single-sheet ``HRMS_Setup`` .xlsx aligned with production Fakhri HRMS DB."""
     rows_xml: list[str] = []
+    last_col = _col_letter(len(EMPLOYEE_COLS))
 
-    # Section A: Setup Guide (Rows 1-6)
     rows_xml.append(
         '<row r="1" ht="28" customHeight="1">'
-        + _cell_inline(1, 1, "FAKHRI HRMS — ONE-CLICK ORGANIZATION SETUP & EMPLOYEE ONBOARDING TEMPLATE", 1)
+        + _cell_inline(1, 1, "FAKHRI HRMS — COMPLETE ORGANIZATION SETUP & EMPLOYEE ONBOARDING", 1)
         + "</row>"
     )
     guide_lines = [
-        "1. Complete Setup Guide: Fill ALL details in this single sheet (HRMS_Setup) — no extra tabs needed.",
-        "2. Section B (Rows 9-25): Review Organization & HRMS Settings. Use the cell dropdowns in Column B where provided.",
-        "3. Section C (Rows 29+): Enter Employee rows (* emp_code & full_name are required). Dates must be YYYY-MM-DD (e.g. 2026-04-01).",
-        "4. Sample Rows (EMP001, EMP002): Replace or delete them before uploading (or keep 'Skip untouched sample rows' checked during upload).",
-        "5. Upload: Go to Platform Portal -> + Provision Organization -> upload this .xlsx + Company Logo -> Create Isolated Tenant.",
+        "1. Single-Sheet Setup: Fill ALL Organization Settings (Section B) and Employee Records (Section C) in this single sheet (HRMS_Setup).",
+        "2. Settings & Shifts: Use cell dropdowns in Column B. Define multiple shifts in 'shifts_spec' and holidays in 'holidays_csv'.",
+        "3. Employees: * emp_code & full_name are required. Dates must be YYYY-MM-DD. Link reporting managers via 'manager_code' & shifts via 'shift_name'.",
+        "4. Banking & Statutory: Bank account, IFSC, PAN, Aadhaar last 4, UAN, ESIC IP & Retention rules are ready for payroll from Day 1.",
+        "5. Sample Rows (EMP001, EMP002): Replace or delete before uploading (or keep 'Skip untouched sample rows' checked in Platform Portal).",
     ]
     for i, line in enumerate(guide_lines, start=2):
         rows_xml.append(f'<row r="{i}" ht="20" customHeight="1">{_cell_inline(1, i, line, 2)}</row>')
 
-    # Section B Header (Row 7-8)
-    rows_xml.append('<row r="7" ht="24" customHeight="1">' + _cell_inline(1, 7, "SECTION B — ORGANIZATION & HRMS SETTINGS", 3) + "</row>")
+    rows_xml.append('<row r="7" ht="24" customHeight="1">' + _cell_inline(1, 7, "SECTION B — ORGANIZATION, ATTENDANCE, LEAVE & PAYROLL SETTINGS", 3) + "</row>")
     rows_xml.append(
         '<row r="8" ht="22" customHeight="1">'
         + _cell_inline(1, 8, "Setting Key", 4)
@@ -224,16 +313,17 @@ def build_onboarding_template_xlsx() -> bytes:
                 f'<formula1>"{_xml_esc(dropdown)}"</formula1></dataValidation>'
             )
 
-    # Section C Header (Row 27-28)
     rows_xml.append(
         f'<row r="{EMP_SECTION_ROW}" ht="24" customHeight="1">'
-        + _cell_inline(1, EMP_SECTION_ROW, "SECTION C — EMPLOYEE ONBOARDING DATA (* Required Fields)", 3)
+        + _cell_inline(1, EMP_SECTION_ROW, "SECTION C — COMPLETE EMPLOYEE MASTER & PORTAL ONBOARDING (* Required)", 3)
         + "</row>"
     )
-    hdr_cells = "".join(_cell_inline(ci, EMP_HEADER_ROW, label, 4) for ci, (_, label, _, _, _) in enumerate(EMPLOYEE_COLS, start=1))
+    hdr_cells = "".join(
+        _cell_inline(ci, EMP_HEADER_ROW, label, 4)
+        for ci, (_, label, _, _, _) in enumerate(EMPLOYEE_COLS, start=1)
+    )
     rows_xml.append(f'<row r="{EMP_HEADER_ROW}" ht="24" customHeight="1">{hdr_cells}</row>')
 
-    # Sample Employee Rows (Rows 29-30)
     for idx, sample in enumerate(SAMPLE_EMPLOYEES):
         r = EMP_DATA_START_ROW + idx
         cells = "".join(
@@ -242,7 +332,6 @@ def build_onboarding_template_xlsx() -> bytes:
         )
         rows_xml.append(f'<row r="{r}" ht="20" customHeight="1">{cells}</row>')
 
-    # Employee column dropdown validations (Rows 29-500)
     for ci, (_, _, _, dropdown, allow_custom) in enumerate(EMPLOYEE_COLS, start=1):
         if dropdown:
             col = _col_letter(ci)
@@ -253,15 +342,10 @@ def build_onboarding_template_xlsx() -> bytes:
                 f'<formula1>"{_xml_esc(dropdown)}"</formula1></dataValidation>'
             )
 
-    cols_xml = "".join(
-        f'<col min="{ci}" max="{ci}" width="{max(w, 24 if ci in (1,2,3) else w)}" customWidth="1"/>'
-        for ci, (_, _, w, _, _) in enumerate(EMPLOYEE_COLS, start=1)
-    )
-    # Widen cols 1-3 to comfortably fit Section B Settings Key, Value, Description
     cols_xml = (
-        '<col min="1" max="1" width="26" customWidth="1"/>'
-        '<col min="2" max="2" width="30" customWidth="1"/>'
-        '<col min="3" max="3" width="46" customWidth="1"/>'
+        '<col min="1" max="1" width="28" customWidth="1"/>'
+        '<col min="2" max="2" width="34" customWidth="1"/>'
+        '<col min="3" max="3" width="50" customWidth="1"/>'
         + "".join(
             f'<col min="{ci}" max="{ci}" width="{w}" customWidth="1"/>'
             for ci, (_, _, w, _, _) in enumerate(EMPLOYEE_COLS[3:], start=4)
@@ -269,15 +353,15 @@ def build_onboarding_template_xlsx() -> bytes:
     )
 
     merges = [
-        '<mergeCell ref="A1:R1"/>',
-        '<mergeCell ref="A2:R2"/>',
-        '<mergeCell ref="A3:R3"/>',
-        '<mergeCell ref="A4:R4"/>',
-        '<mergeCell ref="A5:R5"/>',
-        '<mergeCell ref="A6:R6"/>',
-        '<mergeCell ref="A7:R7"/>',
-        '<mergeCell ref="C8:R8"/>',
-        f'<mergeCell ref="A{EMP_SECTION_ROW}:R{EMP_SECTION_ROW}"/>',
+        f'<mergeCell ref="A1:{last_col}1"/>',
+        f'<mergeCell ref="A2:{last_col}2"/>',
+        f'<mergeCell ref="A3:{last_col}3"/>',
+        f'<mergeCell ref="A4:{last_col}4"/>',
+        f'<mergeCell ref="A5:{last_col}5"/>',
+        f'<mergeCell ref="A6:{last_col}6"/>',
+        f'<mergeCell ref="A7:{last_col}7"/>',
+        f'<mergeCell ref="C8:{last_col}8"/>',
+        f'<mergeCell ref="A{EMP_SECTION_ROW}:{last_col}{EMP_SECTION_ROW}"/>',
     ]
 
     sheet_xml = (
@@ -376,7 +460,6 @@ def _safe_xml_from_bytes(raw: bytes) -> ET.Element:
 
 
 def _extract_sheet_rows(raw_bytes: bytes) -> dict[int, dict[int, str]]:
-    """Parse first worksheet into {row_num: {col_1based: str_value}} safely."""
     if not raw_bytes:
         raise ValueError("Uploaded Excel file is empty.")
     if len(raw_bytes) > MAX_XLSX_BYTES:
@@ -391,8 +474,7 @@ def _extract_sheet_rows(raw_bytes: bytes) -> dict[int, dict[int, str]]:
         infos = zf.infolist()
         if len(infos) > MAX_ZIP_ENTRIES:
             raise ValueError("Excel archive contains too many entries.")
-        total_uncompressed = sum(info.file_size for info in infos)
-        if total_uncompressed > MAX_UNCOMPRESSED_XML:
+        if sum(info.file_size for info in infos) > MAX_UNCOMPRESSED_XML:
             raise ValueError("Excel archive uncompressed size exceeds safety limit.")
 
         shared_strings: list[str] = []
@@ -400,14 +482,11 @@ def _extract_sheet_rows(raw_bytes: bytes) -> dict[int, dict[int, str]]:
             sst_root = _safe_xml_from_bytes(zf.read("xl/sharedStrings.xml"))
             ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
             for si in sst_root.findall(f"{ns}si"):
-                parts = [t.text or "" for t in si.iter(f"{ns}t")]
-                shared_strings.append("".join(parts))
+                shared_strings.append("".join(t.text or "" for t in si.iter(f"{ns}t")))
 
         sheet_name = "xl/worksheets/sheet1.xml"
         if sheet_name not in zf.namelist():
-            sheets = sorted(
-                n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
-            )
+            sheets = sorted(n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
             if not sheets:
                 raise ValueError("No worksheet found inside uploaded Excel file.")
             sheet_name = sheets[0]
@@ -444,9 +523,6 @@ def _extract_sheet_rows(raw_bytes: bytes) -> dict[int, dict[int, str]]:
                         idx = int(v_el.text)
                         if 0 <= idx < len(shared_strings):
                             val_str = shared_strings[idx]
-                elif ctype == "str":
-                    v_el = c_el.find(f"{ns}v")
-                    val_str = v_el.text or "" if v_el is not None else ""
                 elif ctype == "b":
                     v_el = c_el.find(f"{ns}v")
                     val_str = "yes" if (v_el is not None and v_el.text == "1") else "no"
@@ -475,7 +551,6 @@ def _normalize_date(raw: str, field_label: str, row_num: int) -> str:
             return date(y, mo, d).strftime("%Y-%m-%d")
         except ValueError as exc:
             raise ValueError(f"Row {row_num}: invalid date '{val}' in {field_label}.") from exc
-    # Excel serial date number (e.g. 46113 or 46113.0)
     try:
         serial = float(val)
         if 10000 <= serial <= 90000:
@@ -496,16 +571,27 @@ def _parse_bool_flag(raw: str, default: bool = False) -> bool:
     raise ValueError(f"Invalid yes/no value '{raw}'.")
 
 
+def _opt_float(raw: str, field_label: str, row_num: int) -> float | None:
+    if not raw.strip():
+        return None
+    try:
+        v = float(raw)
+        if v < 0:
+            raise ValueError()
+        return v
+    except ValueError as exc:
+        raise ValueError(f"Row {row_num}: {field_label} must be a non-negative number.") from exc
+
+
 def parse_and_validate_onboarding_xlsx(
     raw_bytes: bytes,
     *,
     skip_samples: bool = True,
 ) -> OnboardingPayload:
-    """Parse and strictly validate the single-sheet ``HRMS_Setup`` .xlsx file."""
+    """Parse and strictly validate the production-aligned ``HRMS_Setup`` .xlsx file."""
     rows = _extract_sheet_rows(raw_bytes)
     payload = OnboardingPayload()
 
-    # 1. Parse Section B Settings (any row before Section C header whose col A is a known setting key)
     emp_header_row_idx: int | None = None
     for r_idx in sorted(rows.keys()):
         r_map = rows[r_idx]
@@ -516,34 +602,76 @@ def parse_and_validate_onboarding_xlsx(
         if col_a in SETTINGS_KEYS:
             payload.settings[col_a] = r_map.get(2, "").strip()
 
-    # Validate & normalize settings
-    if "weekly_off_days" in payload.settings:
-        wo = payload.settings["weekly_off_days"].lower().replace("+", ",")
-        payload.settings["weekly_off_days"] = wo or "sun"
-    if "shift_start" in payload.settings and payload.settings["shift_start"]:
-        if not _TIME_RE.match(payload.settings["shift_start"]):
-            raise ValueError("Setting 'shift_start' must be 24-hour HH:MM (e.g. 09:30).")
-    if "shift_end" in payload.settings and payload.settings["shift_end"]:
-        if not _TIME_RE.match(payload.settings["shift_end"]):
-            raise ValueError("Setting 'shift_end' must be 24-hour HH:MM (e.g. 18:30).")
-    for int_key in ("late_grace_minutes", "half_day_min_minutes"):
+    if "week_off_days" in payload.settings:
+        wo_raw = payload.settings["week_off_days"].strip().lower()
+        payload.settings["week_off_days"] = WEEK_OFF_MAP.get(wo_raw, wo_raw)
+
+    for t_key in ("shift_start", "shift_end"):
+        if payload.settings.get(t_key) and not _TIME_RE.match(payload.settings[t_key]):
+            raise ValueError(f"Setting '{t_key}' must be 24-hour HH:MM (e.g. 10:00).")
+
+    for int_key in (
+        "late_grace_minutes",
+        "half_day_min_minutes",
+        "standard_work_minutes",
+        "late_slab_1_minutes",
+        "late_slab_2_minutes",
+        "late_marks_per_half_lop",
+        "auto_half_day_late_minutes",
+        "leave_max_carry_forward",
+        "notice_period_days",
+    ):
         if payload.settings.get(int_key):
             try:
                 v = int(float(payload.settings[int_key]))
-                if v < 0 or v > 1440:
+                if v < 0:
                     raise ValueError()
                 payload.settings[int_key] = str(v)
             except ValueError as exc:
                 raise ValueError(f"Setting '{int_key}' must be a valid non-negative integer.") from exc
-    for flt_key in ("paid_leave_monthly", "sick_leave_yearly", "casual_leave_yearly"):
+
+    for flt_key in (
+        "pl_accrual_per_month",
+        "pl_annual_quota",
+        "sl_annual_quota",
+        "cl_annual_quota",
+        "late_slab_1_penalty",
+        "late_slab_2_penalty",
+    ):
         if payload.settings.get(flt_key):
             try:
                 v = float(payload.settings[flt_key])
-                if v < 0 or v > 365:
+                if v < 0:
                     raise ValueError()
                 payload.settings[flt_key] = str(v)
             except ValueError as exc:
                 raise ValueError(f"Setting '{flt_key}' must be a valid non-negative number.") from exc
+
+    shifts_raw = payload.settings.pop("shifts_spec", "")
+    if shifts_raw:
+        for chunk in shifts_raw.split(","):
+            item = chunk.strip()
+            if not item:
+                continue
+            parts = [p.strip() for p in item.split("|")]
+            if len(parts) < 3:
+                raise ValueError(f"Shift '{item}' must be Name|HH:MM|HH:MM[|Grace|HalfDay|default].")
+            s_name, s_start, s_end = parts[0], parts[1], parts[2]
+            if not s_name or not _TIME_RE.match(s_start) or not _TIME_RE.match(s_end):
+                raise ValueError(f"Shift '{item}' has invalid name or HH:MM times.")
+            grace = int(parts[3]) if len(parts) > 3 and parts[3] else int(payload.settings.get("late_grace_minutes") or 15)
+            half_d = int(parts[4]) if len(parts) > 4 and parts[4] else int(payload.settings.get("half_day_min_minutes") or 240)
+            is_def = 1 if (len(parts) > 5 and parts[5].lower() == "default") else 0
+            payload.shifts.append(
+                {
+                    "name": s_name,
+                    "start_time": s_start,
+                    "end_time": s_end,
+                    "grace_minutes": grace,
+                    "half_day_minutes": half_d,
+                    "is_default": is_def,
+                }
+            )
 
     holidays_raw = payload.settings.pop("holidays_csv", "")
     if holidays_raw:
@@ -554,7 +682,7 @@ def parse_and_validate_onboarding_xlsx(
             if ":" not in item:
                 raise ValueError(f"Holiday '{item}' must be in YYYY-MM-DD:Holiday Name format.")
             d_part, h_name = item.split(":", 1)
-            norm_day = _normalize_date(d_part, "holidays_csv", 25)
+            norm_day = _normalize_date(d_part, "holidays_csv", 46)
             clean_name = h_name.strip()
             if not clean_name:
                 raise ValueError(f"Holiday name missing for date '{norm_day}'.")
@@ -563,7 +691,6 @@ def parse_and_validate_onboarding_xlsx(
     if emp_header_row_idx is None:
         return payload
 
-    # 2. Map Employee header columns dynamically (allows column reordering safety)
     hdr_row = rows[emp_header_row_idx]
     col_map: dict[str, int] = {}
     for ci, raw_hdr in hdr_row.items():
@@ -617,28 +744,26 @@ def parse_and_validate_onboarding_xlsx(
         if status not in ("active", "inactive"):
             raise ValueError(f"Row {r_idx}: invalid status '{status}' (use active or inactive).")
 
+        self_punch = (_get("self_punch_mode", "inherit") or "inherit").lower()
+        if self_punch not in ("inherit", "disabled", "enabled", "field_only"):
+            raise ValueError(f"Row {r_idx}: invalid self_punch_mode '{self_punch}'.")
+
         portal_role = (_get("portal_role", "employee") or "employee").lower()
-        if portal_role not in ("employee", "manager", "hr"):
+        if portal_role == "manager":
+            portal_role = "staff"
+        if portal_role not in ("employee", "staff", "hr", "admin"):
             raise ValueError(f"Row {r_idx}: invalid portal_role '{portal_role}'.")
 
-        try:
-            monthly_gross = float(_get("monthly_gross", "0") or 0)
-            if monthly_gross < 0:
-                raise ValueError()
-        except ValueError as exc:
-            raise ValueError(f"Row {r_idx}: monthly_gross must be a non-negative number.") from exc
+        monthly_gross = _opt_float(_get("monthly_gross", "0") or "0", "monthly_gross", r_idx) or 0.0
+        ret_enabled = 1 if _parse_bool_flag(_get("retention_enabled", "no"), False) else 0
+        remote_enabled = 1 if _parse_bool_flag(_get("remote_work_enabled", "no"), False) else 0
+        create_login = _parse_bool_flag(_get("create_portal_login", "yes"), True)
 
+        ret_pct = _opt_float(_get("retention_percent", "20") or "20", "retention_percent", r_idx) or 20.0
         try:
-            ret_enabled = 1 if _parse_bool_flag(_get("retention_enabled", "no"), False) else 0
-            create_login = _parse_bool_flag(_get("create_portal_login", "yes"), True)
-        except ValueError as exc:
-            raise ValueError(f"Row {r_idx}: {exc}") from exc
-
-        try:
-            ret_pct = float(_get("retention_percent", "20") or 20)
             ret_months = int(float(_get("retention_months", "3") or 3))
         except ValueError as exc:
-            raise ValueError(f"Row {r_idx}: invalid retention_percent or retention_months.") from exc
+            raise ValueError(f"Row {r_idx}: invalid retention_months.") from exc
 
         payload.employees.append(
             {
@@ -653,7 +778,24 @@ def parse_and_validate_onboarding_xlsx(
                 "joined_on": _normalize_date(_get("joined_on"), "joined_on", r_idx) or None,
                 "date_of_birth": _normalize_date(_get("date_of_birth"), "date_of_birth", r_idx) or None,
                 "anniversary": _normalize_date(_get("anniversary"), "anniversary", r_idx) or None,
+                "shift_name": _get("shift_name") or None,
+                "manager_code": _get("manager_code") or None,
                 "monthly_gross": monthly_gross,
+                "bank_name": _get("bank_name") or None,
+                "account_holder": _get("account_holder") or None,
+                "account_number": _get("account_number") or None,
+                "ifsc": _get("ifsc").upper() or None,
+                "pan": _get("pan").upper() or None,
+                "aadhaar_last4": _get("aadhaar_last4") or None,
+                "uan": _get("uan") or None,
+                "esic_ip": _get("esic_ip") or None,
+                "address": _get("address") or None,
+                "emergency_contact": _get("emergency_contact") or None,
+                "self_punch_mode": self_punch,
+                "remote_work_enabled": remote_enabled,
+                "custom_pl_accrual": _opt_float(_get("custom_pl_accrual"), "custom_pl_accrual", r_idx),
+                "custom_sl_quota": _opt_float(_get("custom_sl_quota"), "custom_sl_quota", r_idx),
+                "custom_cl_quota": _opt_float(_get("custom_cl_quota"), "custom_cl_quota", r_idx),
                 "retention_enabled": ret_enabled,
                 "retention_percent": ret_pct,
                 "retention_months": ret_months,

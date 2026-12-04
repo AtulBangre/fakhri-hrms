@@ -59,12 +59,13 @@ def _apply_onboarding_to_storage(
     uploads_dir: Path,
     *,
     settings_map: dict[str, str],
+    shifts: list[dict[str, Any]],
     holidays: list[tuple[str, str]],
     employees: list[dict[str, Any]],
     logo_data: tuple[bytes, str] | None,
     max_employees: int | None,
 ) -> dict[str, Any]:
-    """Apply settings, default shift, holidays, logo, and bulk employees into tenant DB."""
+    """Apply settings, shifts, holidays, logo, and bulk employees into tenant DB."""
     if max_employees and max_employees > 0 and employees:
         row = storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'")
         existing_active = int(row["n"] if row else 0)
@@ -77,37 +78,65 @@ def _apply_onboarding_to_storage(
 
     now = utcnow_iso()
     settings_applied = 0
-    shift_name = settings_map.get("default_shift_name", "").strip() or "General Shift"
-    shift_start = settings_map.get("shift_start", "").strip()
-    shift_end = settings_map.get("shift_end", "").strip()
-    grace_min = int(settings_map.get("late_grace_minutes") or 15)
-    half_day_min = int(settings_map.get("half_day_min_minutes") or 240)
-
     for k, v in settings_map.items():
-        if k == "default_shift_name" or v == "":
+        if v == "" and k != "week_off_days":
             continue
         storage.set_setting(k, v)
         settings_applied += 1
 
-    if shift_start and shift_end:
-        existing_shift = storage.query_one("SELECT id FROM shifts WHERE name = ?", (shift_name,))
-        storage.execute("UPDATE shifts SET is_default = 0")
+    shift_specs = list(shifts)
+    if not shift_specs and settings_map.get("shift_start") and settings_map.get("shift_end"):
+        shift_specs.append(
+            {
+                "name": "General Shift",
+                "start_time": settings_map["shift_start"],
+                "end_time": settings_map["shift_end"],
+                "grace_minutes": int(settings_map.get("late_grace_minutes") or 15),
+                "half_day_minutes": int(settings_map.get("half_day_min_minutes") or 240),
+                "is_default": 1,
+            }
+        )
+
+    for sh in shift_specs:
+        if sh.get("is_default"):
+            storage.execute("UPDATE shifts SET is_default = 0")
+        existing_shift = storage.query_one("SELECT id FROM shifts WHERE lower(name) = lower(?)", (sh["name"],))
         if existing_shift is None:
             storage.execute(
                 """
                 INSERT INTO shifts (name, start_time, end_time, grace_minutes, half_day_minutes, is_default, created_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (shift_name, shift_start, shift_end, grace_min, half_day_min, now),
+                (
+                    sh["name"],
+                    sh["start_time"],
+                    sh["end_time"],
+                    sh["grace_minutes"],
+                    sh["half_day_minutes"],
+                    sh["is_default"],
+                    now,
+                ),
             )
         else:
             storage.execute(
                 """
-                UPDATE shifts SET start_time = ?, end_time = ?, grace_minutes = ?, half_day_minutes = ?, is_default = 1
+                UPDATE shifts SET start_time = ?, end_time = ?, grace_minutes = ?, half_day_minutes = ?, is_default = ?
                 WHERE id = ?
                 """,
-                (shift_start, shift_end, grace_min, half_day_min, existing_shift["id"]),
+                (
+                    sh["start_time"],
+                    sh["end_time"],
+                    sh["grace_minutes"],
+                    sh["half_day_minutes"],
+                    sh["is_default"],
+                    existing_shift["id"],
+                ),
             )
+
+    shift_id_by_name = {
+        str(r["name"]).strip().lower(): int(r["id"])
+        for r in storage.query("SELECT id, name FROM shifts")
+    }
 
     holidays_added = 0
     for day_str, h_name in holidays:
@@ -126,28 +155,40 @@ def _apply_onboarding_to_storage(
         logo_fname = f"org_logo{ext}"
         (branding_dir / logo_fname).write_bytes(logo_bytes)
         storage.set_setting("org_logo_filename", logo_fname)
+        storage.execute(
+            "UPDATE payslip_templates SET logo_filename = ?, show_logo = 1 WHERE is_default = 1 AND (logo_filename IS NULL OR logo_filename = '')",
+            (logo_fname,),
+        )
         logo_saved = True
 
     employees_created = 0
     portal_credentials: list[dict[str, str]] = []
     if employees:
-        # Check against existing employees to fail before partial writes
         existing_codes = {
-            str(r["code"]).lower() for r in storage.query("SELECT code FROM employees")
+            str(r["code"]).lower(): int(r["id"]) for r in storage.query("SELECT id, code FROM employees")
         }
         for emp in employees:
             if emp["code"].lower() in existing_codes:
                 raise ValueError(f"Employee code '{emp['code']}' already exists in this organization.")
 
+        pending_managers: list[tuple[int, str]] = []
         for emp in employees:
+            shift_id = None
+            if emp.get("shift_name"):
+                shift_id = shift_id_by_name.get(emp["shift_name"].strip().lower())
+
             cur = storage.execute(
                 """
                 INSERT INTO employees (
                     code, name, email, phone, department, designation,
                     joined_on, date_of_birth, anniversary, employment_type, status,
-                    monthly_gross, retention_enabled, retention_percent, retention_months,
+                    shift_id, monthly_gross, bank_name, account_holder, account_number, ifsc,
+                    pan, aadhaar_last4, uan, esic_ip, address, emergency_contact,
+                    self_punch_mode, remote_work_enabled,
+                    custom_pl_accrual, custom_sl_quota, custom_cl_quota,
+                    retention_enabled, retention_percent, retention_months,
                     notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     emp["code"],
@@ -161,7 +202,23 @@ def _apply_onboarding_to_storage(
                     emp["anniversary"],
                     emp["employment_type"],
                     emp["status"],
+                    shift_id,
                     emp["monthly_gross"],
+                    emp.get("bank_name"),
+                    emp.get("account_holder"),
+                    emp.get("account_number"),
+                    emp.get("ifsc"),
+                    emp.get("pan"),
+                    emp.get("aadhaar_last4"),
+                    emp.get("uan"),
+                    emp.get("esic_ip"),
+                    emp.get("address"),
+                    emp.get("emergency_contact"),
+                    emp.get("self_punch_mode", "inherit"),
+                    emp.get("remote_work_enabled", 0),
+                    emp.get("custom_pl_accrual"),
+                    emp.get("custom_sl_quota"),
+                    emp.get("custom_cl_quota"),
                     emp["retention_enabled"],
                     emp["retention_percent"],
                     emp["retention_months"],
@@ -171,6 +228,9 @@ def _apply_onboarding_to_storage(
                 ),
             )
             emp_id = cur.lastrowid
+            existing_codes[emp["code"].lower()] = emp_id
+            if emp.get("manager_code"):
+                pending_managers.append((emp_id, emp["manager_code"].strip().lower()))
             employees_created += 1
 
             if emp.get("create_portal_login"):
@@ -212,6 +272,11 @@ def _apply_onboarding_to_storage(
                         }
                     )
 
+        for emp_id, mgr_code_lower in pending_managers:
+            mgr_id = existing_codes.get(mgr_code_lower)
+            if mgr_id and mgr_id != emp_id:
+                storage.execute("UPDATE employees SET manager_id = ? WHERE id = ?", (mgr_id, emp_id))
+
     return {
         "settings_applied": settings_applied,
         "holidays_added": holidays_added,
@@ -249,10 +314,12 @@ def provision_tenant(
     logo_data = validate_and_reencode_logo(logo_bytes) if logo_bytes else None
 
     merged_settings: dict[str, str] = {}
+    shifts: list[dict[str, Any]] = []
     holidays: list[tuple[str, str]] = []
     employees: list[dict[str, Any]] = []
     if onboarding_payload is not None:
         merged_settings.update(onboarding_payload.settings)
+        shifts = list(onboarding_payload.shifts)
         holidays = list(onboarding_payload.holidays)
         employees = list(onboarding_payload.employees)
     if settings_overrides:
@@ -311,11 +378,12 @@ def provision_tenant(
                 ),
             )
             storage.set_setting("org_name", org_name.strip())
-            if merged_settings or holidays or employees or logo_data is not None:
+            if merged_settings or shifts or holidays or employees or logo_data is not None:
                 onboard_summary = _apply_onboarding_to_storage(
                     storage,
                     uploads_dir,
                     settings_map=merged_settings,
+                    shifts=shifts,
                     holidays=holidays,
                     employees=employees,
                     logo_data=logo_data,
@@ -404,6 +472,7 @@ def onboard_excel_into_tenant(
             storage,
             uploads_dir,
             settings_map=onboarding_payload.settings,
+            shifts=onboarding_payload.shifts,
             holidays=onboarding_payload.holidays,
             employees=onboarding_payload.employees,
             logo_data=logo_data,

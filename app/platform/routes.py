@@ -539,7 +539,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         admin_password: str = Form(""),
         org_tagline: str = Form(""),
         currency_symbol: str = Form(""),
-        weekly_off_days: str = Form(""),
+        week_off_days: str = Form(""),
         shift_start: str = Form(""),
         shift_end: str = Form(""),
         late_grace_minutes: str = Form(""),
@@ -577,7 +577,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         settings_overrides = {
             "org_tagline": org_tagline.strip(),
             "currency_symbol": currency_symbol.strip(),
-            "weekly_off_days": weekly_off_days.strip().replace("+", ","),
+            "week_off_days": week_off_days.strip().replace("+", ","),
             "shift_start": shift_start.strip(),
             "shift_end": shift_end.strip(),
             "late_grace_minutes": late_grace_minutes.strip(),
