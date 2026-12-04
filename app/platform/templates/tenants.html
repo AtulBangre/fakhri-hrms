@@ -7,15 +7,25 @@
 {% block content %}
 <div class="card" id="provision-card" style="display:{{ 'block' if open_new else 'none' }};border-color:var(--brand-soft-border);background:#fffafa;">
   <div class="card-head">
-    <h3>Provision New Isolated Organization</h3>
-    <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('provision-card').style.display='none'">Cancel</button>
+    <div>
+      <h3 style="margin-bottom:3px;">Provision New Isolated Organization</h3>
+      <div style="font-size:12.5px;color:var(--muted);">Create isolated DB, apply logo &amp; settings, and bulk onboard employees from one single-sheet Excel (.xlsx).</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <a class="btn btn-ghost btn-sm" href="/tenants/onboarding-template.xlsx" onclick="window.showToast && window.showToast('Downloading sample HRMS setup Excel (.xlsx)...', 'info')">Download Sample Excel (.xlsx)</a>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('provision-card').style.display='none'">Cancel</button>
+    </div>
   </div>
-  <form method="post" action="/tenants" data-confirm="Provision this new isolated organization database and admin user?">
+  <form method="post" action="/tenants" enctype="multipart/form-data"
+        data-confirm-fn="buildProvisionSummary"
+        data-confirm-title="Confirm Organization Provisioning"
+        data-confirm-ok="Confirm &amp; Provision"
+        data-loading-text="Provisioning &amp; Onboarding...">
     <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
     <div class="form-grid">
-      <div><label for="p_org">Company Name</label><input id="p_org" name="org_name" placeholder="Acme Technologies" required /></div>
-      <div><label for="p_slug">Subdomain Slug (3-32 lowercase/hyphen)</label><input id="p_slug" name="slug" pattern="[a-z0-9][a-z0-9-]{1,30}[a-z0-9]" placeholder="acme" required /></div>
-      <div><label for="p_plan">Plan</label>
+      <div><label for="p_org">Company Name *</label><input id="p_org" name="org_name" placeholder="Acme Technologies" required /></div>
+      <div><label for="p_slug">Subdomain Slug * (3-32 lowercase/hyphen)</label><input id="p_slug" name="slug" pattern="[a-z0-9][a-z0-9-]{1,30}[a-z0-9]" placeholder="acme" required /></div>
+      <div><label for="p_plan">Plan *</label>
         <select id="p_plan" name="plan_id" required>
           {% for p in plans %}<option value="{{ p.id }}">{{ p.name }}</option>{% else %}<option value="">No active plans available</option>{% endfor %}
         </select>
@@ -23,13 +33,120 @@
       <div><label for="p_status">Initial Status</label>
         <select id="p_status" name="tenant_status"><option value="trial">trial</option><option value="active">active</option></select>
       </div>
-      <div><label for="p_aname">Admin Name</label><input id="p_aname" name="admin_name" placeholder="Full Name" required /></div>
-      <div><label for="p_aemail">Admin Email</label><input id="p_aemail" type="email" name="admin_email" placeholder="admin@company.com" required /></div>
+      <div><label for="p_aname">Admin Name *</label><input id="p_aname" name="admin_name" placeholder="Full Name" required /></div>
+      <div><label for="p_aemail">Admin Email *</label><input id="p_aemail" type="email" name="admin_email" placeholder="admin@company.com" required /></div>
       <div><label for="p_apass">Initial Password (optional)</label><input id="p_apass" type="password" minlength="8" name="admin_password" placeholder="Auto-generated if blank" /></div>
     </div>
+
+    <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line);">
+      <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:10px;">Logo &amp; Initial HRMS Settings (Optional — overrides Excel values if filled)</div>
+      <div class="form-grid">
+        <div>
+          <label for="p_logo">Organization Logo (PNG / JPG / WebP, max 2 MB)</label>
+          <input id="p_logo" type="file" name="org_logo" accept="image/png,image/jpeg,image/webp" onchange="previewProvisionLogo(this)" />
+          <div id="p_logo_preview_wrap" style="display:none;margin-top:8px;align-items:center;gap:10px;">
+            <img id="p_logo_preview" alt="Logo preview" style="height:36px;max-width:120px;object-fit:contain;border:1px solid var(--line);border-radius:6px;background:#fff;padding:3px;" />
+            <span id="p_logo_name" style="font-size:12px;color:var(--muted);"></span>
+          </div>
+        </div>
+        <div><label for="p_tagline">Tagline</label><input id="p_tagline" name="org_tagline" placeholder="People &amp; Attendance Portal" /></div>
+        <div><label for="p_curr">Currency Symbol</label>
+          <select id="p_curr" name="currency_symbol">
+            <option value="">Use Excel / Default (₹)</option>
+            <option value="₹">₹ (INR)</option>
+            <option value="$">$ (USD)</option>
+            <option value="€">€ (EUR)</option>
+            <option value="£">£ (GBP)</option>
+            <option value="AED">AED</option>
+          </select>
+        </div>
+        <div><label for="p_wo">Weekly Off Days</label>
+          <select id="p_wo" name="weekly_off_days">
+            <option value="">Use Excel / Default (Sunday)</option>
+            <option value="sun">Sunday only</option>
+            <option value="sat,sun">Saturday &amp; Sunday</option>
+            <option value="fri">Friday only</option>
+            <option value="none">None (7 days)</option>
+          </select>
+        </div>
+        <div><label for="p_sstart">Shift Start (HH:MM)</label><input id="p_sstart" name="shift_start" placeholder="09:30" pattern="([01]\d|2[0-3]):[0-5]\d" /></div>
+        <div><label for="p_send">Shift End (HH:MM)</label><input id="p_send" name="shift_end" placeholder="18:30" pattern="([01]\d|2[0-3]):[0-5]\d" /></div>
+        <div><label for="p_grace">Late Grace (minutes)</label><input id="p_grace" name="late_grace_minutes" type="number" min="0" max="240" placeholder="15" /></div>
+      </div>
+    </div>
+
+    <div style="margin-top:16px;padding:14px;border:1px dashed var(--brand-soft-border);border-radius:10px;background:#fff;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <label for="p_excel" style="margin:0;font-weight:700;">Upload Filled Onboarding Excel (.xlsx, max 5 MB)</label>
+        <span style="font-size:12px;color:var(--muted);">Single sheet <code>HRMS_Setup</code> with Settings + Employees</span>
+      </div>
+      <input id="p_excel" type="file" name="onboarding_excel" accept=".xlsx" onchange="validateExcelFileInput(this)" />
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500;font-size:12.5px;color:var(--muted);cursor:pointer;">
+        <input type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" />
+        Skip untouched sample rows (EMP001 / EMP002) if still present in the sheet
+      </label>
+    </div>
+
     <button type="submit" class="btn" style="margin-top:14px;" {% if not plans %}disabled title="Create an active plan first"{% endif %}>Create Isolated Tenant</button>
   </form>
 </div>
+<script>
+  function previewProvisionLogo(input) {
+    const wrap = document.getElementById('p_logo_preview_wrap');
+    const img = document.getElementById('p_logo_preview');
+    const lbl = document.getElementById('p_logo_name');
+    const file = input.files && input.files[0];
+    if (!file) { wrap.style.display = 'none'; return; }
+    if (file.size > 2 * 1024 * 1024) {
+      window.showToast && window.showToast('Logo must be 2 MB or smaller.', 'error');
+      input.value = '';
+      wrap.style.display = 'none';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      img.src = e.target.result;
+      lbl.textContent = file.name + ' (' + Math.round(file.size / 1024) + ' KB)';
+      wrap.style.display = 'flex';
+    };
+    reader.readAsDataURL(file);
+  }
+  function validateExcelFileInput(input) {
+    const file = input.files && input.files[0];
+    if (!file) return true;
+    if (!file.name.toLowerCase().endsWith('.xlsx')) {
+      window.showToast && window.showToast('Please select a valid .xlsx Excel file.', 'error');
+      input.value = '';
+      return false;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      window.showToast && window.showToast('Excel file exceeds 5 MB limit.', 'error');
+      input.value = '';
+      return false;
+    }
+    window.showToast && window.showToast('Excel attached: ' + file.name, 'info');
+    return true;
+  }
+  window.buildProvisionSummary = function(form) {
+    const org = (form.org_name.value || '').trim();
+    const slug = (form.slug.value || '').trim().toLowerCase();
+    const planSel = form.plan_id;
+    const planName = planSel.options[planSel.selectedIndex] ? planSel.options[planSel.selectedIndex].text : '';
+    const status = form.tenant_status.value;
+    const logoFile = form.org_logo && form.org_logo.files && form.org_logo.files[0];
+    const excelFile = form.onboarding_excel && form.onboarding_excel.files && form.onboarding_excel.files[0];
+    if (excelFile && !validateExcelFileInput(form.onboarding_excel)) return false;
+    return [
+      'Organization: ' + org + ' (' + slug + ')',
+      'Plan & Status: ' + planName + ' · ' + status,
+      'Admin Email: ' + (form.admin_email.value || '').trim(),
+      'Logo Attached: ' + (logoFile ? logoFile.name : 'None'),
+      'Onboarding Excel: ' + (excelFile ? excelFile.name : 'None (empty org)'),
+      '',
+      'Proceed to create isolated database and run onboarding?'
+    ].join('\n');
+  };
+</script>
 
 <div class="card">
   <div class="card-head">

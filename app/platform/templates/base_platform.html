@@ -47,6 +47,17 @@
     .flash-err { background:var(--danger-soft); color:var(--danger); border:1px solid #f5bcbc; }
     .flash-warn { background:var(--warn-soft); color:var(--warn); border:1px solid #f5d8a8; }
 
+    .toast-stack { position:fixed; top:18px; right:18px; z-index:9999; display:flex; flex-direction:column; gap:10px; max-width:380px; width:calc(100% - 36px); pointer-events:none; }
+    .toast { pointer-events:auto; display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:12px 14px; border-radius:11px; font-size:13px; font-weight:600; box-shadow:0 12px 30px rgba(0,0,0,.16); border:1px solid var(--line); background:#fff; color:var(--ink); animation:toastIn .18s ease-out; }
+    .toast-success { background:#ecfdf5; border-color:#a7f3d0; color:#065f46; }
+    .toast-error { background:#fef2f2; border-color:#fecaca; color:#991b1b; }
+    .toast-warning { background:#fffbeb; border-color:#fde68a; color:#92400e; }
+    .toast-info { background:#eff6ff; border-color:#bfdbfe; color:#1e40af; }
+    .toast-close { background:none; border:none; cursor:pointer; font-size:16px; line-height:1; color:inherit; opacity:.7; padding:0 2px; }
+    .toast-close:hover { opacity:1; }
+    @keyframes toastIn { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:translateY(0); } }
+    #confirmMessage { white-space:pre-line; line-height:1.55; }
+
     .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; margin-bottom:22px; }
     .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:18px; box-shadow:var(--shadow); }
     .kpi { position:relative; overflow:hidden; transition:transform .16s ease, box-shadow .16s ease; }
@@ -181,8 +192,10 @@
     </main>
   </div>
 
+  <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
   <dialog id="confirmDialog">
-    <h3>Confirm Action</h3>
+    <h3 id="confirmTitle">Confirm Action</h3>
     <p id="confirmMessage">Are you sure you want to proceed?</p>
     <div class="dlg-actions">
       <button type="button" class="btn btn-ghost btn-sm" id="confirmCancel">Cancel</button>
@@ -195,8 +208,32 @@
       document.getElementById('plat-nav').classList.toggle('open', open);
       document.getElementById('navBackdrop').classList.toggle('open', open);
     }
+    window.showToast = function(message, type) {
+      const stack = document.getElementById('toastStack');
+      if (!stack || !message) return;
+      const t = document.createElement('div');
+      t.className = 'toast toast-' + (type || 'info');
+      const span = document.createElement('span');
+      span.textContent = message;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-close';
+      btn.setAttribute('aria-label', 'Close notification');
+      btn.textContent = '×';
+      btn.onclick = function() { t.remove(); };
+      t.appendChild(span);
+      t.appendChild(btn);
+      stack.appendChild(t);
+      setTimeout(function() { if (t.parentNode) t.remove(); }, 5000);
+    };
     (function() {
+      const okVal = {{ (ok_msg or '') | tojson }};
+      const errVal = {{ (err_msg or '') | tojson }};
+      if (okVal) window.showToast(okVal, 'success');
+      if (errVal) window.showToast(errVal, 'error');
+
       const dlg = document.getElementById('confirmDialog');
+      const titleEl = document.getElementById('confirmTitle');
       const msg = document.getElementById('confirmMessage');
       const okBtn = document.getElementById('confirmProceed');
       const cancelBtn = document.getElementById('confirmCancel');
@@ -204,10 +241,18 @@
 
       document.addEventListener('submit', function(e) {
         const form = e.target;
-        const promptText = form.getAttribute('data-confirm');
+        const dynamicFn = form.getAttribute('data-confirm-fn');
+        let promptText = form.getAttribute('data-confirm');
+        if (dynamicFn && typeof window[dynamicFn] === 'function') {
+          const res = window[dynamicFn](form);
+          if (res === false) { e.preventDefault(); return; }
+          if (typeof res === 'string') promptText = res;
+        }
         if (promptText && !form.dataset.confirmed) {
           e.preventDefault();
           pendingForm = form;
+          titleEl.textContent = form.getAttribute('data-confirm-title') || 'Confirm Action';
+          okBtn.textContent = form.getAttribute('data-confirm-ok') || 'Confirm';
           msg.textContent = promptText;
           dlg.showModal();
         }
@@ -216,6 +261,12 @@
       okBtn.addEventListener('click', function() {
         if (pendingForm) {
           pendingForm.dataset.confirmed = '1';
+          const submitBtn = pendingForm.querySelector('button[type="submit"]');
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.dataset.origText = submitBtn.textContent;
+            submitBtn.textContent = pendingForm.getAttribute('data-loading-text') || 'Processing...';
+          }
           const f = pendingForm;
           pendingForm = null;
           dlg.close();

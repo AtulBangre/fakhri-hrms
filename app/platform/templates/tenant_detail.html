@@ -5,6 +5,12 @@
 <a class="btn btn-ghost btn-sm" href="/tenants/{{ tenant.slug }}/backup">Download .db Backup</a>
 {% endblock %}
 {% block content %}
+{% if onboard_creds_token %}
+<div class="flash flash-warn" style="margin-bottom:16px;">
+  <span><strong>Employee Portal Credentials Ready (one-time download):</strong> Download generated login credentials for newly onboarded employees.</span>
+  <a class="btn btn-sm" href="/tenants/{{ tenant.slug }}/onboard-credentials.csv?tok={{ onboard_creds_token }}">Download Credentials CSV</a>
+</div>
+{% endif %}
 <div class="grid">
   <div class="card kpi"><div class="kpi-label">Status</div><div class="kpi-val" style="text-transform:capitalize;">{{ tenant.status }}</div></div>
   <div class="card kpi"><div class="kpi-label">Active Staff</div><div class="kpi-val">{{ metrics.active_employees }} / {{ tenant.max_employees }}</div></div>
@@ -30,6 +36,7 @@
         <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
         <button type="submit" class="btn">1-Click Support Login</button>
       </form>
+      <a class="btn btn-ghost" href="/tenants/onboarding-template.xlsx" onclick="window.showToast && window.showToast('Downloading sample HRMS setup Excel (.xlsx)...', 'info')">Download Sample Excel (.xlsx)</a>
       {% if not tenant.is_primary %}
       {% set is_paused = tenant.status in ('suspended', 'expired') %}
       <form method="post" action="/tenants/{{ tenant.slug }}/status" data-confirm="{{ 'Reactivate access for ' ~ tenant.org_name ~ '?' if is_paused else 'Suspend ' ~ tenant.org_name ~ '? All logins for this company will be paused immediately.' }}">
@@ -48,6 +55,26 @@
       {% else %}
       <span class="badge brand">Protected Primary Organization</span>
       {% endif %}
+    </div>
+
+    <div style="margin-top:20px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#faf9f9;">
+      <h4 style="margin:0 0 6px;font-size:14.5px;">Bulk Onboard Employees / Update Settings &amp; Logo from Excel</h4>
+      <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted);">Upload a filled <code>HRMS_Setup</code> Excel (.xlsx) and/or a new Organization Logo for {{ tenant.org_name }}.</p>
+      <form method="post" action="/tenants/{{ tenant.slug }}/onboard-excel" enctype="multipart/form-data"
+            data-confirm="Apply uploaded Excel settings/employees and/or logo to {{ tenant.org_name }}?"
+            data-confirm-title="Confirm Bulk Onboarding"
+            data-loading-text="Importing...">
+        <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+        <div class="form-grid">
+          <div><label for="td_excel">Setup Excel (.xlsx, max 5 MB)</label><input id="td_excel" type="file" name="onboarding_excel" accept=".xlsx" /></div>
+          <div><label for="td_logo">Organization Logo (PNG/JPG/WebP, max 2 MB)</label><input id="td_logo" type="file" name="org_logo" accept="image/png,image/jpeg,image/webp" /></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500;font-size:12.5px;color:var(--muted);cursor:pointer;">
+          <input type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" />
+          Skip untouched sample rows (EMP001 / EMP002)
+        </label>
+        <button type="submit" class="btn btn-sm" style="margin-top:12px;">Upload &amp; Onboard</button>
+      </form>
     </div>
   </div>
 

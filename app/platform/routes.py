@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
+import io
 import json
 import re
+import secrets
 import sqlite3
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, FastAPI, Form, HTTPException, Request, status
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
 
 from ..auth import hash_password, verify_password
 from ..config import Settings
+from ..services.csvsafe import neutralize as csv_neutralize
 from .auth import (
     PLATFORM_COOKIE,
     PlatformAdmin,
@@ -45,7 +50,18 @@ from .billing import (
     verify_razorpay_signature,
 )
 from .master_db import MasterStorage
-from .provisioning import approve_trial_lead, provision_tenant, validate_slug
+from .onboarding_excel import (
+    MAX_XLSX_BYTES,
+    build_onboarding_template_xlsx,
+    parse_and_validate_onboarding_xlsx,
+)
+from .provisioning import (
+    MAX_LOGO_BYTES,
+    approve_trial_lead,
+    onboard_excel_into_tenant,
+    provision_tenant,
+    validate_slug,
+)
 from .public_api import build_public_router
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -483,8 +499,35 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             },
         )
 
+    _ONBOARD_CREDS_CACHE: dict[str, tuple[int, str, float, list[dict[str, str]]]] = {}
+
+    def _stash_onboard_creds(admin_id: int, slug: str, creds: list[dict[str, str]]) -> str | None:
+        if not creds:
+            return None
+        now = time.time()
+        for k in [k for k, v in _ONBOARD_CREDS_CACHE.items() if v[2] < now]:
+            _ONBOARD_CREDS_CACHE.pop(k, None)
+        tok = secrets.token_urlsafe(24)
+        _ONBOARD_CREDS_CACHE[tok] = (admin_id, slug, now + 300.0, creds)
+        return tok
+
+    @router.get("/tenants/onboarding-template.xlsx")
+    def download_onboarding_template(request: Request):
+        admin = _require_admin_or_redirect(request)
+        if isinstance(admin, RedirectResponse):
+            return admin
+        xlsx_bytes = build_onboarding_template_xlsx()
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": 'attachment; filename="fakhri_hrms_org_setup_template.xlsx"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     @router.post("/tenants")
-    def create_tenant_submit(
+    async def create_tenant_submit(
         request: Request,
         csrf: str = Form(..., alias="_csrf"),
         slug: str = Form(...),
@@ -494,12 +537,52 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         admin_name: str = Form(...),
         admin_email: str = Form(...),
         admin_password: str = Form(""),
+        org_tagline: str = Form(""),
+        currency_symbol: str = Form(""),
+        weekly_off_days: str = Form(""),
+        shift_start: str = Form(""),
+        shift_end: str = Form(""),
+        late_grace_minutes: str = Form(""),
+        skip_sample_rows: str = Form(""),
+        org_logo: UploadFile | None = File(None),
+        onboarding_excel: UploadFile | None = File(None),
     ):
         admin = _require_admin(request)
         verify_platform_csrf(admin, csrf)
         master = _get_master(request)
         if tenant_status not in ("trial", "active"):
             return _redir("/tenants?new=1", err="Invalid initial status.")
+
+        logo_bytes: bytes | None = None
+        if org_logo is not None and org_logo.filename:
+            logo_bytes = await org_logo.read(MAX_LOGO_BYTES + 1)
+            if len(logo_bytes) > MAX_LOGO_BYTES:
+                return _redir("/tenants?new=1", err="Organization logo must be 2 MB or smaller.")
+
+        onboarding_payload = None
+        if onboarding_excel is not None and onboarding_excel.filename:
+            if not onboarding_excel.filename.lower().endswith(".xlsx"):
+                return _redir("/tenants?new=1", err="Onboarding file must be an .xlsx Excel file.")
+            xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
+            if len(xlsx_bytes) > MAX_XLSX_BYTES:
+                return _redir("/tenants?new=1", err="Excel file exceeds 5 MB limit.")
+            try:
+                onboarding_payload = parse_and_validate_onboarding_xlsx(
+                    xlsx_bytes,
+                    skip_samples=(skip_sample_rows == "1"),
+                )
+            except ValueError as exc:
+                return _redir("/tenants?new=1", err=f"Excel error: {exc}")
+
+        settings_overrides = {
+            "org_tagline": org_tagline.strip(),
+            "currency_symbol": currency_symbol.strip(),
+            "weekly_off_days": weekly_off_days.strip().replace("+", ","),
+            "shift_start": shift_start.strip(),
+            "shift_end": shift_end.strip(),
+            "late_grace_minutes": late_grace_minutes.strip(),
+        }
+
         try:
             res = provision_tenant(
                 master,
@@ -512,22 +595,141 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 admin_email=admin_email,
                 admin_password=admin_password.strip() or None,
                 actor_email=admin.email,
+                logo_bytes=logo_bytes,
+                settings_overrides=settings_overrides,
+                onboarding_payload=onboarding_payload,
             )
         except ValueError as exc:
             return _redir("/tenants?new=1", err=str(exc))
 
         clean_slug = res["tenant"]["slug"]
-        resp = _redir(f"/tenants/{clean_slug}", ok=f"Organization '{org_name.strip()}' provisioned.")
+        ob = res.get("onboarding") or {}
+        parts = [f"Organization '{org_name.strip()}' provisioned."]
+        if ob.get("employees_created"):
+            parts.append(f"{ob['employees_created']} employees onboarded")
+        if ob.get("settings_applied"):
+            parts.append(f"{ob['settings_applied']} settings applied")
+        if ob.get("logo_saved"):
+            parts.append("logo saved")
+        ok_msg = " ".join(parts)
+
+        resp = _redir(f"/tenants/{clean_slug}", ok=ok_msg)
+        sec_cookie = _get_base_settings(request).secure_cookies
         if not admin_password.strip():
             resp.set_cookie(
                 "hrms_plat_temp_pw",
                 f"{res['admin_username']} / {res['temp_password']}",
                 httponly=True,
                 samesite="lax",
-                secure=_get_base_settings(request).secure_cookies,
+                secure=sec_cookie,
                 max_age=120,
             )
+        creds_tok = _stash_onboard_creds(admin.id, clean_slug, ob.get("portal_credentials") or [])
+        if creds_tok:
+            resp.set_cookie(
+                "hrms_plat_onboard_tok",
+                creds_tok,
+                httponly=True,
+                samesite="lax",
+                secure=sec_cookie,
+                max_age=300,
+            )
         return resp
+
+    @router.post("/tenants/{slug}/onboard-excel")
+    async def onboard_existing_tenant_excel(
+        request: Request,
+        slug: str,
+        csrf: str = Form(..., alias="_csrf"),
+        skip_sample_rows: str = Form(""),
+        org_logo: UploadFile | None = File(None),
+        onboarding_excel: UploadFile | None = File(None),
+    ):
+        admin = _require_admin(request)
+        verify_platform_csrf(admin, csrf)
+        master = _get_master(request)
+
+        logo_bytes: bytes | None = None
+        if org_logo is not None and org_logo.filename:
+            logo_bytes = await org_logo.read(MAX_LOGO_BYTES + 1)
+            if len(logo_bytes) > MAX_LOGO_BYTES:
+                return _redir(f"/tenants/{slug}", err="Organization logo must be 2 MB or smaller.")
+
+        if onboarding_excel is None or not onboarding_excel.filename:
+            if logo_bytes is None:
+                return _redir(f"/tenants/{slug}", err="Please select an .xlsx file or organization logo to upload.")
+            from .onboarding_excel import OnboardingPayload
+            payload = OnboardingPayload()
+        else:
+            if not onboarding_excel.filename.lower().endswith(".xlsx"):
+                return _redir(f"/tenants/{slug}", err="Onboarding file must be an .xlsx Excel file.")
+            xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
+            if len(xlsx_bytes) > MAX_XLSX_BYTES:
+                return _redir(f"/tenants/{slug}", err="Excel file exceeds 5 MB limit.")
+            try:
+                payload = parse_and_validate_onboarding_xlsx(
+                    xlsx_bytes,
+                    skip_samples=(skip_sample_rows == "1"),
+                )
+            except ValueError as exc:
+                return _redir(f"/tenants/{slug}", err=f"Excel error: {exc}")
+
+        try:
+            ob = onboard_excel_into_tenant(
+                master,
+                _get_base_settings(request),
+                slug=slug,
+                onboarding_payload=payload,
+                logo_bytes=logo_bytes,
+                actor_email=admin.email,
+            )
+        except ValueError as exc:
+            return _redir(f"/tenants/{slug}", err=str(exc))
+
+        msg = (
+            f"Onboarding complete: {ob['employees_created']} employees added, "
+            f"{ob['settings_applied']} settings updated, {ob['holidays_added']} holidays added."
+        )
+        resp = _redir(f"/tenants/{slug}", ok=msg)
+        creds_tok = _stash_onboard_creds(admin.id, slug, ob.get("portal_credentials") or [])
+        if creds_tok:
+            resp.set_cookie(
+                "hrms_plat_onboard_tok",
+                creds_tok,
+                httponly=True,
+                samesite="lax",
+                secure=_get_base_settings(request).secure_cookies,
+                max_age=300,
+            )
+        return resp
+
+    @router.get("/tenants/{slug}/onboard-credentials.csv")
+    def download_onboard_credentials(request: Request, slug: str, tok: str = ""):
+        admin = _require_admin(request)
+        entry = _ONBOARD_CREDS_CACHE.get(tok)
+        if not entry or entry[0] != admin.id or entry[1] != slug or entry[2] < time.time():
+            raise HTTPException(status_code=404, detail="Credentials download link expired or invalid.")
+        _ONBOARD_CREDS_CACHE.pop(tok, None)
+        creds = entry[3]
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["emp_code", "name", "username", "role", "temp_password"])
+        for c in creds:
+            writer.writerow([
+                csv_neutralize(c["emp_code"]),
+                csv_neutralize(c["name"]),
+                csv_neutralize(c["username"]),
+                csv_neutralize(c["role"]),
+                csv_neutralize(c["temp_password"]),
+            ])
+        return Response(
+            content=buf.getvalue().encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{slug}_employee_portal_credentials.csv"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @router.get("/tenants/{slug}", response_class=HTMLResponse)
     def tenant_detail_page(request: Request, slug: str):
@@ -552,6 +754,9 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         plan_modules = json.loads(tenant["plan_modules_json"] or "[]")
         flash = _flash_ctx(request)
         settings = _get_base_settings(request)
+        onboard_creds_tok = request.cookies.get("hrms_plat_onboard_tok", "")
+        if onboard_creds_tok and onboard_creds_tok not in _ONBOARD_CREDS_CACHE:
+            onboard_creds_tok = ""
         resp = templates.TemplateResponse(
             request,
             "tenant_detail.html",
@@ -567,10 +772,13 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 "plan_modules": plan_modules,
                 "all_modules": ALL_MODULE_KEYS,
                 "razorpay_configured": bool(settings.razorpay_key_id and settings.razorpay_key_secret),
+                "onboard_creds_token": onboard_creds_tok,
             },
         )
         if flash["temp_secret"]:
             resp.delete_cookie("hrms_plat_temp_pw")
+        if request.cookies.get("hrms_plat_onboard_tok"):
+            resp.delete_cookie("hrms_plat_onboard_tok")
         return resp
 
     @router.post("/tenants/{slug}/status")
