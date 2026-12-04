@@ -144,53 +144,137 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
     def platform_health() -> dict[str, str]:
         return {"status": "ok", "scope": "platform"}
 
+    _TOTP_CHALLENGE_COOKIE = "hrms_plat_totp_challenge"
+
+    def _sign_totp_challenge(admin_id: int, secret_key: str) -> str:
+        exp = int(time.time()) + 120
+        payload = f"{admin_id}:{exp}"
+        sig = hmac.new(secret_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return f"{payload}.{sig}"
+
+    def _read_totp_challenge(tok: str | None, secret_key: str) -> int | None:
+        if not tok or "." not in tok:
+            return None
+        payload, sig = tok.rsplit(".", 1)
+        expected = hmac.new(secret_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected) or ":" not in payload:
+            return None
+        aid_s, exp_s = payload.split(":", 1)
+        try:
+            if int(exp_s) < int(time.time()):
+                return None
+            return int(aid_s)
+        except ValueError:
+            return None
+
+    def _login_ctx(
+        *,
+        error: str | None = None,
+        info: str | None = None,
+        show_totp: bool = False,
+        email_value: str = "",
+    ) -> dict[str, Any]:
+        return {
+            "error": error,
+            "info": info,
+            "show_totp": show_totp,
+            "email_value": email_value,
+        }
+
     @router.get("/login", response_class=HTMLResponse)
     def login_page(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(request, "login.html", {"error": None})
+        return templates.TemplateResponse(request, "login.html", _login_ctx())
 
     @router.post("/login")
     def login_submit(
         request: Request,
-        email: str = Form(...),
-        password: str = Form(...),
+        email: str = Form(""),
+        password: str = Form(""),
         totp_code: str = Form(""),
     ):
         master = _get_master(request)
         settings = _get_base_settings(request)
         ip = request.client.host if request.client else "unknown"
+
+        challenge_admin_id = _read_totp_challenge(
+            request.cookies.get(_TOTP_CHALLENGE_COOKIE), settings.secret_key
+        )
+        admin: dict[str, Any] | None = None
+        if challenge_admin_id is not None and not password:
+            row = master.query_one(
+                "SELECT * FROM platform_admins WHERE id = ? AND is_active = 1",
+                (challenge_admin_id,),
+            )
+            if row is not None:
+                admin = dict(row)
+                email = admin["email"]
+
         fail_key = f"{ip}:{email.strip().lower()}"
         if is_platform_login_locked(fail_key):
             return templates.TemplateResponse(
                 request,
                 "login.html",
-                {"error": "Too many failed login attempts. Please wait 10 minutes."},
+                _login_ctx(
+                    error="Too many failed login attempts. Please wait 10 minutes.",
+                    email_value=email,
+                ),
                 status_code=429,
             )
 
-        admin = authenticate_platform_admin(master, email, password)
+        if admin is None:
+            admin = authenticate_platform_admin(master, email, password)
         if admin is None:
             record_platform_login_failure(fail_key)
             master.log_audit(email.strip().lower(), "PLATFORM_LOGIN_FAILED", ip_address=ip)
             return templates.TemplateResponse(
                 request,
                 "login.html",
-                {"error": "Invalid platform email or password."},
+                _login_ctx(
+                    error="Invalid platform email or password.",
+                    email_value=email,
+                ),
                 status_code=401,
             )
-        if admin.get("totp_secret") and not verify_totp_code(admin["totp_secret"], totp_code):
-            record_platform_login_failure(fail_key)
-            master.log_audit(admin["email"], "PLATFORM_TOTP_FAILED", ip_address=ip)
-            return templates.TemplateResponse(
-                request,
-                "login.html",
-                {"error": "Valid 6-digit 2FA Authenticator code is required."},
-                status_code=401,
-            )
+
+        if admin.get("totp_secret"):
+            if not totp_code.strip():
+                resp = templates.TemplateResponse(
+                    request,
+                    "login.html",
+                    _login_ctx(
+                        info="2FA is enabled on this account. Enter your 6-digit Authenticator code.",
+                        show_totp=True,
+                        email_value=admin["email"],
+                    ),
+                )
+                resp.set_cookie(
+                    _TOTP_CHALLENGE_COOKIE,
+                    _sign_totp_challenge(int(admin["id"]), settings.secret_key),
+                    httponly=True,
+                    samesite="lax",
+                    secure=settings.secure_cookies,
+                    max_age=120,
+                )
+                return resp
+            if not verify_totp_code(admin["totp_secret"], totp_code):
+                record_platform_login_failure(fail_key)
+                master.log_audit(admin["email"], "PLATFORM_TOTP_FAILED", ip_address=ip)
+                return templates.TemplateResponse(
+                    request,
+                    "login.html",
+                    _login_ctx(
+                        error="Valid 6-digit 2FA Authenticator code is required.",
+                        show_totp=True,
+                        email_value=admin["email"],
+                    ),
+                    status_code=401,
+                )
 
         clear_platform_login_failures(fail_key)
         token = sign_platform_session(settings, admin)
         master.log_audit(admin["email"], "PLATFORM_LOGIN", ip_address=ip)
         resp = RedirectResponse("/", status_code=303)
+        resp.delete_cookie(_TOTP_CHALLENGE_COOKIE)
         resp.set_cookie(
             PLATFORM_COOKIE,
             token,

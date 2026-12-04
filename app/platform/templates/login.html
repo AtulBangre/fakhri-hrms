@@ -17,9 +17,16 @@
     label { display:block; font-size:12.5px; font-weight:700; margin:14px 0 5px; color:#262626; }
     input { width:100%; padding:10px 12px; border-radius:9px; border:1px solid #e8e5e3; background:#faf9f9; color:#141414; font-size:14px; }
     input:focus { outline:none; border-color:#870808; background:#fff; box-shadow:0 0 0 3px rgba(135,8,8,.1); }
-    button { margin-top:20px; width:100%; padding:11px; border:none; border-radius:10px; background:linear-gradient(180deg,#a90a0a,#870808); color:#fff; font-weight:700; font-size:14px; cursor:pointer; box-shadow:0 4px 12px rgba(135,8,8,.25); }
-    button:hover { background:linear-gradient(180deg,#870808,#6f0606); }
+    button[type="submit"] { margin-top:20px; width:100%; padding:11px; border:none; border-radius:10px; background:linear-gradient(180deg,#a90a0a,#870808); color:#fff; font-weight:700; font-size:14px; cursor:pointer; box-shadow:0 4px 12px rgba(135,8,8,.25); }
+    button[type="submit"]:hover { background:linear-gradient(180deg,#870808,#6f0606); }
+    .pw-wrap { position:relative; display:flex; align-items:center; }
+    .pw-wrap input { padding-right:44px; }
+    .pw-eye { position:absolute; right:0; top:0; bottom:0; width:44px; background:none; border:none; cursor:pointer; padding:0; color:#737373; display:inline-flex; align-items:center; justify-content:center; }
+    .pw-eye:hover { color:#141414; }
     .err { background:#fdecec; border:1px solid #f5bcbc; color:#c91d1d; padding:9px 12px; border-radius:9px; font-size:13px; margin-bottom:14px; font-weight:700; }
+    .info { background:#eef4ff; border:1px solid #c7dafc; color:#1d4ed8; padding:9px 12px; border-radius:9px; font-size:13px; margin-bottom:14px; font-weight:600; }
+    .acct-chip { background:#faf9f9; border:1px solid #e8e5e3; border-radius:9px; padding:8px 12px; font-size:13px; color:#262626; display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+    .acct-chip a { color:#870808; font-weight:600; text-decoration:none; font-size:12px; }
     .foot { margin-top:16px; text-align:center; font-size:12px; color:#737373; }
   </style>
 </head>
@@ -33,14 +40,48 @@
       </div>
     </div>
     {% if error %}<div class="err">{{ error }}</div>{% endif %}
-    <label for="plat_email">Super Admin Email</label>
-    <input id="plat_email" type="email" name="email" placeholder="admin@company.com" required autofocus />
-    <label for="plat_pass">Password</label>
-    <input id="plat_pass" type="password" name="password" placeholder="Enter password" required />
-    <label for="plat_totp">2FA Code (if enabled)</label>
-    <input id="plat_totp" type="text" name="totp_code" inputmode="numeric" maxlength="6" placeholder="6-digit code (optional)" />
-    <button type="submit">Sign In to Control Plane</button>
+    {% if info %}<div class="info">{{ info }}</div>{% endif %}
+    {% if show_totp %}
+      <div class="acct-chip">
+        <span>{{ email_value }}</span>
+        <a href="/login">Change</a>
+      </div>
+      <input type="hidden" name="email" value="{{ email_value }}" />
+      <label for="plat_totp">2FA Authenticator Code</label>
+      <input id="plat_totp" type="text" name="totp_code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" required autofocus />
+      <button type="submit">Verify &amp; Sign In</button>
+    {% else %}
+      <label for="plat_email">Super Admin Email</label>
+      <input id="plat_email" type="email" name="email" value="{{ email_value or '' }}" placeholder="admin@company.com" required autofocus />
+      <label for="plat_pass">Password</label>
+      <div class="pw-wrap">
+        <input id="plat_pass" type="password" name="password" placeholder="Enter password" required autocomplete="current-password" />
+        <button type="button" id="toggle-plat-pass" class="pw-eye" aria-label="Show or hide password" title="Show/Hide password">
+          <svg id="plat-eye-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+          <svg id="plat-eye-off-icon" style="display:none" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+        </button>
+      </div>
+      <button type="submit">Sign In to Control Plane</button>
+    {% endif %}
     <div class="foot">Protected Platform Session · Isolated from Tenant Logins</div>
   </form>
+  <script>
+    (function () {
+      var btn = document.getElementById('toggle-plat-pass');
+      var input = document.getElementById('plat_pass');
+      var eye = document.getElementById('plat-eye-icon');
+      var eyeOff = document.getElementById('plat-eye-off-icon');
+      if (btn && input) {
+        btn.addEventListener('click', function () {
+          var show = input.type === 'password';
+          input.type = show ? 'text' : 'password';
+          if (eye && eyeOff) {
+            eye.style.display = show ? 'none' : 'inline-block';
+            eyeOff.style.display = show ? 'inline-block' : 'none';
+          }
+        });
+      }
+    })();
+  </script>
 </body>
 </html>
