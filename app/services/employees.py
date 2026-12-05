@@ -233,7 +233,7 @@ def stats(storage: Storage) -> dict[str, Any]:
             COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS active,
             COALESCE(SUM(CASE WHEN status = 'active' AND remote_work_enabled = 1 THEN 1 ELSE 0 END), 0) AS remote_work,
-            COALESCE(SUM(CASE WHEN face_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS face_enrolled,
+            COALESCE(SUM(CASE WHEN status = 'active' AND face_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS face_enrolled,
             COALESCE(SUM(CASE WHEN status = 'active' THEN monthly_gross ELSE 0 END), 0) AS monthly_payroll
         FROM employees
         """

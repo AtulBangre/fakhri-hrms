@@ -638,13 +638,23 @@
     startBtn.querySelector("strong").textContent = "Starting…";
     startBtn.querySelector("small").textContent = "allow the camera when asked";
 
-    navigator.mediaDevices.getUserMedia({
+    function openStream(constraints) {
+      return navigator.mediaDevices.getUserMedia(constraints);
+    }
+
+    openStream({
       video: {
         facingMode: { ideal: facing },
         width: { ideal: 1280 },
         height: { ideal: 720 }
       },
       audio: false
+    }).catch(function (err) {
+      var name = err && err.name;
+      if (name === "NotFoundError" || name === "OverconstrainedError") {
+        return openStream({ video: true, audio: false });
+      }
+      throw err;
     }).then(function (mediaStream) {
       if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
       stream = mediaStream;
@@ -670,9 +680,21 @@
       running = false;
       startBtn.hidden = false;
       startBtn.querySelector("strong").textContent = "Tap to retry";
-      startBtn.querySelector("small").textContent =
-        error && error.name === "NotAllowedError" ? "camera permission was denied" : "camera unavailable";
-      show("bad", "Camera blocked", (error && error.name) || "", 3500);
+      var errName = (error && error.name) || "";
+      var title = "Camera error";
+      var hint = "camera unavailable";
+      if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+        title = "Camera blocked";
+        hint = "allow camera permission in browser settings";
+      } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+        title = "No camera found";
+        hint = "no camera detected on this device";
+      } else if (errName === "NotReadableError" || errName === "TrackStartError") {
+        title = "Camera busy";
+        hint = "close other apps using the camera";
+      }
+      startBtn.querySelector("small").textContent = hint;
+      show("bad", title, errName, 3500);
       setState("bad");
       onReady(false);
     });
