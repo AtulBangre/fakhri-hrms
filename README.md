@@ -135,67 +135,102 @@ in-app user management.
 
 ---
 
-## Quickstart
+## Run in Local (Development)
 
-### 1. Personal / evaluation run (2 terminals)
-
-The HRMS deliberately owns **no face model** — it calls the Face API project.
-Start both:
+The HRMS works standalone for HR/payroll/leave/portal testing, and connects to the Face API (`http://127.0.0.1:8000`) for face enrolment and `/kiosk` scanning.
 
 ```bash
-# terminal 1 — the face service (models + recognition)
+# Terminal 1 — Start the Face API (models + recognition, personal/no-key mode)
 cd ../faceapi
-FACEAPI_AUTH_ENABLED=false ./.venv/bin/python3 cli.py serve      # http://127.0.0.1:8000
+FACEAPI_AUTH_ENABLED=false ./.venv/bin/python3 cli.py serve --port 8000
 
-# terminal 2 — the HRMS
-cd ../hrms
-bash scripts/setup_local.sh            # first time only: venv + deps + icons
-./.venv/bin/python3 cli.py init        # creates the hr and gate logins
-./.venv/bin/python3 cli.py serve       # http://127.0.0.1:8100
-```
+# Terminal 2 — First-time setup (creates .venv, installs deps, builds icons, runs cli.py init & doctor)
+cd ../fakhri-hrms
+bash scripts/setup_local.sh
 
-`cli.py init` prints the generated passwords (they are also written to
-`data/initial_credentials.txt`, mode 600). Then open:
-
-* **HR console** → <http://127.0.0.1:8100/dashboard>
-* **Gate kiosk** → <http://127.0.0.1:8100/kiosk>
-
-Want data to click through immediately?
-
-```bash
+# Optional: seed demo employees & create /me portal logins
 ./.venv/bin/python3 cli.py seed-demo --employees 12
-./.venv/bin/python3 cli.py seed-demo --employees 12 --enrol   # needs the Face API running
-
-# give everyone an employee-portal login (prints each password once)
 ./.venv/bin/python3 cli.py ess --missing-only
+
+# Start the HRMS server with Face API connected + Platform portal enabled locally
+# (HRMS_FACEAPI_KEY="" matches FACEAPI_AUTH_ENABLED=false; NO_PROXY avoids local proxy issues on macOS)
+NO_PROXY="127.0.0.1,localhost" HRMS_FACEAPI_KEY="" FACEAPI_SERVICE_KEY="" HRMS_PLATFORM_HOST=platform.localhost \
+  ./.venv/bin/python3 cli.py serve --port 8100 --reload
 ```
 
-### 2. Docker (both services, one command)
+Verify both services are connected:
 
 ```bash
-cp .env.example .env        # set HRMS_SECRET_KEY and HRMS_DEFAULT_HR_PASSWORD
+./.venv/bin/python3 cli.py doctor
+curl --noproxy "*" -s "http://127.0.0.1:8000/readyz"
+curl --noproxy "*" -s "http://127.0.0.1:8100/api/health"
+```
+
+### Local Dummy Login Credentials
+
+For local testing (`http://127.0.0.1:8100/login`), you can use or set these dummy accounts:
+
+| Role | Username | Password | Panel |
+|---|---|---|---|
+| **HR / Admin** | `hr` | `HrDemo@1234` | `http://127.0.0.1:8100/dashboard` |
+| **Gate Kiosk** | `kiosk` | `KioskDemo@1234` | `http://127.0.0.1:8100/kiosk` |
+| **Employee (ESS)** | `emp` | `EmpDemo@1234` | `http://127.0.0.1:8100/me` |
+
+To create or reset these credentials locally at any time:
+
+```bash
+./.venv/bin/python3 cli.py users password hr --password "HrDemo@1234"
+./.venv/bin/python3 cli.py users add kiosk --role kiosk --device "Main Gate" --password "KioskDemo@1234"
+./.venv/bin/python3 cli.py users password emp --password "EmpDemo@1234"
+./.venv/bin/python3 cli.py users list
+```
+
+Other useful local CLI helpers:
+
+```bash
+./.venv/bin/python3 cli.py migrate-tenants        # run tenant DB migrations
+./.venv/bin/pytest -q --tb=line                   # run full test suite
+```
+
+### Docker (local or single-server full stack)
+
+```bash
+cp .env.example .env        # set HRMS_SECRET_KEY, HRMS_DEFAULT_HR_PASSWORD, FACEAPI_SERVICE_KEY
 docker compose up -d --build
 docker compose logs api | grep -i login      # first-run credentials
 ```
 
-`docker-compose.yml` starts the Face API on the internal network **and** the
-HRMS, with volumes for both databases. Add `--profile tls` for automatic HTTPS
-via Caddy (required before the gate phone's camera will work — see below).
+`docker-compose.yml` starts `api`, `faceapi`, `waha`, and (with `--profile tls`) `caddy`.
 
-### 3. Verify the whole chain
+---
 
-With both services running:
+## Navigating All Panels & URLs
+
+| Panel / Area | Role Required | Local URL (`:8100`) | Live Production URL | Notes |
+|---|---|---|---|---|
+| **Login** | Public | `http://127.0.0.1:8100/login` | `https://hrms.fakhriitservices.com/login` | Sign in for HR, Admin, Staff, Employee, or Kiosk |
+| **HR & Admin Console** | `hr` / `admin` / `staff` | `http://127.0.0.1:8100/dashboard` | `https://hrms.fakhriitservices.com/dashboard` | Shared HR + Admin dashboard, approvals, live scans |
+| **Employees & Face Enrol** | `hr` / `admin` | `http://127.0.0.1:8100/employees` | `https://hrms.fakhriitservices.com/employees` | Directory, salary revisions, bulk CSV, org chart (`/employees/chart`) |
+| **Attendance & Register** | `hr` / `admin` | `http://127.0.0.1:8100/attendance` | `https://hrms.fakhriitservices.com/attendance` | Daily board, `/attendance/register`, `/regularizations` |
+| **Leave Management** | `hr` / `admin` | `http://127.0.0.1:8100/leave` | `https://hrms.fakhriitservices.com/leave` | Tabs: `?tab=pending`, `?tab=records`, `?tab=balances`, `?tab=holidays` |
+| **Payroll & Payslips** | `hr` / `admin` | `http://127.0.0.1:8100/payroll` | `https://hrms.fakhriitservices.com/payroll` | Monthly runs, `/payslips`, `/deductions`, `/payroll/retention` |
+| **Loans, Expenses, Docs, Exits** | `hr` / `admin` | `http://127.0.0.1:8100/loans` | `https://hrms.fakhriitservices.com/loans` | Also `/expenses`, `/documents`, `/assets`, `/exits`, `/profile-requests` |
+| **Org Settings & Logins** | `hr` / `admin` | `http://127.0.0.1:8100/settings` | `https://hrms.fakhriitservices.com/settings` | Logins (`#logins`), shifts, holidays, WhatsApp/SMTP, rules |
+| **Plan & Billing (Tenant)** | `hr` / `admin` | `http://127.0.0.1:8100/billing` | `https://hrms.fakhriitservices.com/billing` | Plan usage, Razorpay checkout, GST invoices, ZIP export |
+| **Gate Kiosk Scanner** | `kiosk` / `hr` / `admin` | `http://127.0.0.1:8100/kiosk` | `https://hrms.fakhriitservices.com/kiosk` | Full-screen face scanner (requires HTTPS on phones/tablets) |
+| **Employee Self-Service (ESS)** | `employee` | `http://127.0.0.1:8100/me` | `https://hrms.fakhriitservices.com/me` | `/me/attendance`, `/me/leave`, `/me/payslips`, `/me/loans`, `/me/field`, `/me/profile` |
+| **Platform Super-Admin Portal** | Platform Admin | `http://platform.localhost:8100/login` *(requires `HRMS_PLATFORM_HOST=platform.localhost`)* | `https://platform.hrms.fakhriitservices.com/login` | Tenants (`/tenants`), Plans (`/plans`), Billing (`/billing`), Leads (`/leads`), Integrations (`/integrations`) |
+| **Healthcheck** | Public | `http://127.0.0.1:8100/healthz?deep=1` | `https://hrms.fakhriitservices.com/healthz?deep=1` | Checks master DB, shared state, and open tenant DBs |
+
+### Verify the whole chain (E2E)
+
+With both HRMS and Face API running locally:
 
 ```bash
 ./.venv/bin/python3 scripts/verify_e2e.py \
     --hr-password '<from data/initial_credentials.txt>' \
     --kiosk-password '<from data/initial_credentials.txt>'
 ```
-
-It creates two employees, enrols two real faces, recognises one of them from a
-**different photo**, checks in, checks out, refuses a faceless photo, exercises
-the debounce, exports CSVs and runs a payroll month — over real HTTP against the
-real models.
 
 ---
 
@@ -368,7 +403,7 @@ hrms/
 │   ├── templates/         72+ branded Jinja templates (responsive PWA & desktop)
 │   └── static/            css/app.css · fonts/ (NotoSans) · js/ (app, kiosk, face-login, passkey, pwa) · sw.js
 ├── scripts/               preflight.sh, deploy_zero_downtime.sh, make_icons.py, seed_demo.py, verify_e2e.py
-├── tests/                 555+ unit & integration tests across 24 test modules
+├── tests/                 800+ unit & integration tests across test modules
 ├── deploy/                Caddyfile (TLS reverse proxy)
 ├── cli.py                 Administrative CLI (doctor, init, serve, users, ess, seed-demo)
 └── Dockerfile · docker-compose.yml · .env.example
@@ -379,7 +414,7 @@ hrms/
 ## Tests
 
 ```bash
-./.venv/bin/pytest                      # 555+ tests, ~70 s
+./.venv/bin/pytest                      # 800+ tests
 ./.venv/bin/python3 cli.py doctor        # environment + face service check
 ./.venv/bin/python3 scripts/verify_e2e.py --help
 ```
@@ -438,12 +473,57 @@ Share → *Add to Home Screen*. Chrome/Android shows *Install app* in the menu.
 
 ---
 
-## Deploy
+## Push & Deploy
 
-See [docs/DEPLOY.md](docs/DEPLOY.md) for the VPS walkthrough (both services,
-systemd, HTTPS, backups, monitoring, hardening) and
-[docs/HR_GUIDE.md](docs/HR_GUIDE.md) for the day-to-day operating guide to hand
-to the HR team.
+### 1. Pre-push checks & Push to GitHub (`main`)
+
+```bash
+# Run syntax check + full test suite before committing
+./.venv/bin/python3 -m compileall -q app tests
+./.venv/bin/pytest -q --tb=line
+
+# Review, commit, and push
+git status
+git add -A
+git commit -m "Describe your change"
+git push origin main
+```
+
+### 2. Deploy to Production VPS (`140.245.224.173`)
+
+```bash
+# 1. SSH into the VPS and pull latest code
+ssh ubuntu@140.245.224.173
+cd /home/ubuntu/apps/fakhri-hrms
+git pull origin main
+
+# 2. Rebuild the API image and restart the container
+# (DOCKER_BUILDKIT=0 avoids legacy buildx stalls on small 1 GB RAM VPS instances)
+DOCKER_BUILDKIT=0 docker build -t fakhri-hrms:latest .
+docker compose up -d api
+
+# 3. Reload Caddy if deploy/Caddyfile changed
+docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+
+# 4. Run tenant database migrations before traffic hits new code
+docker exec fakhri-hrms-api-1 python cli.py migrate-tenants
+```
+
+### 3. Post-deploy Verification
+
+```bash
+# Container status & startup logs (on VPS)
+docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
+docker logs --tail 30 fakhri-hrms-api-1
+curl -s http://127.0.0.1:8100/healthz?deep=1
+
+# Public HTTPS checks (from local or anywhere)
+curl -sI https://hrms.fakhriitservices.com/login | head -n 5
+curl -sI https://platform.hrms.fakhriitservices.com/login | head -n 5
+curl -s https://hrms.fakhriitservices.com/healthz?deep=1
+```
+
+See [docs/DEPLOY.md](docs/DEPLOY.md) for full VPS setup, TLS (`deploy/Caddyfile`), backups, strict production env vars (`HRMS_BACKUP_KEY`, `RAZORPAY_WEBHOOK_SECRET`, `HRMS_STRICT_PRODUCTION=1`), and [docs/HR_GUIDE.md](docs/HR_GUIDE.md) for the HR operating guide.
 
 ## Compliance — read before going live
 

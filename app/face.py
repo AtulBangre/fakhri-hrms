@@ -238,6 +238,12 @@ class FaceService:
             return
         try:
             with self._client() as client:
+                probe = client.get(f"/v1/collections/{col}", timeout=self._scan_timeout)
+                if probe.status_code == 200:
+                    self._ready_collections.add(col)
+                    if col == self.collection:
+                        self._collection_ready = True
+                    return
                 response = client.post(
                     "/v1/collections",
                     json={"name": col, "description": f"Fakhri HRMS faces ({col})"},
