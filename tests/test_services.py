@@ -1306,7 +1306,8 @@ def test_statutory_deductions_global_setting(storage: Storage, settings) -> None
     emp = employees_service.get_employee(storage, emp_id)
     # Give employee auto statutory mode
     employees_service.set_salary(
-        storage, emp_id, monthly_gross=20000, basic=10000, statutory_mode="auto", professional_tax=200
+        storage, emp_id, monthly_gross=20000, basic=10000, statutory_mode="auto", professional_tax=200,
+        effective_from="2026-11-01",
     )
 
     # 1. By default, statutory_deductions_enabled is "no" -> 0 PF, 0 ESI, 0 PT

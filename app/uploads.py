@@ -49,10 +49,43 @@ def enforce_storage_quota(settings: Settings, tenant: dict | None, extra_bytes: 
         return
     cap_mb = int(tenant.get("max_storage_mb") or 512)
     cap_bytes = cap_mb * 1024 * 1024
-    root = Path(settings.data_dir)
-    used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0
+    used = storage_used_bytes(settings)
     if used + extra_bytes > cap_bytes:
         raise UploadError(f"Organization storage quota ({cap_mb} MB) reached. Upgrade plan for more space.")
+    _bump_storage_used(settings, extra_bytes)
+
+
+#: The full disk walk runs at most this often per organisation; uploads in between add to it.
+STORAGE_RECOUNT_SECONDS = 3600
+
+
+def storage_used_bytes(settings: Settings) -> int:
+    """Bytes used by the organisation's folder (database + uploads), from a cached running total.
+
+    Walking every file on each upload made uploads slower as a tenant grew. The total is
+    recounted at most hourly and kept in the shared store between recounts.
+    """
+    from .shared_state import store
+
+    key = f"storage_used:{Path(settings.data_dir).resolve()}"
+    cached = store().get(key)
+    if cached is not None:
+        return int(cached)
+    root = Path(settings.data_dir)
+    used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0
+    store().put(key, used, STORAGE_RECOUNT_SECONDS)
+    return used
+
+
+def _bump_storage_used(settings: Settings, extra_bytes: int) -> None:
+    if extra_bytes <= 0:
+        return
+    from .shared_state import store
+
+    key = f"storage_used:{Path(settings.data_dir).resolve()}"
+    cached = store().get(key)
+    if cached is not None:
+        store().put(key, int(cached) + int(extra_bytes), STORAGE_RECOUNT_SECONDS)
 
 
 def read_capped(fileobj, limit: int = MAX_BYTES, chunk: int = 256 * 1024) -> bytes:

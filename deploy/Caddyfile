@@ -20,8 +20,21 @@ platform.hrms.fakhriitservices.com {
 		on_demand
 	}
 	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
 	reverse_proxy api:8100 {
 		header_up X-Real-IP {remote_host}
+		transport http {
+			read_timeout 120s
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
 	}
 }
 

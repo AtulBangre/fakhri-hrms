@@ -17,10 +17,32 @@ router = APIRouter(tags=["meta"])
 
 
 @router.get("/healthz", include_in_schema=False)
-async def healthz() -> dict:
+async def healthz(request: Request, deep: int = 0):
     # async on purpose: answered on the event loop, so it still responds when every
     # worker thread is busy (Docker / systemd watch this endpoint)
-    return {"status": "ok", "service": "hrms", "version": __version__}
+    body: dict = {"status": "ok", "service": "hrms", "version": __version__}
+    if not deep:
+        return body
+    # ?deep=1 for uptime monitors: master database, shared store and pool, all cheap.
+    from fastapi.responses import JSONResponse
+
+    checks: dict = {}
+    master = getattr(request.app.state, "master_db", None)
+    try:
+        if master is not None:
+            master.query_one("SELECT 1 AS ok")
+            checks["master_db"] = "ok"
+        from ..shared_state import store
+
+        store().count("healthz", 1)
+        checks["shared_state"] = "ok"
+        pool = getattr(request.app.state, "tenant_pool", None)
+        if pool is not None:
+            checks["open_tenant_dbs"] = pool.open_count
+    except Exception as exc:  # pragma: no cover
+        checks["error"] = type(exc).__name__
+        return JSONResponse({**body, "status": "degraded", "checks": checks}, status_code=503)
+    return {**body, "checks": checks}
 
 
 #: These photos are personal, so a shared browser or proxy must not keep them.
@@ -197,9 +219,15 @@ def punch_photo(
     if not user.is_hr:
         return Response(status_code=403)
     if user.role == "staff":
-        from ..rbac import user_has_permission
+        from ..rbac import check_employee_dept_scope, user_has_permission
         if not user_has_permission(storage, user, "attendance.view"):
             return Response(status_code=403)
+        att_row = storage.query_one(
+            "SELECT employee_id FROM attendance WHERE in_photo = ? OR out_photo = ? LIMIT 1",
+            (filename, filename),
+        )
+        if att_row:
+            check_employee_dept_scope(storage, user, int(att_row["employee_id"]))
     try:
         path = path_for(settings, "punches", filename)
         if not path.exists():

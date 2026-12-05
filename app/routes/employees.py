@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..config import DEFAULT_PL_ACCRUAL_PER_MONTH
+
 import math
 
 import json
@@ -124,6 +126,19 @@ def list_page(
     )
 
 
+def _scoped_department_filter(storage, user: SessionUser, department: str):
+    """Limit an export to a dept-scoped staff member's departments (never wider than asked)."""
+    from ..rbac import user_dept_scope
+
+    scope = user_dept_scope(storage, user)
+    if not scope:
+        return department
+    if department:
+        allowed = {d.strip().lower() for d in scope}
+        return [department] if department.strip().lower() in allowed else ["__no_department_in_scope__"]
+    return scope
+
+
 @router.get("/export.xlsx")
 def export_xlsx(
     request: Request,
@@ -137,6 +152,7 @@ def export_xlsx(
     status: str = "all",
 ):
     """Download full employee records in styled Excel (.xlsx) spreadsheet format."""
+    department = _scoped_department_filter(storage, user, department)
     xlsx_bytes = employees_export.export_employees_xlsx(
         storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status
     )
@@ -162,6 +178,7 @@ def export_csv(
     status: str = "all",
 ):
     """Download full employee records in UTF-8 BOM CSV format for Excel."""
+    department = _scoped_department_filter(storage, user, department)
     csv_text = employees_export.export_employees_csv(
         storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status
     )
@@ -391,7 +408,7 @@ def new_page(
         form=prefill,
         pl_policy_mode=storage.get_setting("pl_policy_mode", "accrual"),
         pl_annual_default=storage.get_float("pl_annual_quota", 6.0),
-        pl_accrual_default=storage.get_float("pl_accrual_per_month", 0.5),
+        pl_accrual_default=storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH),
         month_presets=_month_presets(today),
     )
 
@@ -412,7 +429,7 @@ def _form_error(request, user, storage, data, message):
         managers=storage.query("SELECT id, code, name, designation, department, email FROM employees WHERE status = 'active' ORDER BY name"),
         pl_policy_mode=storage.get_setting("pl_policy_mode", "accrual"),
         pl_annual_default=storage.get_float("pl_annual_quota", 6.0),
-        pl_accrual_default=storage.get_float("pl_accrual_per_month", 0.5),
+        pl_accrual_default=storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH),
         status_code=422,
     )
 
@@ -636,7 +653,7 @@ def edit_page(
         company_punch_mode=storage.get_setting("allow_employee_self_punch", "disabled"),
         pl_policy_mode=storage.get_setting("pl_policy_mode", "accrual"),
         pl_annual_default=storage.get_float("pl_annual_quota", 6.0),
-        pl_accrual_default=storage.get_float("pl_accrual_per_month", 0.5),
+        pl_accrual_default=storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH),
         month_presets=_month_presets(today),
     )
 
@@ -1015,6 +1032,9 @@ def delete_document(
     verify_form_csrf(user, csrf)
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     try:
+        doc_row = records.get_document(storage, document_id)
+        if int(doc_row["employee_id"]) != int(employee_id):
+            raise HTTPException(status_code=404, detail="Document not found for this employee.")
         records.delete_document(storage, settings, document_id, actor=user.username)
     except ValueError as exc:
         return redirect(f"/employees/{employee_id}#documents", err=str(exc))

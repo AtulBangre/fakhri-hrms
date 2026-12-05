@@ -16,7 +16,8 @@ from app.platform.routes import create_platform_app
 
 
 def _setup_platform(tmp_path):
-    settings = Settings(data_dir=tmp_path, secret_key="unit-test-secret-key", saas_mode=True)
+    settings = Settings(data_dir=tmp_path, secret_key="unit-test-secret-key", saas_mode=True,
+                        public_cors_origins="https://hrms.com")
     bootstrap_saas(
         tmp_path,
         admin_email="kuldeepmaurya4296@gmail.com",
@@ -76,8 +77,13 @@ def test_platform_login_isolation_and_primary_protection(tmp_path):
         master.close()
 
 
-def test_public_api_cors_leads_provisioning_and_no_default_hr_leak(tmp_path):
+def test_public_api_cors_leads_provisioning_and_no_default_hr_leak(tmp_path, monkeypatch):
+    from app.platform import public_api
+
+    sent: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(public_api, "send_platform_email", lambda _s, to, subject, html: sent.append((to, subject, html)) or True)
     app, master, settings = _setup_platform(tmp_path)
+    master.execute("INSERT OR REPLACE INTO platform_settings (key, value) VALUES ('auto_approve_trials', '0')")
     try:
         client = TestClient(app)
 
@@ -104,7 +110,23 @@ def test_public_api_cors_leads_provisioning_and_no_default_hr_leak(tmp_path):
             },
         )
         assert lead_resp.status_code == 201
-        assert lead_resp.json()["status"] == "pending"
+        assert lead_resp.json()["status"] == "verification_sent"
+        assert master.get_tenant_by_slug("acme-labs") is None
+        # Unknown origins get no CORS grant.
+        assert "access-control-allow-origin" not in client.get(
+            "/api/public/plans", headers={"Origin": "https://evil.example"}).headers
+
+        # The email owner confirms the address; with auto-approval off the lead waits for review.
+        assert sent and sent[0][0] == "riya@acmelabs.in"
+        verify_url = re.search(r'href="([^"]+verify-trial\?token=[^"]+)"', sent[0][2]).group(1)
+        verify_path = verify_url.split("://", 1)[-1].split("/", 1)[1]
+        # Opening the link (as an email scanner would) only shows a confirm button.
+        assert client.get("/" + verify_path).status_code == 200
+        assert master.query_one("SELECT status FROM trial_leads WHERE email = 'riya@acmelabs.in'")["status"] == "unverified"
+        token = verify_path.split("token=", 1)[1]
+        assert client.post("/api/public/verify-trial", data={"token": token}).status_code == 200
+        lead_row = master.query_one("SELECT id, status FROM trial_leads WHERE email = 'riya@acmelabs.in'")
+        assert lead_row["status"] == "pending"
         assert master.get_tenant_by_slug("acme-labs") is None
 
         # Super Admin logs in and 1-click approves the lead
@@ -114,7 +136,7 @@ def test_public_api_cors_leads_provisioning_and_no_default_hr_leak(tmp_path):
         )
         leads_html = client.get("/leads").text
         csrf = _extract_csrf(leads_html)
-        lead_id = lead_resp.json()["lead_id"]
+        lead_id = lead_row["id"]
         app_resp = client.post(f"/leads/{lead_id}/approve", data={"_csrf": csrf}, follow_redirects=False)
         assert app_resp.status_code == 303
         assert app_resp.headers["location"].startswith("/tenants/acme-labs")
@@ -156,7 +178,7 @@ def test_billing_idempotency_encrypted_meta_secret_and_support_token(tmp_path):
         )
         raw_row = master.query_one("SELECT value FROM platform_settings WHERE key = 'meta_access_token'")
         assert raw_row is not None
-        assert raw_row["value"].startswith("enc1:")
+        assert raw_row["value"].startswith("enc2:")
         assert "EAAG-SUPER-SECRET-TOKEN" not in raw_row["value"]
         assert decrypt_secret(settings, raw_row["value"]) == "EAAG-SUPER-SECRET-TOKEN"
         assert "EAAG-SUPER-SECRET-TOKEN" not in client.get("/integrations").text
@@ -218,23 +240,32 @@ def test_billing_idempotency_encrypted_meta_secret_and_support_token(tmp_path):
         import hashlib, hmac, json as _json
 
         settings.razorpay_webhook_secret = "rzp-wh-test-secret"
-        wh_body = _json.dumps(
-            {
-                "event": "payment.captured",
-                "payload": {
-                    "payment": {
-                        "entity": {
-                            "id": "pay_rzp_999",
-                            "amount": 249900,
-                            "notes": {"tenant_slug": "fakhri", "plan_id": str(fakhri["plan_id"]), "billing_cycle": "monthly"},
-                        }
-                    }
-                },
-            }
-        ).encode("utf-8")
-        wh_sig = hmac.new(b"rzp-wh-test-secret", wh_body, hashlib.sha256).hexdigest()
-        wh_resp = client.post("/webhooks/razorpay", content=wh_body, headers={"X-Razorpay-Signature": wh_sig})
+        master.execute(
+            "INSERT INTO razorpay_orders (order_id, tenant_id, plan_id, billing_cycle, amount_paise, status, created_by) "
+            "VALUES ('order_rzp_1', ?, ?, 'monthly', 249900, 'created', 'test')",
+            (fakhri["id"], fakhri["plan_id"]),
+        )
+
+        def _webhook(payment_id: str, amount: int, order_id: str = "order_rzp_1"):
+            body = _json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": {
+                "id": payment_id, "order_id": order_id, "amount": amount, "currency": "INR", "status": "captured",
+            }}}}).encode("utf-8")
+            sig = hmac.new(b"rzp-wh-test-secret", body, hashlib.sha256).hexdigest()
+            return client.post("/webhooks/razorpay", content=body, headers={"X-Razorpay-Signature": sig})
+
+        # Underpayment against the stored order amount is rejected and nothing is recorded.
+        under = _webhook("pay_rzp_short", 100)
+        assert under.status_code == 200 and under.json()["ok"] is False
+        assert master.query_one("SELECT id FROM tenant_subscriptions WHERE gateway_payment_id = 'pay_rzp_short'") is None
+        # Unknown orders are acknowledged but never applied.
+        assert _webhook("pay_rzp_x", 249900, order_id="order_elsewhere").json().get("ignored") == "unknown order"
+
+        master.execute("UPDATE razorpay_orders SET status = 'created' WHERE order_id = 'order_rzp_1'")
+        wh_resp = _webhook("pay_rzp_999", 249900)
         assert wh_resp.status_code == 200
-        assert master.query_one("SELECT id FROM tenant_subscriptions WHERE gateway_payment_id = 'pay_rzp_999'") is not None
+        row = master.query_one("SELECT * FROM tenant_subscriptions WHERE gateway_payment_id = 'pay_rzp_999'")
+        assert row is not None and row["amount_paid_inr"] == 2499.0 and row["razorpay_order_id"] == "order_rzp_1"
+        assert _webhook("pay_rzp_999", 249900).status_code == 200  # Razorpay retries are idempotent
+        assert master.query_one("SELECT COUNT(*) AS n FROM tenant_subscriptions WHERE gateway_payment_id = 'pay_rzp_999'")["n"] == 1
     finally:
         master.close()

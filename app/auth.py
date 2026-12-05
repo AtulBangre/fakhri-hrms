@@ -423,7 +423,8 @@ def revoke_sessions(storage: Storage, user_id: int) -> None:
 def change_password(storage: Storage, user_id: int, new_password: str) -> None:
     password_hash, salt = hash_password(new_password)
     storage.execute(
-        "UPDATE users SET password_hash = ?, salt = ?, session_version = session_version + 1 WHERE id = ?",
+        "UPDATE users SET password_hash = ?, salt = ?, session_version = session_version + 1, "
+        "must_change_password = 0 WHERE id = ?",
         (password_hash, salt, user_id),
     )
 

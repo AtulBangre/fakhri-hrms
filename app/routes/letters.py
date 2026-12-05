@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from typing import Any
 from fastapi import APIRouter, Depends, Form, Request, Response
 
 from ..auth import SessionUser, require_hr, verify_form_csrf

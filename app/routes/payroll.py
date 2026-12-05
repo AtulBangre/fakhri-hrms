@@ -303,6 +303,14 @@ def view_slip(
     )
 
 
+def _deny_if_dept_scoped_payroll(storage, user: SessionUser) -> None:
+    if user.role == "staff":
+        from fastapi import HTTPException
+        from ..rbac import user_dept_scope
+        if user_dept_scope(storage, user):
+            raise HTTPException(status_code=403, detail="Department-scoped staff cannot export company-wide payroll registers.")
+
+
 @router.get("/export.csv")
 def export(
     user: SessionUser = Depends(require_hr),
@@ -310,6 +318,7 @@ def export(
     settings=Depends(get_settings_dep),
     period: str | None = None,
 ):
+    _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
     return PlainTextResponse(
         payroll.payroll_csv(storage, period),
@@ -325,6 +334,7 @@ def export_payout(
     settings=Depends(get_settings_dep),
     period: str | None = None,
 ):
+    _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
     csv_text = payroll.export_bank_payout_csv(storage, period)
     return PlainTextResponse(
@@ -349,6 +359,9 @@ def set_single_slip_status(
     slip = payroll.get_slip(storage, slip_id)
     if not slip:
         return redirect("/payroll", err="Payslip not found.")
+    if user.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     try:
         payroll.set_slip_status(storage, slip_id, status, actor=user.username, reason=reason)
     except employees_service.ValidationError as exc:
@@ -373,6 +386,9 @@ def email_single_slip(
     slip = payroll.get_slip(storage, slip_id)
     if not slip:
         return redirect("/payroll", err="Payslip not found.")
+    if user.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     emp = employees_service.get_employee(storage, slip["employee_id"])
     email = (emp or {}).get("email")
     phone = (emp or {}).get("phone")
@@ -438,6 +454,9 @@ def email_bulk_slips(
         slip = payroll.get_slip(storage, sid)
         if not slip or slip.get("status") == "on_hold":
             continue
+        if user.role == "staff":
+            from ..rbac import check_employee_dept_scope
+            check_employee_dept_scope(storage, user, int(slip["employee_id"]))
         emp = employees_service.get_employee(storage, slip["employee_id"])
         email = (emp or {}).get("email")
         phone = (emp or {}).get("phone")
@@ -500,6 +519,12 @@ def set_bulk_slips_status(
     settings=Depends(get_settings_dep),
 ):
     verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        for sid in slip_ids:
+            s_row = payroll.get_slip(storage, sid)
+            if s_row:
+                check_employee_dept_scope(storage, user, int(s_row["employee_id"]))
     try:
         count = payroll.bulk_set_slip_status(storage, period, slip_ids, status, actor=user.username, reason=reason)
     except employees_service.ValidationError as exc:
@@ -518,6 +543,7 @@ def export_zip(
     settings=Depends(get_settings_dep),
     period: str | None = None,
 ):
+    _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
     zip_bytes = payroll.export_payslips_zip(storage, settings, period)
     return Response(
@@ -534,6 +560,7 @@ def export_ecr(
     settings=Depends(get_settings_dep),
     period: str | None = None,
 ):
+    _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
     ecr_text = payroll.export_epfo_ecr(storage, period)
     return PlainTextResponse(
@@ -550,6 +577,7 @@ def export_esic(
     settings=Depends(get_settings_dep),
     period: str | None = None,
 ):
+    _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
     csv_text = payroll.export_esic_return(storage, period)
     return PlainTextResponse(

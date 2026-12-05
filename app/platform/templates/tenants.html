@@ -46,6 +46,14 @@
           </div>
         </div>
         <div><label for="p_tagline">Tagline</label><input id="p_tagline" name="org_tagline" value="People & Attendance Portal" placeholder="People &amp; Attendance Portal" /></div>
+        <div><label for="p_preset">Industry Preset</label>
+          <select id="p_preset" name="industry_preset" onchange="applyIndustryPreset(this.value)">
+            <option value="generic" selected>General / Standard Office</option>
+            <option value="services">Services / IT / Agency (5-day, Calendar)</option>
+            <option value="factory">Factory / Production (Multi-Shift, 26-day, OT)</option>
+            <option value="school">School / College / Coaching (Academic Cycle)</option>
+          </select>
+        </div>
         <div><label for="p_curr">Currency Symbol *</label>
           <select id="p_curr" name="currency_symbol" required>
             <option value="₹" selected>₹ (INR)</option>
@@ -79,6 +87,13 @@
         <input id="p_skip_samples" type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" onchange="if(document.getElementById('p_excel').files.length) analyzeOnboardingExcel();" />
         Skip untouched sample rows (EMP001 / EMP002) if still present in the sheet
       </label>
+      <div id="adminRowsConfirm" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12.5px;">
+        <div id="adminRowsList" style="margin-bottom:6px;"></div>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">
+          <input id="p_confirm_admin" type="checkbox" name="confirm_admin_rows" value="1" style="width:auto;" />
+          I confirm the HR/Admin logins in this sheet. Each gets full access to the organisation.
+        </label>
+      </div>
       <div id="excelStatusBar" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;font-size:12.5px;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"></div>
     </div>
 
@@ -146,6 +161,24 @@
 <script>
   let _logoDataUrl = '';
   let _excelAnalysis = null;
+
+  function applyIndustryPreset(preset) {
+    const map = {
+      services: { wo: '5,6', s: '09:30', e: '18:30', g: '15' },
+      factory:  { wo: '6',   s: '09:00', e: '18:00', g: '10' },
+      school:   { wo: '6',   s: '08:00', e: '14:30', g: '10' },
+      generic:  { wo: '6',   s: '10:00', e: '18:30', g: '15' },
+    };
+    const cfg = map[preset] || map.generic;
+    const wo = document.getElementById('p_wo');
+    const ss = document.getElementById('p_sstart');
+    const se = document.getElementById('p_send');
+    const gr = document.getElementById('p_grace');
+    if (wo) wo.value = cfg.wo;
+    if (ss) ss.value = cfg.s;
+    if (se) se.value = cfg.e;
+    if (gr) gr.value = cfg.g;
+  }
 
   function _escHtml(s) {
     return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -218,6 +251,7 @@
         window.showToast && window.showToast(data.error || 'Excel validation failed.', 'error');
       } else {
         _excelAnalysis = data;
+        renderAdminRows(data);
       }
       renderExcelDialog(_excelAnalysis, file.name);
       document.getElementById('excelPreviewDialog').showModal();
@@ -227,7 +261,18 @@
     }
   }
 
+  function renderAdminRows(data) {
+    const rows = (data && data.admin_rows) || [];
+    const box = document.getElementById('adminRowsConfirm');
+    document.getElementById('p_confirm_admin').checked = false;
+    if (!rows.length) { box.style.display = 'none'; return; }
+    document.getElementById('adminRowsList').innerHTML = '<strong>' + rows.length + ' HR/Admin login(s) will be created:</strong> ' +
+      rows.map(r => '<code>' + _escHtml(r.emp_code) + '</code> ' + _escHtml(r.name) + ' (' + _escHtml(r.role) + ')').join(', ');
+    box.style.display = 'block';
+  }
+
   function renderExcelDialog(data, filename) {
+    renderAdminRows(data);
     const errCount = (data.error_rows || []).length;
     const validCount = (data.valid_rows || []).length;
     const skipCount = data.skipped_samples || 0;
@@ -297,6 +342,11 @@
     if (_excelAnalysis && (_excelAnalysis.error_rows || []).length > 0) {
       window.showToast && window.showToast('Please fix or clear the Excel errors before creating the tenant.', 'error');
       document.getElementById('excelPreviewDialog').showModal();
+      return;
+    }
+    if (_excelAnalysis && (_excelAnalysis.admin_rows || []).length && !document.getElementById('p_confirm_admin').checked) {
+      window.showToast && window.showToast('Tick the box to confirm the HR/Admin logins in the sheet.', 'error');
+      document.getElementById('adminRowsConfirm').scrollIntoView({ block: 'center' });
       return;
     }
 

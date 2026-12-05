@@ -54,6 +54,10 @@ BRAND = {
 }
 
 
+#: Paid leave earned per month of service when no setting is saved (one value everywhere).
+DEFAULT_PL_ACCRUAL_PER_MONTH = 1.5
+
+
 def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
@@ -101,7 +105,10 @@ class Settings:
     session_cookie: str = "hrms_session"
     hr_session_hours: int = field(default_factory=lambda: int(_env("HRMS_SESSION_HOURS", "12")))
     kiosk_session_days: int = field(default_factory=lambda: int(_env("HRMS_KIOSK_SESSION_DAYS", "7")))
-    secure_cookies: bool = field(default_factory=lambda: _env_bool("HRMS_SECURE_COOKIES", False))
+    #: Cookies carry ``Secure`` (HTTPS only). On by default for SaaS deployments.
+    secure_cookies: bool = field(
+        default_factory=lambda: _env_bool("HRMS_SECURE_COOKIES", _env_bool("HRMS_SAAS_MODE", False))
+    )
 
     # --- multi-tenant SaaS (disabled by default for v1 safety) ------------
     saas_mode: bool = field(default_factory=lambda: _env_bool("HRMS_SAAS_MODE", False))
@@ -113,6 +120,14 @@ class Settings:
     razorpay_key_id: str = field(default_factory=lambda: _env("RAZORPAY_KEY_ID", "") or _env("HRMS_RAZORPAY_KEY_ID", ""))
     razorpay_key_secret: str = field(default_factory=lambda: _env("RAZORPAY_KEY_SECRET", "") or _env("HRMS_RAZORPAY_KEY_SECRET", ""))
     razorpay_webhook_secret: str = field(default_factory=lambda: _env("RAZORPAY_WEBHOOK_SECRET", "") or _env("HRMS_RAZORPAY_WEBHOOK_SECRET", ""))
+    #: Extra browser origins allowed to call /api/public (comma separated). The platform's
+    #: own domains and the Capacitor app origins are always allowed.
+    public_cors_origins: str = field(default_factory=lambda: _env("HRMS_PUBLIC_CORS_ORIGINS", ""))
+    #: Optional Cloudflare Turnstile captcha for the public trial sign-up.
+    turnstile_site_key: str = field(default_factory=lambda: _env("HRMS_TURNSTILE_SITE_KEY", ""))
+    turnstile_secret: str = field(default_factory=lambda: _env("HRMS_TURNSTILE_SECRET", ""))
+    #: Refuse to start a SaaS deployment whose security settings are unsafe.
+    strict_production: bool = field(default_factory=lambda: _env_bool("HRMS_STRICT_PRODUCTION", False))
 
     # --- misc -------------------------------------------------------------
     public_base_url: str = field(default_factory=lambda: _env("HRMS_PUBLIC_BASE_URL", "https://hrms.fakhriitservices.com"))
@@ -317,7 +332,7 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "no = Do not automatically email payslips when payroll is finalised · yes = Automatically email PDF payslips to employees with an email address upon finalisation."),
     ("pl_policy_mode", "accrual", "Paid leave policy", "select:accrual|fixed",
      "accrual = earns leave monthly per month of service · fixed = full annual quota granted upfront each financial year."),
-    ("pl_accrual_per_month", "1.5", "Paid leave accrual / month", "number",
+    ("pl_accrual_per_month", str(DEFAULT_PL_ACCRUAL_PER_MONTH), "Paid leave accrual / month", "number",
      "Used in accrual mode: months of service x this value."),
     ("pl_annual_quota", "6.0", "Paid leave annual quota / year", "number",
      "Used in fixed mode: annual paid leave granted each financial year."),
@@ -327,8 +342,23 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "Annual casual leave quota granted to each employee."),
     ("leave_carry_forward", "no", "Carry forward leaves", "select:no|yes",
      "Whether unused leaves from previous cycle carry forward into the new cycle."),
-    ("leave_carry_forward_cycle", "financial_year", "Leave carry forward cycle", "select:financial_year|calendar_year",
-     "financial_year = 1 April to 31 March · calendar_year = 1 January to 31 December."),
+    ("leave_carry_forward_cycle", "financial_year", "Leave carry forward cycle", "select:financial_year|calendar_year|academic_year",
+     "financial_year = 1 April to 31 March · calendar_year = 1 January to 31 December · academic_year = 1 June to 31 May."),
+    ("support_access", "full", "Platform support access", "select:full|read_only|off",
+     "full = the vendor's support team can sign in to help (every visit is logged and emailed to admins) · "
+     "read_only = support can look but not change anything · off = no support sign-in."),
+    ("overtime_enabled", "no", "Automatic Overtime (OT) pay", "select:no|yes",
+     "yes = Pay extra hours worked beyond shift duration (minimum shift OT threshold applies)."),
+    ("overtime_rate_multiplier", "1.5", "Overtime rate multiplier", "number",
+     "Hourly overtime multiplier (e.g. 1.5 for 1.5x or 2.0 for double rate)."),
+    ("overtime_max_hours_per_day", "4", "Overtime cap per day (hours)", "number",
+     "Most overtime paid for one day, so a forgotten check-out is not paid as overtime. 0 = no cap."),
+    ("overtime_max_hours_per_month", "0", "Overtime cap per month (hours)", "number",
+     "Most overtime paid in a month (the Factories Act allows about 50 hours a quarter). 0 = no cap."),
+    ("flexi_window_minutes", "0", "Flexi-hours arrival window (minutes)", "number",
+     "0 = strict shift start + grace · >0 = employees arriving within this many minutes of shift start are not marked late."),
+    ("department_late_overrides", "{}", "Department late policy overrides (JSON)", "text",
+     "Optional JSON map of department name -> {grace_minutes, policy_mode} for cadre-specific rules (e.g. Teaching vs Admin)."),
     ("leave_max_carry_forward", "0", "Max carry forward days (0 = unlimited)", "number",
      "Maximum number of unused leave days to carry forward. 0 = carry forward all unused days."),
     ("week_off_days", "6", "Weekly off days", "weekdays",

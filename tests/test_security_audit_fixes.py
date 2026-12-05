@@ -105,11 +105,10 @@ def test_security_audit_fixes_s1_s2_s3_s4_s6_s7_s8(tmp_path: Path):
 
     app = create_app(settings)
     with TestClient(app) as client:
-        # S2: Expired nonce cleanup must not raise NameError (_USED_NONCES)
-        plat_auth._USED_SUPPORT_NONCES["expired-test-nonce"] = int(time.time()) - 60
+        # S2: support tokens are single use, tracked in the shared store (all workers)
         tok = plat_auth.create_support_token(settings, "xss-org", "owner@fakhri.test")
         assert plat_auth.verify_support_token(settings, tok, "xss-org") is not None
-        assert "expired-test-nonce" not in plat_auth._USED_SUPPORT_NONCES
+        assert plat_auth.verify_support_token(settings, tok, "xss-org") is None
 
         # S6: Caddy domain check rejects unregistered subdomains, allows registered tenant
         r_bad_dom = client.get("http://localhost/internal/caddy-allow-domain?domain=random999.localhost")

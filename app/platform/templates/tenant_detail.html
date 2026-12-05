@@ -52,6 +52,16 @@
       {% else %}
       <span class="badge">Archived</span>
       {% endif %}
+      {% if tenant.deletion_requested_at %}
+      <span class="badge expired">Closure requested {{ tenant.deletion_requested_at[:10] }} by {{ tenant.deletion_requested_by }}</span>
+      {% endif %}
+      {% if tenant.archived_at or tenant.deletion_requested_at %}
+      <form method="post" action="/tenants/{{ tenant.slug }}/purge" data-confirm="Permanently delete all data of {{ tenant.org_name }}? This cannot be undone.">
+        <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+        <input name="confirm_slug" placeholder="type {{ tenant.slug }}" style="width:140px" autocomplete="off" />
+        <button type="submit" class="btn btn-danger">Delete data permanently</button>
+      </form>
+      {% endif %}
       {% else %}
       <span class="badge brand">Protected Primary Organization</span>
       {% endif %}
@@ -72,6 +82,10 @@
         <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500;font-size:12.5px;color:var(--muted);cursor:pointer;">
           <input type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" />
           Skip untouched sample rows (EMP001 / EMP002)
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:6px;font-weight:500;font-size:12.5px;color:var(--muted);cursor:pointer;">
+          <input type="checkbox" name="confirm_admin_rows" value="1" style="width:auto;" />
+          I confirm any HR/Admin logins in this sheet (they get full access). Leave unticked to refuse such rows.
         </label>
         <button type="submit" class="btn btn-sm" style="margin-top:12px;">Upload &amp; Onboard</button>
       </form>
@@ -242,7 +256,6 @@ async function startRazorpayCheckout() {
         vfd.append('razorpay_order_id', resp.razorpay_order_id || data.order.id);
         vfd.append('razorpay_payment_id', resp.razorpay_payment_id || '');
         vfd.append('razorpay_signature', resp.razorpay_signature || '');
-        vfd.append('amount_inr', String((Number(data.order.amount || 0) / 100).toFixed(2)));
         const vres = await fetch('/tenants/{{ tenant.slug }}/razorpay-verify', { method: 'POST', body: vfd });
         const vdata = await vres.json().catch(() => ({}));
         if (vres.ok && vdata.ok) {

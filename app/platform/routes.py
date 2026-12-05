@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import csv
 import hashlib
 import hmac
@@ -9,6 +11,7 @@ import html as html_lib
 import io
 import json
 import re
+import base64
 import secrets
 import sqlite3
 import tempfile
@@ -18,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import BackgroundTasks, APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -26,6 +29,7 @@ from starlette.background import BackgroundTask
 
 from ..auth import hash_password, verify_password
 from ..config import Settings
+from ..deps import get_client_ip
 from ..services.csvsafe import neutralize as csv_neutralize
 from .auth import (
     PLATFORM_COOKIE,
@@ -42,9 +46,14 @@ from .auth import (
     verify_platform_csrf,
     verify_totp_code,
 )
-from .backup_offsite import create_encrypted_snapshot
+from .backup_offsite import create_encrypted_snapshot, run_tenant_backups
 from .billing import (
+    PaymentRejected,
+    create_checkout_order,
     create_razorpay_order,
+    monthly_recurring_revenue,
+    render_invoice_html,
+    settle_razorpay_payment,
     record_subscription,
     run_daily_billing_checks,
     verify_razorpay_payment_signature,
@@ -80,6 +89,8 @@ ALL_MODULE_KEYS: tuple[tuple[str, str], ...] = (
     ("ai_cloud", "Ask HR AI, Audit & Cloud Sync"),
 )
 
+logger = logging.getLogger("hrms.platform.routes")
+
 
 def _get_master(request: Request) -> MasterStorage:
     master = getattr(request.app.state, "master_db", None)
@@ -92,10 +103,26 @@ def _get_base_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+_TOTP_EXEMPT_PREFIXES = ("/account", "/logout", "/login")
+
+
+def _needs_totp_setup(request: Request, admin: PlatformAdmin) -> bool:
+    """With HRMS_STRICT_PRODUCTION, platform admins must turn on two-step verification first."""
+    if not getattr(_get_base_settings(request), "strict_production", False):
+        return False
+    if request.url.path.startswith(_TOTP_EXEMPT_PREFIXES):
+        return False
+    row = _get_master(request).query_one("SELECT totp_secret FROM platform_admins WHERE id = ?", (admin.id,))
+    return not (row and row.get("totp_secret"))
+
+
 def _require_admin(request: Request) -> PlatformAdmin:
     admin = get_platform_session(request, _get_base_settings(request))
     if admin is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Platform login required.")
+    if _needs_totp_setup(request, admin):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Turn on two-step verification on the Account page first.")
     return admin
 
 
@@ -103,6 +130,8 @@ def _require_admin_or_redirect(request: Request) -> PlatformAdmin | RedirectResp
     admin = get_platform_session(request, _get_base_settings(request))
     if admin is None:
         return RedirectResponse("/login", status_code=303)
+    if _needs_totp_setup(request, admin):
+        return _redir("/account", err="Turn on two-step verification to continue. It is required for platform admins.")
     return admin
 
 
@@ -117,11 +146,47 @@ def _redir(url: str, *, ok: str | None = None, err: str | None = None, anchor: s
     return RedirectResponse(url, status_code=303)
 
 
+TEMP_SECRET_COOKIE = "hrms_plat_temp_tok"
+
+
+def _cookie_key(settings: Any) -> str:
+    """Key for the short-lived 2FA cookies (never the raw secret, never empty)."""
+    from .auth import derive_key
+
+    return derive_key(settings, "platform-2fa-cookies").hex()
+
+#: Platform-wide business settings shown on the Integrations page.
+BUSINESS_SETTING_DEFAULTS = {
+    "supplier_legal_name": "Fakhri IT Services",
+    "supplier_gstin": "",
+    "supplier_address": "",
+    "supplier_state_code": "",
+    "supplier_sac": "997331",
+    "gst_rate_percent": "18",
+    "prices_include_gst": "0",
+    "invoice_prefix": "FHR",
+    "auto_approve_trials": "1",
+}
+
+
+def _stash_temp_secret(resp: Response, text: str, *, secure: bool) -> None:
+    """Show a generated password once. The cookie carries only a random handle; the
+    secret itself sits in the shared store for two minutes and is deleted when shown."""
+    from ..shared_state import store
+
+    tok = secrets.token_urlsafe(24)
+    store().put(f"plat_temp:{tok}", text, 120)
+    resp.set_cookie(TEMP_SECRET_COOKIE, tok, httponly=True, samesite="strict", secure=secure, max_age=120)
+
+
 def _flash_ctx(request: Request) -> dict[str, Any]:
+    from ..shared_state import store
+
+    tok = request.cookies.get(TEMP_SECRET_COOKIE, "")
     return {
         "ok_msg": request.query_params.get("ok"),
         "err_msg": request.query_params.get("err"),
-        "temp_secret": request.cookies.get("hrms_plat_temp_pw", ""),
+        "temp_secret": (store().pop(f"plat_temp:{tok}") or "") if tok else "",
     }
 
 
@@ -212,10 +277,10 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
     ):
         master = _get_master(request)
         settings = _get_base_settings(request)
-        ip = request.client.host if request.client else "unknown"
+        ip = get_client_ip(request)
 
         challenge_admin_id = _read_totp_challenge(
-            request.cookies.get(_TOTP_CHALLENGE_COOKIE), settings.secret_key
+            request.cookies.get(_TOTP_CHALLENGE_COOKIE), _cookie_key(settings)
         )
         admin: dict[str, Any] | None = None
         if challenge_admin_id is not None and not password:
@@ -267,7 +332,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 )
                 resp.set_cookie(
                     _TOTP_CHALLENGE_COOKIE,
-                    _sign_totp_challenge(int(admin["id"]), settings.secret_key),
+                    _sign_totp_challenge(int(admin["id"]), _cookie_key(settings)),
                     httponly=True,
                     samesite="lax",
                     secure=settings.secure_cookies,
@@ -328,7 +393,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         active_count = sum(1 for t in tenants if t["status"] == "active")
         trial_count = sum(1 for t in tenants if t["status"] == "trial")
         pending_leads = master.query_one("SELECT COUNT(*) AS n FROM trial_leads WHERE status = 'pending'")
-        mrr = sum(float(t["monthly_base_inr"] or 0) for t in tenants if t["status"] == "active" and not t["is_primary"])
+        mrr = monthly_recurring_revenue(master)
         recent_audit = master.query("SELECT * FROM platform_audit_log ORDER BY id DESC LIMIT 10")
         return templates.TemplateResponse(
             request,
@@ -501,16 +566,14 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             },
         )
 
-    _ONBOARD_CREDS_CACHE: dict[str, tuple[int, str, float, list[dict[str, str]]]] = {}
-
     def _stash_onboard_creds(admin_id: int, slug: str, creds: list[dict[str, str]]) -> str | None:
+        """One download of the generated portal passwords, valid 5 minutes, any worker."""
+        from ..shared_state import store
+
         if not creds:
             return None
-        now = time.time()
-        for k in [k for k, v in _ONBOARD_CREDS_CACHE.items() if v[2] < now]:
-            _ONBOARD_CREDS_CACHE.pop(k, None)
         tok = secrets.token_urlsafe(24)
-        _ONBOARD_CREDS_CACHE[tok] = (admin_id, slug, now + 300.0, creds)
+        store().put(f"plat_onboard:{tok}", [admin_id, slug, creds], 300)
         return tok
 
     @router.get("/tenants/onboarding-template.xlsx")
@@ -576,6 +639,11 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 "error_rows": analysis.error_rows,
                 "warnings": analysis.warnings,
                 "skipped_samples": analysis.payload.skipped_samples,
+                "admin_rows": [
+                    {"emp_code": e.get("code"), "name": e.get("name"), "role": e.get("portal_role")}
+                    for e in analysis.payload.employees
+                    if e.get("create_portal_login") and (e.get("portal_role") or "") in ("hr", "admin")
+                ],
                 "quota": {
                     "plan_name": plan["name"] if plan else "Selected Plan",
                     "max_employees": max_emp,
@@ -602,7 +670,9 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         shift_start: str = Form(""),
         shift_end: str = Form(""),
         late_grace_minutes: str = Form(""),
+        industry_preset: str = Form("generic"),
         skip_sample_rows: str = Form(""),
+        confirm_admin_rows: str = Form(""),
         org_logo: UploadFile | None = File(None),
         onboarding_excel: UploadFile | None = File(None),
     ):
@@ -657,6 +727,9 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 logo_bytes=logo_bytes,
                 settings_overrides=settings_overrides,
                 onboarding_payload=onboarding_payload,
+                industry_preset=industry_preset,
+                confirm_admin_rows=bool(confirm_admin_rows),
+                send_welcome=True,
             )
         except ValueError as exc:
             return _redir("/tenants?new=1", err=str(exc))
@@ -675,14 +748,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         resp = _redir(f"/tenants/{clean_slug}", ok=ok_msg)
         sec_cookie = _get_base_settings(request).secure_cookies
         if not admin_password.strip():
-            resp.set_cookie(
-                "hrms_plat_temp_pw",
-                f"{res['admin_username']} / {res['temp_password']}",
-                httponly=True,
-                samesite="lax",
-                secure=sec_cookie,
-                max_age=120,
-            )
+            _stash_temp_secret(resp, f"{res['admin_username']} / {res['temp_password']}", secure=sec_cookie)
         creds_tok = _stash_onboard_creds(admin.id, clean_slug, ob.get("portal_credentials") or [])
         if creds_tok:
             resp.set_cookie(
@@ -701,6 +767,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         slug: str,
         csrf: str = Form(..., alias="_csrf"),
         skip_sample_rows: str = Form(""),
+        confirm_admin_rows: str = Form(""),
         org_logo: UploadFile | None = File(None),
         onboarding_excel: UploadFile | None = File(None),
     ):
@@ -741,6 +808,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 onboarding_payload=payload,
                 logo_bytes=logo_bytes,
                 actor_email=admin.email,
+                confirm_admin_rows=bool(confirm_admin_rows),
             )
         except ValueError as exc:
             return _redir(f"/tenants/{slug}", err=str(exc))
@@ -765,11 +833,13 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
     @router.get("/tenants/{slug}/onboard-credentials.csv")
     def download_onboard_credentials(request: Request, slug: str, tok: str = ""):
         admin = _require_admin(request)
-        entry = _ONBOARD_CREDS_CACHE.get(tok)
-        if not entry or entry[0] != admin.id or entry[1] != slug or entry[2] < time.time():
+        from ..shared_state import store
+
+        entry = store().get(f"plat_onboard:{tok}") if tok else None
+        if not entry or entry[0] != admin.id or entry[1] != slug:
             raise HTTPException(status_code=404, detail="Credentials download link expired or invalid.")
-        _ONBOARD_CREDS_CACHE.pop(tok, None)
-        creds = entry[3]
+        store().pop(f"plat_onboard:{tok}")
+        creds = entry[2]
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(["emp_code", "name", "username", "role", "temp_password"])
@@ -814,8 +884,11 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         flash = _flash_ctx(request)
         settings = _get_base_settings(request)
         onboard_creds_tok = request.cookies.get("hrms_plat_onboard_tok", "")
-        if onboard_creds_tok and onboard_creds_tok not in _ONBOARD_CREDS_CACHE:
-            onboard_creds_tok = ""
+        if onboard_creds_tok:
+            from ..shared_state import store
+
+            if store().get(f"plat_onboard:{onboard_creds_tok}") is None:
+                onboard_creds_tok = ""
         resp = templates.TemplateResponse(
             request,
             "tenant_detail.html",
@@ -835,7 +908,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             },
         )
         if flash["temp_secret"]:
-            resp.delete_cookie("hrms_plat_temp_pw")
+            resp.delete_cookie(TEMP_SECRET_COOKIE)
         if request.cookies.get("hrms_plat_onboard_tok"):
             resp.delete_cookie("hrms_plat_onboard_tok")
         return resp
@@ -904,8 +977,69 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         pool = getattr(request.app.state, "tenant_pool", None)
         if pool:
             pool.invalidate(slug)
+        from .login_directory import forget_tenant
+
+        forget_tenant(master, slug)  # the mobile app stops offering an archived organisation
         master.log_audit(admin.email, "ARCHIVE_TENANT", target_tenant_slug=slug)
         return _redir(f"/tenants/{slug}", ok="Organization archived and suspended. Database & uploads preserved.")
+
+    @router.post("/tenants/{slug}/purge")
+    def purge_tenant_data(request: Request, slug: str, csrf: str = Form(..., alias="_csrf"), confirm_slug: str = Form("")):
+        """DPDP deletion: remove the database, uploads, sign-in index and backups of one organisation.
+
+        Allowed for an archived organisation, or 30 days after the customer asked for closure.
+        Invoices (tenant_subscriptions) stay in master.db: GST law requires keeping them.
+        """
+        import shutil
+        from datetime import datetime, timedelta, timezone
+
+        admin = _require_admin(request)
+        verify_platform_csrf(admin, csrf)
+        master = _get_master(request)
+        tenant = master.get_tenant_by_slug(slug)
+        if tenant is None:
+            return _redir("/tenants", err="Tenant not found.")
+        if tenant["is_primary"]:
+            raise HTTPException(status_code=403, detail="Primary tenant cannot be deleted.")
+        if confirm_slug.strip().lower() != slug:
+            return _redir(f"/tenants/{slug}", err=f"Type '{slug}' to confirm permanent deletion.")
+        requested = tenant.get("deletion_requested_at")
+        cooled = False
+        if requested:
+            try:
+                req_dt = datetime.fromisoformat(str(requested).replace(" ", "T")).replace(tzinfo=timezone.utc)
+                cooled = datetime.now(timezone.utc) - req_dt >= timedelta(days=30)
+            except ValueError:
+                cooled = False
+        if not tenant.get("archived_at") and not cooled:
+            return _redir(f"/tenants/{slug}", err="Archive the organisation first, or wait 30 days after the closure request.")
+        pool = getattr(request.app.state, "tenant_pool", None)
+        if pool:
+            pool.invalidate(slug)
+        settings = _get_base_settings(request)
+        tenant_dir = Path(tenant["db_path"]).parent
+        tenants_root = (Path(settings.data_dir) / "tenants").resolve()
+        removed = []
+        if tenant_dir.resolve().parent == tenants_root and tenant_dir.is_dir():
+            shutil.rmtree(tenant_dir, ignore_errors=True)
+            removed.append("database+uploads")
+        runs = Path(settings.data_dir) / "backups" / "runs"
+        if runs.is_dir():
+            for f in runs.glob(f"*/tenants/{slug}.fkhr"):
+                f.unlink(missing_ok=True)
+            removed.append("tenant backups")
+        from .login_directory import forget_tenant
+
+        forget_tenant(master, slug)
+        master.execute(
+            "UPDATE tenants SET status = 'suspended', archived_at = COALESCE(archived_at, datetime('now')) WHERE id = ?",
+            (tenant["id"],),
+        )
+        master.log_audit(admin.email, "PURGE_TENANT_DATA", target_tenant_slug=slug,
+                         details={"removed": removed, "face_collection": tenant["face_collection"],
+                                  "note": "delete the face collection on the face service host"})
+        return _redir(f"/tenants/{slug}", ok="All data deleted. Remove the face collection "
+                                             f"'{tenant['face_collection']}' on the face service host; invoices are retained.")
 
     @router.post("/tenants/{slug}/settings")
     def update_tenant_metadata(
@@ -1102,14 +1236,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             return _redir("/leads", err=str(exc))
         slug = result["tenant"]["slug"]
         resp = _redir(f"/tenants/{slug}", ok="Trial lead approved and tenant provisioned.")
-        resp.set_cookie(
-            "hrms_plat_temp_pw",
-            f"{result['admin_username']} / {result['temp_password']}",
-            httponly=True,
-            samesite="lax",
-            secure=_get_base_settings(request).secure_cookies,
-            max_age=120,
-        )
+        _stash_temp_secret(resp, f"{result['admin_username']} / {result['temp_password']}", secure=_get_base_settings(request).secure_cookies)
         return resp
 
     @router.post("/leads/{lead_id}/reject")
@@ -1154,15 +1281,9 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         master.log_audit(admin.email, "RUN_BILLING_CHECKS", details=res)
         return _redir(
             "/billing",
-            ok=f"Billing check complete: {len(res['expired'])} expired, {len(res['reminders'])} reminder candidates.",
+            ok=(f"Billing check complete: {len(res.get('past_due', []))} moved to read-only, "
+                f"{len(res['expired'])} expired, {len(res['reminders'])} renewal reminders queued."),
         )
-
-    def _expected_plan_amount_inr(plan: dict[str, Any], tenant: dict[str, Any], billing_cycle: str) -> float:
-        base_amt = float(plan["yearly_base_inr"] if billing_cycle == "yearly" else plan["monthly_base_inr"])
-        per_emp = float(plan.get("per_employee_inr") or 0.0)
-        emp_count = int(_tenant_metrics(tenant)["active_employees"])
-        mult = 12 if billing_cycle == "yearly" else 1
-        return round(base_amt + (per_emp * emp_count * mult), 2)
 
     @router.post("/tenants/{slug}/razorpay-order")
     def create_tenant_razorpay_order(
@@ -1180,21 +1301,16 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         plan = master.query_one("SELECT * FROM plans WHERE id = ?", (plan_id,))
         if tenant is None or plan is None:
             raise HTTPException(status_code=404, detail="Tenant or plan not found.")
-        if billing_cycle not in ("monthly", "yearly"):
-            raise HTTPException(status_code=400, detail="Invalid billing cycle.")
-        amount = _expected_plan_amount_inr(plan, tenant, billing_cycle)
-        if amount <= 0:
-            raise HTTPException(status_code=400, detail="Plan amount must be greater than zero for online checkout.")
         try:
-            order = create_razorpay_order(
-                key_id=settings.razorpay_key_id,
-                key_secret=settings.razorpay_key_secret,
-                amount_inr=amount,
-                receipt=f"{slug}-{billing_cycle}",
-                notes={"tenant_slug": slug, "plan_id": str(plan_id), "billing_cycle": billing_cycle},
+            order = create_checkout_order(
+                master, settings, tenant=tenant, plan=plan, billing_cycle=billing_cycle,
+                active_employees=int(_tenant_metrics(tenant)["active_employees"]), created_by=admin.email,
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Razorpay order failed: {exc}") from exc
+            logger.exception("Razorpay order failed for tenant=%s", slug)
+            raise HTTPException(status_code=502, detail="Could not create the Razorpay order. Please try again.") from exc
         return JSONResponse({"ok": True, "key_id": settings.razorpay_key_id, "order": order})
 
     @router.post("/tenants/{slug}/razorpay-verify")
@@ -1202,40 +1318,37 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         request: Request,
         slug: str,
         csrf: str = Form(..., alias="_csrf"),
-        plan_id: int = Form(...),
-        billing_cycle: str = Form("monthly"),
         razorpay_order_id: str = Form(...),
         razorpay_payment_id: str = Form(...),
         razorpay_signature: str = Form(...),
-        amount_inr: float = Form(...),
     ):
         admin = _require_admin(request)
         verify_platform_csrf(admin, csrf)
         master = _get_master(request)
         settings = _get_base_settings(request)
         tenant = master.get_tenant_by_slug(slug)
-        plan = master.query_one("SELECT * FROM plans WHERE id = ?", (plan_id,))
-        if tenant is None or plan is None:
-            raise HTTPException(status_code=404, detail="Tenant or plan not found.")
-        if billing_cycle not in ("monthly", "yearly"):
-            raise HTTPException(status_code=400, detail="Invalid billing cycle.")
+        if tenant is None:
+            raise HTTPException(status_code=404, detail="Tenant not found.")
         if not verify_razorpay_payment_signature(
             razorpay_order_id, razorpay_payment_id, razorpay_signature, settings.razorpay_key_secret
         ):
             raise HTTPException(status_code=403, detail="Invalid Razorpay payment signature.")
-        expected_amount = _expected_plan_amount_inr(plan, tenant, billing_cycle)
-        if expected_amount <= 0 or abs(float(amount_inr) - expected_amount) > 1.0:
-            raise HTTPException(status_code=400, detail="Payment amount does not match server plan pricing.")
-        sub = record_subscription(
-            master,
-            tenant_id=tenant["id"],
-            plan_id=plan_id,
-            billing_cycle=billing_cycle,
-            amount_paid_inr=expected_amount,
-            payment_method="razorpay",
-            gateway_payment_id=razorpay_payment_id.strip(),
-            admin_email=admin.email,
-        )
+        order = master.query_one("SELECT tenant_id FROM razorpay_orders WHERE order_id = ?", (razorpay_order_id.strip(),))
+        if order is None or int(order["tenant_id"]) != int(tenant["id"]):
+            raise HTTPException(status_code=400, detail="This payment does not belong to an order for this organisation.")
+        try:
+            sub = settle_razorpay_payment(
+                master, settings, order_id=razorpay_order_id.strip(), payment_id=razorpay_payment_id.strip(),
+                actor=admin.email,
+            )
+        except PaymentRejected as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.exception("Razorpay verification failed for tenant=%s", slug)
+            raise HTTPException(
+                status_code=502,
+                detail="Payment received but could not be confirmed with Razorpay yet. It will be applied automatically.",
+            ) from exc
         pool = getattr(request.app.state, "tenant_pool", None)
         if pool:
             pool.invalidate(slug)
@@ -1260,23 +1373,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         )
         if sub is None:
             return _redir(f"/tenants/{slug}", err="Invoice not found.", anchor="tab-billing")
-        e = lambda v: html_lib.escape(str(v or ""), quote=True)
-        html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Invoice {e(sub['invoice_number'])}</title>
-        <style>body{{font-family:system-ui,sans-serif;max-width:680px;margin:40px auto;padding:24px;color:#0f172a}}
-        .box{{border:1px solid #e2e8f0;border-radius:10px;padding:24px}}table{{width:100%;border-collapse:collapse;margin-top:16px}}
-        td,th{{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left}}@media print{{.noprint{{display:none}}}}</style></head>
-        <body><div class="box"><div style="display:flex;justify-content:space-between;align-items:center">
-        <h2 style="margin:0">Tax Invoice / Receipt</h2><code>{e(sub['invoice_number'])}</code></div>
-        <p style="color:#64748b">Billed To: <strong>{e(tenant['org_name'])}</strong> (<code>{e(tenant['slug'])}</code>)</p>
-        <table><tr><th>Plan</th><td>{e(sub['plan_name'])} ({e(sub['billing_cycle'])})</td></tr>
-        <tr><th>Amount Paid</th><td><strong>₹{e(sub['amount_paid_inr'])}</strong></td></tr>
-        <tr><th>Payment Method</th><td>{e(sub['payment_method'])} {e(sub.get('gateway_payment_id'))}</td></tr>
-        <tr><th>Valid From</th><td>{e(str(sub['starts_at'])[:10])}</td></tr>
-        <tr><th>Expires On</th><td>{e(str(sub['expires_at'])[:10])}</td></tr></table>
-        <div class="noprint" style="margin-top:20px;display:flex;gap:10px">
-        <button onclick="window.print()" style="padding:8px 16px;cursor:pointer">Print / Save PDF</button>
-        <a href="/tenants/{e(slug)}#tab-billing" style="padding:8px 16px">Back to Tenant</a></div></div></body></html>"""
-        return HTMLResponse(html)
+        return HTMLResponse(render_invoice_html(master, tenant, sub, back_url=f"/tenants/{slug}#tab-billing"))
 
     @router.post("/webhooks/razorpay")
     async def razorpay_webhook(request: Request):
@@ -1287,27 +1384,34 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         wh_secret = settings.razorpay_webhook_secret or settings.razorpay_key_secret
         if not verify_razorpay_signature(raw, sig, wh_secret):
             raise HTTPException(status_code=403, detail="Invalid Razorpay signature.")
-        body = json.loads(raw.decode("utf-8"))
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Malformed webhook body.")
         event = body.get("event", "")
         if event in ("payment.captured", "order.paid"):
             pay = ((body.get("payload") or {}).get("payment") or {}).get("entity") or {}
-            notes = pay.get("notes") or {}
-            slug = str(notes.get("tenant_slug") or "").strip()
-            tenant = master.get_tenant_by_slug(slug) if slug else None
-            if tenant is not None:
-                plan_id = int(notes.get("plan_id") or tenant["plan_id"])
-                cycle = str(notes.get("billing_cycle") or "monthly")
-                amt_inr = float(pay.get("amount", 0)) / 100.0
-                record_subscription(
-                    master,
-                    tenant_id=tenant["id"],
-                    plan_id=plan_id,
-                    billing_cycle=cycle,
-                    amount_paid_inr=amt_inr,
-                    payment_method="razorpay",
-                    gateway_payment_id=str(pay.get("id") or "").strip() or None,
-                    admin_email="razorpay-webhook",
-                )
+            order_id = str(pay.get("order_id") or "").strip()
+            payment_id = str(pay.get("id") or "").strip()
+            if not order_id or not payment_id:
+                return JSONResponse({"ok": True, "ignored": "no order"})
+            if master.query_one("SELECT 1 AS ok FROM razorpay_orders WHERE order_id = ?", (order_id,)) is None:
+                # Not created by this platform (or another environment): acknowledge, record nothing.
+                master.log_audit("razorpay-webhook", "RAZORPAY_WEBHOOK_UNKNOWN_ORDER",
+                                 details={"order_id": order_id, "payment_id": payment_id})
+                return JSONResponse({"ok": True, "ignored": "unknown order"})
+            try:
+                # The webhook body is signed by Razorpay, so its payment entity is trusted as is.
+                settle_razorpay_payment(master, settings, order_id=order_id, payment_id=payment_id,
+                                        payment=pay, actor="razorpay-webhook")
+            except PaymentRejected as exc:
+                # 200 so Razorpay does not retry forever; the mismatch is in the audit log.
+                return JSONResponse({"ok": False, "error": str(exc)})
+            order = master.query_one("SELECT tenant_id FROM razorpay_orders WHERE order_id = ?", (order_id,))
+            t = master.query_one("SELECT slug FROM tenants WHERE id = ?", (order["tenant_id"],)) if order else None
+            pool = getattr(request.app.state, "tenant_pool", None)
+            if pool and t:
+                pool.invalidate(t["slug"])
         return JSONResponse({"ok": True})
 
     @router.get("/audit", response_class=HTMLResponse)
@@ -1334,16 +1438,25 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             {"admin": admin, "active_nav": "audit", **_flash_ctx(request), "logs": logs, "q": q},
         )
 
-    def _sign_pending_totp(sec: str, secret_key: str) -> str:
-        sig = hmac.new(secret_key.encode("utf-8"), sec.encode("utf-8"), hashlib.sha256).hexdigest()
-        return f"{sec}.{sig}"
+    def _sign_pending_totp(sec: str, key_hex: str) -> str:
+        """Encrypt (not just sign) the not-yet-confirmed authenticator secret in its cookie."""
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    def _read_pending_totp(tok: str | None, secret_key: str) -> str | None:
-        if not tok or "." not in tok:
+        nonce = secrets.token_bytes(12)
+        ct = AESGCM(bytes.fromhex(key_hex)).encrypt(nonce, sec.encode("utf-8"), b"pending-totp")
+        return base64.urlsafe_b64encode(nonce + ct).decode("ascii")
+
+    def _read_pending_totp(tok: str | None, key_hex: str) -> str | None:
+        if not tok:
             return None
-        sec, sig = tok.rsplit(".", 1)
-        expected = hmac.new(secret_key.encode("utf-8"), sec.encode("utf-8"), hashlib.sha256).hexdigest()
-        return sec if hmac.compare_digest(sig, expected) else None
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        try:
+            raw = base64.urlsafe_b64decode(tok.encode("ascii"))
+            return AESGCM(bytes.fromhex(key_hex)).decrypt(raw[:12], raw[12:], b"pending-totp").decode("utf-8")
+        except (ValueError, InvalidTag):
+            return None
 
     @router.get("/account", response_class=HTMLResponse)
     def account_page(request: Request):
@@ -1355,7 +1468,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         row = master.query_one("SELECT totp_secret FROM platform_admins WHERE id = ?", (admin.id,))
         totp_enabled = bool(row and row["totp_secret"])
         pending_totp_secret = None if totp_enabled else _read_pending_totp(
-            request.cookies.get("hrms_plat_pending_totp"), settings.secret_key
+            request.cookies.get("hrms_plat_pending_totp"), _cookie_key(settings)
         )
         flash = _flash_ctx(request)
         resp = templates.TemplateResponse(
@@ -1370,7 +1483,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             },
         )
         if flash["temp_secret"]:
-            resp.delete_cookie("hrms_plat_temp_pw")
+            resp.delete_cookie(TEMP_SECRET_COOKIE)
         return resp
 
     @router.post("/account/totp/enable")
@@ -1382,7 +1495,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         resp = _redir("/account", ok="Scan or enter the TOTP secret below and verify a 6-digit code to activate 2FA.")
         resp.set_cookie(
             "hrms_plat_pending_totp",
-            _sign_pending_totp(sec, settings.secret_key),
+            _sign_pending_totp(sec, _cookie_key(settings)),
             httponly=True,
             samesite="lax",
             secure=settings.secure_cookies,
@@ -1395,7 +1508,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         admin = _require_admin(request)
         verify_platform_csrf(admin, csrf)
         settings = _get_base_settings(request)
-        pending_sec = _read_pending_totp(request.cookies.get("hrms_plat_pending_totp"), settings.secret_key)
+        pending_sec = _read_pending_totp(request.cookies.get("hrms_plat_pending_totp"), _cookie_key(settings))
         if not pending_sec:
             return _redir("/account", err="2FA setup session expired. Click Setup 2FA TOTP again.")
         if not verify_totp_code(pending_sec, totp_code):
@@ -1425,14 +1538,26 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         return _redir("/account", ok="2FA TOTP disabled.")
 
     @router.post("/backups/run")
-    def run_offsite_backup_now(request: Request, csrf: str = Form(..., alias="_csrf")):
+    def run_offsite_backup_now(request: Request, background: BackgroundTasks, csrf: str = Form(..., alias="_csrf")):
+        """Full snapshot plus one archive per organisation, after the response is sent."""
         admin = _require_admin(request)
         verify_platform_csrf(admin, csrf)
         settings = _get_base_settings(request)
-        out_path = Path(settings.data_dir) / "backups" / "latest-saas-snapshot.fkhr"
-        stats = create_encrypted_snapshot(Path(settings.data_dir), out_path, settings.secret_key)
-        _get_master(request).log_audit(admin.email, "RUN_ENCRYPTED_BACKUP", details=stats)
-        return _redir("/account", ok=f"Encrypted DR snapshot created ({stats['databases_backed_up']} DBs, {stats['encrypted_bytes']} bytes).")
+        master = _get_master(request)
+        secret = settings.secret_key or settings.load_or_create_secret()
+
+        def _job() -> None:
+            try:
+                out_path = Path(settings.data_dir) / "backups" / "latest-saas-snapshot.fkhr"
+                stats = create_encrypted_snapshot(Path(settings.data_dir), out_path, secret)
+                per_tenant = run_tenant_backups(Path(settings.data_dir), secret)
+                master.log_audit(admin.email, "RUN_ENCRYPTED_BACKUP", details={**stats, **per_tenant})
+            except Exception as exc:  # pragma: no cover
+                logger.exception("encrypted backup failed")
+                master.log_audit(admin.email, "ENCRYPTED_BACKUP_FAILED", details={"error": str(exc)[:300]})
+
+        background.add_task(_job)
+        return _redir("/account", ok="Encrypted backup started. It appears in the audit log when finished.")
 
     @router.post("/account/password")
     def change_admin_password(
@@ -1477,8 +1602,58 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                 "meta_phone_number_id": cfg.get("meta_phone_number_id", ""),
                 "meta_min_employees": cfg.get("meta_min_employees", "50"),
                 "has_meta_token": has_token,
+                "biz": {k: cfg.get(k, d) for k, d in BUSINESS_SETTING_DEFAULTS.items()},
             },
         )
+
+    @router.post("/integrations/business")
+    def save_business_settings(
+        request: Request,
+        csrf: str = Form(..., alias="_csrf"),
+        supplier_legal_name: str = Form(""),
+        supplier_gstin: str = Form(""),
+        supplier_address: str = Form(""),
+        supplier_state_code: str = Form(""),
+        supplier_sac: str = Form("997331"),
+        gst_rate_percent: str = Form("18"),
+        prices_include_gst: str = Form(""),
+        invoice_prefix: str = Form("FHR"),
+        auto_approve_trials: str = Form(""),
+    ):
+        import re as _re
+
+        admin = _require_admin(request)
+        verify_platform_csrf(admin, csrf)
+        master = _get_master(request)
+        gstin = supplier_gstin.strip().upper().replace(" ", "")
+        if gstin and not _re.match(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$", gstin):
+            return _redir("/integrations", err="Supplier GSTIN is not valid (15 characters, e.g. 27AAPFU0939F1ZV).")
+        try:
+            rate = float(gst_rate_percent or 0)
+        except ValueError:
+            rate = -1
+        if not 0 <= rate <= 28:
+            return _redir("/integrations", err="GST rate must be between 0 and 28 per cent.")
+        prefix = _re.sub(r"[^A-Z0-9-]", "", invoice_prefix.strip().upper())[:8] or "FHR"
+        updates = {
+            "supplier_legal_name": supplier_legal_name.strip()[:200],
+            "supplier_gstin": gstin,
+            "supplier_address": supplier_address.strip()[:500],
+            "supplier_state_code": (supplier_state_code.strip() or gstin[:2])[:2],
+            "supplier_sac": _re.sub(r"[^0-9]", "", supplier_sac)[:8] or "997331",
+            "gst_rate_percent": f"{rate:g}",
+            "prices_include_gst": "1" if prices_include_gst else "0",
+            "invoice_prefix": prefix,
+            "auto_approve_trials": "1" if auto_approve_trials else "0",
+        }
+        for k, v in updates.items():
+            master.execute(
+                "INSERT INTO platform_settings (key, value, updated_at) VALUES (?, ?, datetime('now')) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')",
+                (k, v),
+            )
+        master.log_audit(admin.email, "UPDATE_BUSINESS_SETTINGS", details=updates)
+        return _redir("/integrations", ok="Business, GST and sign-up settings saved.")
 
     @router.post("/integrations")
     def save_integrations(

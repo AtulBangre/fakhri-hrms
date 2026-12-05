@@ -147,6 +147,7 @@ def test_kiosk_check_in_queues_a_confirmation_email(
 
     employees_service.update_employee(storage, staff[0]["id"], {"email": "aarav@example.com"})
     storage.set_setting("shift_start", "23:00")  # never "late", whatever time the suite runs
+    storage.set_setting("shift_end", "23:59")  # keep it a day shift (end before start = night shift)
     fake_face.identify_result = IdentificationResult(
         matched=True, external_id=staff[0]["code"], similarity=0.9, face_id="f1",
         threshold=0.363, faces_in_probe=1,
@@ -374,7 +375,7 @@ def test_announcement_broadcast_queues_email_for_everyone_with_an_address(
     )
     assert response.status_code == 303
 
-    queued = storage.query("SELECT recipient FROM notifications WHERE category='announcement'")
+    queued = storage.query("SELECT recipient FROM notifications WHERE category='announcement' AND channel='email'")
     assert sorted(row["recipient"] for row in queued) == ["one@example.com", "two@example.com"]
 
 

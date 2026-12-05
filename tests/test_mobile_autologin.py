@@ -130,3 +130,69 @@ def test_mobile_autologin_single_multi_and_single_use_handoff(tmp_path: Path):
         assert chosen.status_code == 200
         assert chosen.json()["status"] == "authenticated"
         assert chosen.json()["slug"] == "beta"
+
+        # 4. A user added after the last directory sync: the app asks for the company code
+        #    (no password spraying across organisations), then the code signs them in.
+        _seed_user(data_dir / "tenants" / "alpha", settings, username="newbie", email="newbie@alpha.test", password="NewbiePass123!")
+        unknown = client.post(
+            "http://platform.localhost/api/public/mobile-login",
+            json={"identifier": "newbie@alpha.test", "password": "NewbiePass123!"},
+        )
+        assert unknown.status_code == 401 and unknown.json()["workspace_hint"] is True
+        with_code = client.post(
+            "http://platform.localhost/api/public/mobile-login",
+            json={"identifier": "newbie@alpha.test", "password": "NewbiePass123!", "slug": "alpha"},
+        )
+        assert with_code.status_code == 200 and with_code.json()["status"] == "authenticated"
+        # ... and from now on no code is needed.
+        again = client.post(
+            "http://platform.localhost/api/public/mobile-login",
+            json={"identifier": "newbie@alpha.test", "password": "NewbiePass123!"},
+        )
+        assert again.status_code == 200 and again.json()["slug"] == "alpha"
+
+        # 5. POST handoff (token never appears in a URL) works once.
+        tok = again.json()["handoff_token"]
+        posted = client.post("http://alpha.localhost/auth/handoff", data={"token": tok}, follow_redirects=False)
+        assert posted.status_code == 303 and posted.headers["location"] == "/me"
+        assert client.post("http://alpha.localhost/auth/handoff", data={"token": tok},
+                           follow_redirects=False).headers["location"] == "/login"
+
+        # 6. Repeated wrong passwords lock the account (same lockout as the web login).
+        for _ in range(12):
+            r = client.post(
+                "http://platform.localhost/api/public/mobile-login",
+                json={"identifier": "alice@alpha.test", "password": "nope-nope"},
+            )
+        assert r.status_code in (401, 429)
+        locked = client.post(
+            "http://platform.localhost/api/public/mobile-login",
+            json={"identifier": "alice@alpha.test", "password": "UserPass123!"},
+        )
+        assert locked.status_code == 429
+
+
+def test_mobile_login_sends_otp_users_to_the_web_login(tmp_path: Path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    bootstrap_saas(data_dir, admin_email="owner@fakhri.test", admin_password="OwnerPassword123!")
+    settings = Settings(data_dir=data_dir, saas_mode=True, platform_host="platform.localhost",
+                        base_domain="localhost", secret_key="mobile-otp-test-secret-key", secure_cookies=False)
+    master = MasterStorage(data_dir / "master.db")
+    starter = master.query_one("SELECT id FROM plans WHERE slug = 'starter'")
+    provision_tenant(master, settings, slug="gamma", org_name="Gamma", plan_id=starter["id"], status="active",
+                     admin_name="Gamma HR", admin_email="hr@gamma.test", admin_password="GammaHrPassword1!")
+    master.close()
+    _seed_user(data_dir / "tenants" / "gamma", settings, username="otpuser", email="otp@gamma.test", password="OtpUserPass123!")
+    st = Storage(Settings(data_dir=data_dir / "tenants" / "gamma", secret_key=settings.secret_key, saas_mode=True))
+    st.execute("UPDATE users SET login_otp_mode = 'self' WHERE username = 'otpuser'")
+    st.close()
+
+    with TestClient(create_app(settings)) as client:
+        r = client.post("http://platform.localhost/api/public/mobile-login",
+                        json={"identifier": "otp@gamma.test", "password": "OtpUserPass123!"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "otp_required"
+        assert "handoff_token" not in body and "handoff_url" not in body
+        assert body["login_url"].startswith("http")

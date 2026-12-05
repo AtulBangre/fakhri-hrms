@@ -210,7 +210,8 @@ def sync_database(
                 pk_clause = f", PRIMARY KEY ({', '.join(pks)})" if pks else ""
                 pg_cur.execute(f'CREATE TABLE IF NOT EXISTS "{tbl}" ({", ".join(col_defs)}{pk_clause});')
                 pg_cur.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = %s", (tbl,)
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = %s",
+                    (tbl,),
                 )
                 existing_pg_cols = {r[0] for r in pg_cur.fetchall()}
                 for c in cols_info:
@@ -246,8 +247,7 @@ def sync_database(
                         where, params = " WHERE rowid > ?", (previous["sig"][1],)
 
                 # rows deleted locally: remove them remotely (ids only, never whole rows)
-                if len(pks) == 1 and (not incremental or not previous or count < int(previous["sig"][0] or 0)
-                                      or not where):
+                if len(pks) == 1:
                     pk_raw = pks[0].strip('"')
                     local_ids = tuple(r[0] for r in s_cur.execute(f'SELECT "{pk_raw}" FROM "{tbl}"'))
                     if local_ids:

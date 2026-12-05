@@ -154,6 +154,7 @@ def salary_for_period(storage: Storage, employee_id: int, period: str) -> dict[s
         "monthly_gross": float(employee.get("monthly_gross") or 0),
         "basic": 0.0, "hra": 0.0, "other_allowances": 0.0,
         "pf": 0.0, "esi": 0.0, "professional_tax": 0.0,
+        "statutory_mode": "fixed",
         "effective_from": employee.get("joined_on"),
     }
 
@@ -193,6 +194,8 @@ def statutory_deductions(
     monthly_gross: float,
     earned_gross: float,
     storage: Storage | None = None,
+    *,
+    esi_extra_wages: float = 0.0,
 ) -> tuple[float, float, float]:
     """PF, ESI and professional tax for the month, following the *earned* wages.
 
@@ -210,14 +213,16 @@ def statutory_deductions(
     if salary.get("statutory_mode") == "auto":
         basic = float(salary.get("basic") or 0) or monthly_gross * 0.5
         pf = PF_RATE * min(basic * share, PF_WAGE_CEILING)
-        esi = ESI_RATE * earned_gross if monthly_gross <= ESI_GROSS_LIMIT else 0.0
+        # ESI counts overtime as wages (PF does not); eligibility follows the contracted monthly gross.
+        esi = ESI_RATE * (earned_gross + max(0.0, esi_extra_wages)) if monthly_gross <= ESI_GROSS_LIMIT else 0.0
     else:
         pf = float(salary.get("pf") or 0) * share
         esi = float(salary.get("esi") or 0) * share
     # never deduct more than was earned
+    payable = earned_gross + max(0.0, esi_extra_wages)
     pf = min(pf, earned_gross)
-    esi = min(esi, max(0.0, earned_gross - pf))
-    professional_tax = min(professional_tax, max(0.0, earned_gross - pf - esi))
+    esi = min(esi, max(0.0, payable - pf))
+    professional_tax = min(professional_tax, max(0.0, payable - pf - esi))
     return round(pf, 2), round(esi, 2), round(professional_tax, 2)
 
 
@@ -260,7 +265,7 @@ def _blend_revisions(storage: Storage, employee_id: int, latest: dict[str, Any],
     if covered == 0 or len(weights) == 1:
         return latest
     blended = dict(latest)
-    for field in ("monthly_gross", "basic", "hra", "other_allowances", "pf", "esi"):
+    for field in ("monthly_gross", "basic", "hra", "other_allowances", "pf", "esi", "professional_tax"):
         blended[field] = sum(float(by_id[rid][field] or 0) * days for rid, days in weights.items()) / covered
     blended["split_note"] = ", ".join(
         f"{orgtime.human_date(by_id[rid]['effective_from'])}: {days} day(s) at {numfmt.group(float(by_id[rid]['monthly_gross']))}"
@@ -277,6 +282,53 @@ def _setting_or_default(value: Any, default: float) -> float:
         return float(value)
     except (TypeError, ValueError):
         return float(default)
+
+
+def _shift_minutes(storage: Storage, employee: dict[str, Any]) -> int:
+    """Length of the employee's shift in minutes (overnight shifts handled; 8 h if unknown)."""
+    shift = orgtime.shift_for(storage, employee)
+    s_in = orgtime.parse_clock(shift.get("start_time"))
+    s_out = orgtime.parse_clock(shift.get("end_time"))
+    if not (s_in and s_out):
+        return 480
+    minutes = (s_out.hour * 60 + s_out.minute) - (s_in.hour * 60 + s_in.minute)
+    return minutes + 1440 if minutes <= 0 else minutes
+
+
+def _overtime(storage: Storage, employee: dict[str, Any], period: str, wage_type: str,
+              per_day: float, shift_minutes: int) -> tuple[float, int]:
+    """Overtime pay and minutes for the month.
+
+    * Only minutes beyond the shift plus the threshold count, capped per day
+      (``overtime_max_hours_per_day``, default 4) and per month
+      (``overtime_max_hours_per_month``, 0 = no cap), so a forgotten punch-out
+      cannot turn into a night of paid overtime.
+    * Hourly workers are already paid for every worked minute, so they get only the
+      premium part (multiplier minus 1), never the hour twice.
+    """
+    if storage.get_setting("overtime_enabled", "no") != "yes" or per_day <= 0 or shift_minutes <= 0:
+        return 0.0, 0
+    ot_mult = max(1.0, _setting_or_default(storage.get_setting("overtime_rate_multiplier", "1.5"), 1.5))
+    day_cap = max(0.0, _setting_or_default(storage.get_setting("overtime_max_hours_per_day", "4"), 4.0)) * 60
+    month_cap = max(0.0, _setting_or_default(storage.get_setting("overtime_max_hours_per_month", "0"), 0.0)) * 60
+    shift = orgtime.shift_for(storage, employee)
+    threshold = int(shift.get("overtime_min_minutes") or 30)
+    m_start, m_end = orgtime.month_bounds(period)
+    rows = storage.query(
+        "SELECT worked_minutes FROM attendance WHERE employee_id = ? AND work_date BETWEEN ? AND ? AND worked_minutes > ?",
+        (employee["id"], m_start.isoformat(), m_end.isoformat(), shift_minutes + threshold),
+    )
+    minutes = 0.0
+    for r in rows:
+        extra = float(r["worked_minutes"]) - shift_minutes
+        minutes += min(extra, day_cap) if day_cap else extra
+    if month_cap:
+        minutes = min(minutes, month_cap)
+    if minutes <= 0:
+        return 0.0, 0
+    hourly_rate = per_day / (shift_minutes / 60.0)
+    multiplier = (ot_mult - 1.0) if wage_type == "hourly" else ot_mult
+    return round((minutes / 60.0) * hourly_rate * multiplier, 2), int(minutes)
 
 
 def compute_slip(storage: Storage, settings: Settings, employee: dict[str, Any], period: str) -> dict[str, Any]:
@@ -296,12 +348,35 @@ def compute_slip(storage: Storage, settings: Settings, employee: dict[str, Any],
     lop_days = figures["lop_days"]
     # Joined or left mid-month: pay only the employed share of the month (PAY-03).
     month_days = orgtime.month_days(period)
-    employed_share = min(1.0, summary["employed_days"] / month_days) if month_days else 0.0
-    base_gross = monthly_gross * employed_share
+    wage_type = str(employee.get("wage_type") or "monthly").strip().lower()
+    shift_minutes = _shift_minutes(storage, employee)
+    # For daily and hourly workers the salary field holds the *rate*. Statutory rules
+    # (ESI eligibility, PT slab, PF basic fallback) need a monthly figure, so they get
+    # the full-month equivalent, never the raw rate.
+    statutory_monthly = monthly_gross
+    if wage_type == "daily":
+        per_day = monthly_gross
+        # present_days already counts each half day as 0.5 and paid_leave_days adds the paid
+        # half of a half-day leave, so half days must not be added again here.
+        paid_units = max(0.0, present_days + paid_leave_days - late_lop_days)
+        base_gross = round(per_day * paid_units, 2)
+        earned_gross = base_gross
+        statutory_monthly = monthly_gross * basis_days
+    elif wage_type == "hourly":
+        per_day = monthly_gross * (shift_minutes / 60.0)
+        base_gross = round(monthly_gross * (float(summary["worked_minutes"]) / 60.0), 2)
+        earned_gross = base_gross
+        statutory_monthly = per_day * basis_days
+    else:
+        employed_share = min(1.0, summary["employed_days"] / month_days) if month_days else 0.0
+        base_gross = monthly_gross * employed_share
+        earned_gross = max(0.0, base_gross - lop_days * per_day)
 
-    earned_gross = max(0.0, base_gross - lop_days * per_day)
-
-    pf, esi, professional_tax = statutory_deductions(salary, monthly_gross, earned_gross, storage=storage)
+    overtime_pay, overtime_minutes = _overtime(storage, employee, period, wage_type, per_day, shift_minutes)
+    stat_salary = salary if wage_type == "monthly" else {**salary, "monthly_gross": statutory_monthly}
+    pf, esi, professional_tax = statutory_deductions(
+        stat_salary, statutory_monthly, earned_gross, storage=storage, esi_extra_wages=overtime_pay
+    )
     # Tax can only come out of pay that was actually earned this month.
     tds = min(tds_for_period(storage, employee["id"], period),
               max(0.0, earned_gross - pf - esi - professional_tax))
@@ -372,8 +447,10 @@ def compute_slip(storage: Storage, settings: Settings, employee: dict[str, Any],
         "retention_month_num": retention_month_num,
         "total_deductions": round(total_deductions, 2),
         "reimbursement": round(sum(float(c["amount"]) for c in claims), 2),
+        "overtime_pay": round(overtime_pay, 2),
+        "overtime_minutes": int(overtime_minutes),
         "claim_ids": [c["id"] for c in claims],
-        **_settle(earned_gross, 0.0, sum(float(c["amount"]) for c in claims), total_deductions),
+        **_settle(earned_gross, overtime_pay, sum(float(c["amount"]) for c in claims), total_deductions),
         "worked_minutes": int(summary["worked_minutes"]),
         "salary_effective_from": salary.get("effective_from"),
     }
@@ -618,19 +695,25 @@ def generate_run(
 
             # The EMI of an active loan disbursed by the end of this month is the default
             # advance recovery; HR's own figure (advance_override) wins when there is one.
-            active_loan = storage.query_one(
+            active_loans = storage.query(
                 "SELECT * FROM employee_loans WHERE employee_id = ? AND status = 'active' AND remaining_balance > 0 "
-                "AND (disbursed_on IS NULL OR disbursed_on <= ?) ORDER BY id ASC LIMIT 1",
+                "AND (disbursed_on IS NULL OR disbursed_on <= ?) ORDER BY id ASC",
                 (employee["id"], month_end),
             )
             loan_id = None
             loan_emi = 0.0
             loan_note = None
-            if active_loan:
-                loan_id = active_loan["id"]
-                loan_emi = round(min(float(active_loan["monthly_emi"]), float(active_loan["remaining_balance"])), 2)
-                loan_note = (f"Loan #{active_loan['id']} ({active_loan['loan_type'].replace('_', ' ').title()}) "
-                             f"EMI: ₹{numfmt.group(loan_emi)}")
+            if active_loans:
+                loan_id = active_loans[0]["id"]
+                note_parts: list[str] = []
+                for l_row in active_loans:
+                    emi = round(min(float(l_row["monthly_emi"]), float(l_row["remaining_balance"])), 2)
+                    if emi > 0:
+                        loan_emi = round(loan_emi + emi, 2)
+                        note_parts.append(
+                            f"Loan #{l_row['id']} ({l_row['loan_type'].replace('_', ' ').title()}) EMI: ₹{numfmt.group(emi)}"
+                        )
+                loan_note = " · ".join(note_parts) or None
 
             # Back-dated raises: their own line, recomputed fresh on every recalculation
             arrears_amt, arrears_lines = calculate_arrears_for_period(storage, settings, employee["id"], period)
@@ -863,8 +946,10 @@ def update_slip(
     return updated
 
 
-def _record_loan_recovery(storage: Storage, run_id: int, slip: dict[str, Any], *, actor: str | None) -> None:
-    """Book the EMI actually taken from one finalised payslip against its loan (once)."""
+def _record_loan_recovery(
+    storage: Storage, run_id: int, slip: dict[str, Any], *, actor: str | None, in_tx: bool = False
+) -> None:
+    """Book the EMI actually taken from one finalised payslip against its active loan(s) (once)."""
     if not slip.get("loan_id"):
         return
     already = storage.query_one(
@@ -872,19 +957,34 @@ def _record_loan_recovery(storage: Storage, run_id: int, slip: dict[str, Any], *
     )
     if already:
         return
-    loan = storage.query_one("SELECT remaining_balance FROM employee_loans WHERE id = ?", (slip["loan_id"],))
-    if not loan:
+    to_recover = min(float(slip.get("advance") or 0), float(slip.get("loan_emi") or 0))
+    if to_recover <= 0:
         return
-    # what was really deducted, never more than the EMI or what is still owed
-    amount = min(float(slip.get("advance") or 0), float(slip.get("loan_emi") or 0),
-                 float(loan["remaining_balance"] or 0))
-    if amount <= 0:
-        return
-    from . import loans as loans_service
-    loans_service.record_repayment(
-        storage, loan_id=slip["loan_id"], amount=amount, payroll_run_id=run_id, payslip_id=slip["id"],
-        period=slip["period"], note=f"Payroll deduction for {slip['period']}", actor=actor,
+    month_end = orgtime.month_bounds(slip["period"])[1].isoformat()
+    active_loans = storage.query(
+        "SELECT * FROM employee_loans WHERE employee_id = ? AND status = 'active' AND remaining_balance > 0 "
+        "AND (disbursed_on IS NULL OR disbursed_on <= ?) ORDER BY id ASC",
+        (slip["employee_id"], month_end),
     )
+    if not active_loans:
+        fallback = storage.query_one("SELECT * FROM employee_loans WHERE id = ?", (slip["loan_id"],))
+        active_loans = [fallback] if fallback else []
+    from . import loans as loans_service
+    remaining_to_book = round(to_recover, 2)
+    for loan in active_loans:
+        if remaining_to_book <= 0:
+            break
+        cap = round(min(float(loan["monthly_emi"] or 0), float(loan["remaining_balance"] or 0)), 2)
+        if cap <= 0:
+            cap = round(float(loan["remaining_balance"] or 0), 2)
+        chunk = round(min(remaining_to_book, cap), 2)
+        if chunk <= 0:
+            continue
+        loans_service.record_repayment(
+            storage, loan_id=loan["id"], amount=chunk, payroll_run_id=run_id, payslip_id=slip["id"],
+            period=slip["period"], note=f"Payroll deduction for {slip['period']}", actor=actor, in_tx=in_tx,
+        )
+        remaining_to_book = round(remaining_to_book - chunk, 2)
 
 
 def _reverse_loan_recoveries(storage: Storage, run_id: int, slip_id: int | None = None) -> int:
@@ -935,7 +1035,6 @@ def set_run_status(storage: Storage, period: str, status: str, *, actor: str | N
 
     column = "finalized_at" if status == "finalized" else "paid_at"
     now_ts = utcnow_iso()
-    loan_slips: list[dict[str, Any]] = []
     with storage.transaction():
         storage.execute_tx(
             f"UPDATE payroll_runs SET status = ?, {column} = ? WHERE id = ?", (status, now_ts, run["id"])
@@ -946,9 +1045,10 @@ def set_run_status(storage: Storage, period: str, status: str, *, actor: str | N
                 "WHERE run_id = ? AND status != 'on_hold'",
                 (now_ts, actor, run["id"]),
             )
-            loan_slips = storage.query(
+            for slip in storage.query(
                 "SELECT * FROM payslips WHERE run_id = ? AND loan_id IS NOT NULL AND status = 'finalized'", (run["id"],)
-            )
+            ):
+                _record_loan_recovery(storage, run["id"], slip, actor=actor, in_tx=True)
             for slip in storage.query(
                 "SELECT * FROM payslips WHERE run_id = ? AND arrears > 0 AND status = 'finalized'", (run["id"],)
             ):
@@ -965,8 +1065,6 @@ def set_run_status(storage: Storage, period: str, status: str, *, actor: str | N
             "(SELECT employee_id FROM payslips WHERE run_id = ? AND status IN ('finalized','paid'))",
             (f"reimbursed in {orgtime.month_label(period)} payroll", run["id"], run["id"]),
         )
-    for slip in loan_slips:
-        _record_loan_recovery(storage, run["id"], slip, actor=actor)
     storage.audit(actor=actor, action=f"payroll_{status}", entity="payroll_run", entity_id=run["id"],
                   detail=period)
     refreshed = get_run(storage, period)

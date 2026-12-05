@@ -53,3 +53,34 @@ def require_module(module_key: str):
             )
 
     return _guard
+
+
+def plan_usage(storage: Any, tenant: dict[str, Any] | None) -> dict[str, Any]:
+    """Current usage against the plan's limits (``limit`` 0 = unlimited)."""
+    def _count(sql: str) -> int:
+        row = storage.query_one(sql) or {}
+        return int(row.get("n") or 0)
+
+    employees = _count("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'")
+    kiosk_users = _count("SELECT COUNT(*) AS n FROM users WHERE role = 'kiosk' AND active = 1")
+    try:
+        devices = _count("SELECT COUNT(*) AS n FROM kiosk_devices WHERE is_active = 1")
+    except Exception:  # pragma: no cover - older databases
+        devices = 0
+    unlimited = tenant is None or bool(tenant.get("is_primary"))
+    max_emp = 0 if unlimited else int(tenant.get("max_employees") or 25)
+    max_kiosks = 0 if unlimited else int(tenant.get("max_kiosks") or 1)
+    return {
+        "employees": {"used": employees, "limit": max_emp},
+        "kiosks": {"used": max(kiosk_users, devices), "limit": max_kiosks},
+    }
+
+
+def check_plan_limit(storage: Any, tenant: dict[str, Any] | None, resource: str, adding: int = 1) -> str | None:
+    """``None`` when ``adding`` more of ``resource`` fits the plan, else a message for the user."""
+    usage = plan_usage(storage, tenant)[resource]
+    if usage["limit"] and usage["used"] + adding > usage["limit"]:
+        noun = "employees" if resource == "employees" else "kiosk devices"
+        return (f"Your plan allows {usage['limit']} active {noun} and you have {usage['used']}. "
+                "Upgrade your plan from the Billing page to add more.")
+    return None

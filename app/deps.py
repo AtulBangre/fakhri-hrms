@@ -33,6 +33,19 @@ def get_settings_dep(request: Request) -> Settings:
     return getattr(request.state, "tenant_settings", None) or request.app.state.settings
 
 
+def get_client_ip(request: Request) -> str:
+    """The caller's IP address, safe to use for lockouts and rate limits.
+
+    Never read ``X-Forwarded-For`` here: its left-most entry is whatever the client
+    typed, so trusting it lets anyone pick a fresh "IP" per request and walk past
+    every lockout. Uvicorn runs with ``--proxy-headers --forwarded-allow-ips=<proxy>``
+    (see ``docker-entrypoint.sh`` / ``deploy/hrms.service``), which already rewrites
+    ``request.client.host`` to the real address *only* when the request came through
+    a trusted proxy.
+    """
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
 def get_storage(request: Request) -> Storage:
     return getattr(request.state, "tenant_storage", None) or request.app.state.storage
 
@@ -307,6 +320,33 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
     )
     user_rbac = get_user_rbac(storage, user.id) if user and user.is_hr else {"permissions": ["*"], "dept_scope": []}
 
+    tenant_expiry_banner = None
+    show_billing = bool(getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"))
+    if show_billing and user and user.is_hr:
+        from datetime import timezone
+
+        from .tenant_resolver import GRACE_DAYS, effective_status, subscription_end
+
+        status_now = effective_status(tenant)
+        end = subscription_end(tenant)
+        if status_now == "past_due":
+            tenant_expiry_banner = (
+                "Your subscription is overdue, so this workspace is read-only. Attendance is still recorded. "
+                "Renew to restore full access."
+            )
+        elif end is not None:
+            days_left = (end - datetime.now(timezone.utc)).total_seconds() / 86400.0
+            what = "free trial" if tenant.get("status") == "trial" else "subscription"
+            if days_left < 0:
+                grace_left = max(0, int(GRACE_DAYS + days_left) + 1)
+                tenant_expiry_banner = (
+                    f"Your {what} has ended. The workspace becomes read-only in {grace_left} day(s) unless it is renewed."
+                )
+            elif days_left <= 7.0:
+                d_int = max(0, int(days_left))
+                when = "today" if d_int == 0 else f"in {d_int} day(s)"
+                tenant_expiry_banner = f"Your {what} ends {when} ({end.date().strftime('%d %b %Y')})."
+
     context: dict[str, Any] = {
         "request": request,
         "active": active,
@@ -317,6 +357,8 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
         "user_permissions": user_rbac["permissions"],
         "user_dept_scope": user_rbac["dept_scope"],
         "support_mode": bool(getattr(user, "support_mode", False)),
+        "tenant_expiry_banner": tenant_expiry_banner,
+        "show_billing": show_billing,
         "ok_message": request.query_params.get("ok"),
         "err_message": request.query_params.get("err"),
         "today": orgtime.today(settings),

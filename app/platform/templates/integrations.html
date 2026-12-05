@@ -15,4 +15,29 @@
     <button type="submit" class="btn" style="margin-top:14px;">Save Platform Integrations</button>
   </form>
 </div>
+<div class="card" style="margin-top:18px;">
+  <h3 style="margin-top:0;">Business, GST invoicing and sign-up</h3>
+  <p style="color:var(--muted);font-size:14px;margin-top:0;">Printed on every tax invoice. Leave the GSTIN blank if you are not registered: invoices are then issued without GST.</p>
+  <form method="post" action="/integrations/business">
+    <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+    <div class="form-grid">
+      <div><label for="b_name">Legal name</label><input id="b_name" name="supplier_legal_name" maxlength="200" value="{{ biz.supplier_legal_name }}" /></div>
+      <div><label for="b_gstin">GSTIN</label><input id="b_gstin" name="supplier_gstin" maxlength="15" value="{{ biz.supplier_gstin }}" placeholder="27AAPFU0939F1ZV" /></div>
+      <div><label for="b_state">State code</label><input id="b_state" name="supplier_state_code" maxlength="2" value="{{ biz.supplier_state_code }}" placeholder="27" /></div>
+      <div><label for="b_sac">SAC code</label><input id="b_sac" name="supplier_sac" maxlength="8" value="{{ biz.supplier_sac }}" /></div>
+      <div><label for="b_rate">GST rate (%)</label><input id="b_rate" name="gst_rate_percent" type="number" min="0" max="28" step="0.01" value="{{ biz.gst_rate_percent }}" /></div>
+      <div><label for="b_prefix">Invoice prefix</label><input id="b_prefix" name="invoice_prefix" maxlength="8" value="{{ biz.invoice_prefix }}" /></div>
+    </div>
+    <div style="margin-top:10px;"><label for="b_addr">Registered address</label><textarea id="b_addr" name="supplier_address" rows="2" maxlength="500">{{ biz.supplier_address }}</textarea></div>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500;cursor:pointer;">
+      <input type="checkbox" name="prices_include_gst" value="1" style="width:auto;" {% if biz.prices_include_gst == '1' %}checked{% endif %} />
+      Plan prices already include GST (otherwise GST is added at checkout)
+    </label>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:6px;font-weight:500;cursor:pointer;">
+      <input type="checkbox" name="auto_approve_trials" value="1" style="width:auto;" {% if biz.auto_approve_trials != '0' %}checked{% endif %} />
+      Create the trial workspace automatically once the email address is confirmed (untick to review each sign-up)
+    </label>
+    <button type="submit" class="btn" style="margin-top:14px;">Save business settings</button>
+  </form>
+</div>
 {% endblock %}

@@ -33,11 +33,13 @@ SELF_CHECKED = {
     "/tax/declarations/{declaration_id}/proof", "/api/ai-hr/query", "/leave/attachment/{stored_name}",
     "/payslips/logo/{filename}",
 }
-KIOSK_AND_HR = {"/kiosk", "/api/kiosk/challenge", "/api/kiosk/scan", "/api/kiosk/offline-sync", "/api/kiosk/status"}
+KIOSK_AND_HR = {"/kiosk", "/api/kiosk/challenge", "/api/kiosk/scan", "/api/kiosk/offline-sync", "/api/kiosk/status", "/api/kiosk/devices/heartbeat"}
 MEMBERS = {"/api/inbox", "/api/inbox/seen", "/api/push/subscribe", "/api/push/unsubscribe", "/api/push/test",
            "/account/passkeys", "/account/passkeys/remove", "/api/passkey/register/options",
            "/api/passkey/register/verify"}
 EMPLOYEE_ONLY_PREFIXES = ("/me", "/api/field")
+# Mounted only in SaaS mode; role checks covered in tests/test_billing_gst.py.
+SAAS_ONLY_PREFIXES = ("/billing",)
 ALL_PASSWORD = "portal-pass-1"
 
 
@@ -89,7 +91,7 @@ def test_the_route_list_is_real():
 def test_every_route_refuses_the_roles_it_should(role_clients, app):
     problems = []
     for method, path in _all_routes():
-        if path in PUBLIC or path in SELF_CHECKED:
+        if path in PUBLIC or path in SELF_CHECKED or path.startswith(SAAS_ONLY_PREFIXES):
             continue
         if path in KIOSK_AND_HR:
             refused = ("anon", "emp")

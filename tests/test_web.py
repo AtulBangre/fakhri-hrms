@@ -1079,7 +1079,7 @@ def test_leave_and_early_leave_web(hr_client, storage, staff):
     )["leave"]
 
     # Manager has not approved yet -> /leave shows "Awaiting Mgr"
-    res = hr_client.get("/leave")
+    res = hr_client.get("/leave?period=2026-11")
     assert res.status_code == 200
     assert "Awaiting Mgr" in res.text
 
@@ -1089,7 +1089,7 @@ def test_leave_and_early_leave_web(hr_client, storage, staff):
     )
 
     # Now /leave shows "Mgr Approved"
-    res2 = hr_client.get("/leave")
+    res2 = hr_client.get("/leave?period=2026-11")
     assert "Mgr Approved" in res2.text
 
     # 2. Subordinate applies 2nd leave, and HR directly approves it -> HR Direct badge
@@ -1099,7 +1099,7 @@ def test_leave_and_early_leave_web(hr_client, storage, staff):
     )["leave"]
     leave_service.approve_leave(storage, leave_id=leave_sub2["id"])
 
-    res3 = hr_client.get("/leave")
+    res3 = hr_client.get("/leave?period=2026-11")
     assert "HR Direct" in res3.text
 
     # 3. Early Leave attendance marking via POST /attendance/mark

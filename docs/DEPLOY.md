@@ -281,6 +281,66 @@ dashboard.
 
 ---
 
+## SaaS production checklist
+
+Run through this before every SaaS release. With `HRMS_STRICT_PRODUCTION=1` the app
+refuses to start when the unsafe settings below are detected; without it, it logs
+`PRODUCTION CHECK:` warnings at start-up.
+
+**Required environment**
+
+| Variable | Why |
+|---|---|
+| `HRMS_SAAS_MODE=1`, `HRMS_BASE_DOMAIN`, `HRMS_PLATFORM_HOST` | Tenant routing |
+| `HRMS_SECRET_KEY` | Root secret. Separate keys are derived from it for sessions, platform tokens, stored secrets and the sign-in directory. Never change it after launch. |
+| `HRMS_BACKUP_KEY` | Dedicated backup key, kept offline in a password manager. Backups stay readable even if the server (and `HRMS_SECRET_KEY`) is lost. |
+| `HRMS_SECURE_COOKIES` | On by default in SaaS mode. Leave it on. |
+| `HRMS_STRICT_PRODUCTION=1` | Refuse to start with an unsafe configuration. |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Self-serve billing. Point the Razorpay webhook (`payment.captured`, `order.paid`) at `https://<platform host>/webhooks/razorpay`. |
+| `HRMS_SMTP_*` | Trial confirmation, welcome and renewal emails. |
+| `HRMS_PUBLIC_CORS_ORIGINS` | Marketing site origins allowed to call `/api/public/*` (comma separated). |
+| `HRMS_TURNSTILE_SITE_KEY`, `HRMS_TURNSTILE_SECRET` | Optional Cloudflare Turnstile captcha on trial sign-up. |
+
+**Business settings** (Platform → Integrations): supplier legal name, GSTIN, state
+code, SAC, GST rate, invoice prefix and whether trials are approved automatically.
+Invoices are numbered `PREFIX/2026-27/0001` per financial year.
+
+**Workers and proxy**
+
+- Rate limits, lockouts, single-use tokens and short-lived values live in
+  `data/shared_state.db`, so `WORKERS` above 1 is safe on one host.
+- Uvicorn runs with `--proxy-headers`; set `FORWARDED_ALLOW_IPS` to the proxy's
+  address only. The app never reads `X-Forwarded-For` itself.
+
+**Tenant lifecycle**
+
+`trial`/`active` → (end date + 3 days grace) → `past_due`: read-only, kiosk keeps
+recording, billing and export open → (30 more days) → `expired`: billing and export
+only. Paying on the tenant's **Plan & billing** page restores access at once.
+
+**Backups** (Platform → Account → Run backup, or a nightly cron calling
+`app.platform.backup_offsite.run_tenant_backups`)
+
+- Writes `data/backups/runs/<timestamp>/master.fkhr` and one
+  `tenants/<slug>.fkhr` per organisation (AES-256-GCM). The newest 7 runs are kept.
+- Restore one organisation:
+  `python -c "from app.platform.backup_offsite import restore_tenant_snapshot as r; r('tenants/acme.fkhr', 'restore/acme', '<HRMS_SECRET_KEY>')"`
+  then stop the app, replace `data/tenants/acme/` with the restored folder, start it.
+- Test a restore every month.
+
+**Data protection (DPDP Act)**
+
+- Tenants download all their data from **Plan & billing → Your data**.
+- A closure request starts a 30-day cooling-off period; afterwards the platform admin
+  uses **Delete data permanently** on the tenant page, then removes the face
+  collection on the face service host. Invoices are kept, as GST law requires.
+- Tenants choose platform support access (full, read-only or off) in Settings;
+  every support sign-in is audited and emailed to their admins.
+- Publish the Terms of Service, Privacy Policy and Data Processing Agreement
+  (prepared with your legal adviser) and link them from the sign-up page.
+
+---
+
 ## Hardening checklist
 
 - [ ] `HRMS_SECRET_KEY` set from a secret manager (not the generated file)

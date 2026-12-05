@@ -400,6 +400,46 @@ def cmd_production_reset(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_migrate_tenants(args: argparse.Namespace, settings: Settings) -> int:
+    """Open (and so migrate) every tenant database before traffic arrives after a deploy."""
+    import time
+    from dataclasses import replace
+    from pathlib import Path
+
+    from app.db import Storage
+    from app.platform.master_db import MasterStorage
+
+    master_path = settings.data_dir / "master.db"
+    if not master_path.exists():
+        print("no master.db: not a SaaS deployment")
+        return 1
+    master = MasterStorage(master_path)
+    failed = 0
+    try:
+        tenants = master.query("SELECT slug, db_path, face_collection FROM tenants WHERE archived_at IS NULL ORDER BY id")
+    finally:
+        master.close()
+    for t in tenants:
+        db_path = Path(t["db_path"])
+        if not db_path.is_file():
+            print(f"  skip  {t['slug']}: database missing")
+            continue
+        started = time.perf_counter()
+        try:
+            if args.dry_run:
+                print(f"  would migrate {t['slug']} ({db_path.stat().st_size // 1024} KB)")
+                continue
+            st = Storage(replace(settings, saas_mode=True, data_dir=db_path.parent, db_filename=db_path.name,
+                                 face_collection=t["face_collection"]))
+            st.close()
+            print(f"  ok    {t['slug']} in {(time.perf_counter() - started) * 1000:.0f} ms")
+        except Exception as exc:  # keep going: report every failure
+            failed += 1
+            print(f"  FAIL  {t['slug']}: {exc}")
+    print(f"{len(tenants)} tenant(s), {failed} failure(s)")
+    return 1 if failed else 0
+
+
 # --------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -471,6 +511,10 @@ def build_parser() -> argparse.ArgumentParser:
     prod_reset = sub.add_parser("production-reset", help="reset database to clean state with single HR admin account")
     prod_reset.add_argument("--erase-all-data", action="store_true", help="confirm complete erasure of all operational data")
     prod_reset.set_defaults(func=cmd_production_reset)
+
+    migrate = sub.add_parser("migrate-tenants", help="bring every tenant database up to date (run after deploy)")
+    migrate.add_argument("--dry-run", action="store_true", help="list what would be migrated")
+    migrate.set_defaults(func=cmd_migrate_tenants)
 
     return parser
 

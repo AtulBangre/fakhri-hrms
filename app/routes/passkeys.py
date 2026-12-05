@@ -38,7 +38,7 @@ from webauthn.helpers.structs import (
 from .. import auth
 from ..auth import SessionUser, _sign
 from ..config import Settings
-from ..deps import get_session, get_settings_dep, get_storage, redirect, render
+from ..deps import get_client_ip, get_session, get_settings_dep, get_storage, redirect, render
 from ..services import alerts, orgtime
 from .auth_routes import _home_for, is_safe_redirect
 
@@ -257,7 +257,7 @@ def login_options(request: Request, settings=Depends(get_settings_dep)):
 @router.post("/api/passkey/login/verify")
 async def login_verify(request: Request, storage=Depends(get_storage), settings=Depends(get_settings_dep)):
     rp_id, origin = _required_party(request, settings)
-    ip = request.client.host if request.client else None
+    ip = get_client_ip(request)
     failure_name = f"{FAILURE_NAME}:{ip or 'unknown'}"  # per IP, not one shared counter
     refused = JSONResponse({"detail": "Could not sign in with this device."}, status_code=401)
     if auth.login_locked(storage, failure_name, ip):

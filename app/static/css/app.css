@@ -1408,6 +1408,11 @@ table.register tfoot td { font-weight: 600; background: var(--subtle); }
 }
 .kiosk-quit button:active,
 .kiosk-exit-btn:active { background: rgba(255, 255, 255, .26); }
+.kiosk-register-btn {
+  font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .35); background: transparent; color: inherit;
+}
+.kiosk-register-btn[hidden] { display: none; }
 
 .kiosk-back-btn {
   display: inline-flex;

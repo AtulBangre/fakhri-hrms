@@ -21,6 +21,18 @@
   var cfg = window.KIOSK_CONFIG || {};
   var $ = function (id) { return document.getElementById(id); };
 
+  // Registered gate tablets prove themselves with a device token kept in this browser.
+  var DEVICE_KEY = "hrms_kiosk_device";
+  function deviceHeaders(extra) {
+    var headers = extra || {};
+    try {
+      var token = window.localStorage.getItem(DEVICE_KEY);
+      if (token) headers["X-Kiosk-Device"] = token;
+    } catch (e) { /* private mode: no registry support */ }
+    return headers;
+  }
+  window.kioskDeviceHeaders = deviceHeaders;
+
   var video = $("video");
   var cam = $("cam");
   var guide = $("guide");
@@ -357,7 +369,7 @@
 
   function postScan(data, done, fallbackFrame) {
     data.append("_csrf", cfg.csrf);
-    fetch(cfg.markUrl, { method: "POST", body: data, credentials: "same-origin" })
+    fetch(cfg.markUrl, { method: "POST", body: data, credentials: "same-origin", headers: deviceHeaders() })
       .then(function (response) {
         return response.json().then(function (body) { return { ok: response.ok, body: body }; });
       })
@@ -401,7 +413,7 @@
   function challengeScan(done) {
     var request = new FormData();
     request.append("_csrf", cfg.csrf);
-    fetch(cfg.challengeUrl, { method: "POST", body: request, credentials: "same-origin" })
+    fetch(cfg.challengeUrl, { method: "POST", body: request, credentials: "same-origin", headers: deviceHeaders() })
       .then(function (response) { return response.json(); })
       .catch(function () { return { action: "connection" }; })
       .then(function (challenge) {
@@ -817,6 +829,32 @@
       if (pollTimer) window.clearInterval(pollTimer);
       if (clockTimer) window.clearInterval(clockTimer);
     });
+
+    var registerBtn = $("registerDeviceBtn");
+    if (registerBtn && cfg.canRegisterDevice) {
+      registerBtn.hidden = false;
+      try { if (window.localStorage.getItem(DEVICE_KEY)) registerBtn.textContent = "Tablet registered ✓"; } catch (e) {}
+      registerBtn.addEventListener("click", function () {
+        var name = window.prompt("Name this gate tablet (for example: Main gate)", "Main gate");
+        if (!name) return;
+        var data = new FormData();
+        data.append("_csrf", cfg.csrf);
+        data.append("device_name", name);
+        fetch(cfg.devicesUrl, { method: "POST", body: data, credentials: "same-origin" })
+          .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+          .then(function (out) {
+            if (!out.ok || !out.body.device_token) {
+              window.alert((out.body && (out.body.detail || out.body.error)) || "Could not register this tablet.");
+              return;
+            }
+            window.localStorage.setItem(DEVICE_KEY, out.body.device_token);
+            registerBtn.textContent = "Tablet registered ✓";
+            window.alert("This tablet is registered. Sign out and sign in with the kiosk login to start marking attendance. "
+              + "If the tablet is lost, revoke it from Settings and it stops working at once.");
+          })
+          .catch(function () { window.alert("No connection. Please try again."); });
+      });
+    }
 
     // Continuous kiosks usually already granted the camera: start without a tap.
     // Tap mode keeps the camera off until someone taps.

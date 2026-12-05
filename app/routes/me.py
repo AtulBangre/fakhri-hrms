@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from ..auth import SessionUser, require_employee, verify_form_csrf
 from fastapi import Response
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..entitlements import require_module
 from ..pdf import filename_for, payslip_document, render_payslip
 from .. import notify
 from ..services import account as account_service
@@ -172,7 +173,7 @@ def dashboard(
     )
 
 
-@router.get("/attendance")
+@router.get("/attendance", dependencies=[Depends(require_module("attendance"))])
 def my_attendance(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -207,7 +208,7 @@ def my_attendance(
     )
 
 
-@router.post("/attendance/regularize")
+@router.post("/attendance/regularize", dependencies=[Depends(require_module("attendance"))])
 def request_regularization(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -234,7 +235,7 @@ def request_regularization(
                     ok=f"Correction for {orgtime.human_date(work_date)} sent to HR.")
 
 
-@router.post("/attendance/regularize/{request_id}/withdraw")
+@router.post("/attendance/regularize/{request_id}/withdraw", dependencies=[Depends(require_module("attendance"))])
 def withdraw_regularization(
     request: Request,
     request_id: int,
@@ -250,7 +251,7 @@ def withdraw_regularization(
     return redirect("/me/attendance", ok="Request withdrawn.")
 
 
-@router.get("/payslips")
+@router.get("/payslips", dependencies=[Depends(require_module("payroll"))])
 def my_payslips(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -272,7 +273,7 @@ def my_payslips(
     )
 
 
-@router.get("/payslips/{slip_id}.pdf")
+@router.get("/payslips/{slip_id}.pdf", dependencies=[Depends(require_module("payroll"))])
 def my_payslip_pdf(
     request: Request,
     slip_id: int,
@@ -297,7 +298,7 @@ def my_payslip_pdf(
     )
 
 
-@router.get("/payslips/{slip_id}")
+@router.get("/payslips/{slip_id}", dependencies=[Depends(require_module("payroll"))])
 def my_payslip(
     request: Request,
     slip_id: int,
@@ -328,7 +329,7 @@ def my_payslip(
     )
 
 
-@router.get("/leave")
+@router.get("/leave", dependencies=[Depends(require_module("attendance"))])
 def my_leave(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -350,7 +351,7 @@ def my_leave(
     )
 
 
-@router.post("/leave")
+@router.post("/leave", dependencies=[Depends(require_module("attendance"))])
 async def request_leave(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -484,7 +485,7 @@ async def request_leave(
     )
 
 
-@router.post("/leave/{leave_id}/cancel")
+@router.post("/leave/{leave_id}/cancel", dependencies=[Depends(require_module("attendance"))])
 def cancel_my_request(
     request: Request,
     leave_id: int,
@@ -527,7 +528,7 @@ def cancel_my_request(
     return redirect("/me/leave", ok="Leave request withdrawn.")
 
 
-@router.get("/team")
+@router.get("/team", dependencies=[Depends(require_module("attendance"))])
 def team_page(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -554,7 +555,7 @@ def team_page(
     )
 
 
-@router.post("/team/leave/{leave_id}/approve")
+@router.post("/team/leave/{leave_id}/approve", dependencies=[Depends(require_module("attendance"))])
 def approve_team_leave(
     leave_id: int,
     request: Request,
@@ -605,7 +606,7 @@ def approve_team_leave(
     return redirect("/me/team", ok="Leave recommended and forwarded to HR for final sign-off.")
 
 
-@router.post("/team/leave/{leave_id}/reject")
+@router.post("/team/leave/{leave_id}/reject", dependencies=[Depends(require_module("attendance"))])
 def reject_team_leave(
     leave_id: int,
     request: Request,
@@ -667,7 +668,7 @@ def reject_team_leave(
     return redirect("/me/team", ok="Leave request rejected and employee notified.")
 
 
-@router.get("/loans")
+@router.get("/loans", dependencies=[Depends(require_module("loans_expenses"))])
 def my_loans(
     request: Request,
     user: SessionUser = Depends(require_employee),
@@ -707,7 +708,7 @@ def my_loans(
     )
 
 
-@router.post("/loans/apply")
+@router.post("/loans/apply", dependencies=[Depends(require_module("loans_expenses"))])
 def apply_loan_route(
     request: Request,
     principal_amount: float = Form(...),

@@ -63,6 +63,15 @@
       <button type="button" class="btn btn-ghost" onclick="resetToLogin()">Back to Sign In</button>
     </div>
 
+    <!-- Company code needed once (account not yet known to the automatic lookup) -->
+    <div id="codeBox" style="display:none;">
+      <p class="sub" style="margin-bottom:8px;">We could not find your organisation automatically. Enter your company code once; next time it is remembered.</p>
+      <label for="codeSlug">Company code</label>
+      <input id="codeSlug" placeholder="for example acme" autocapitalize="none" autocomplete="off" />
+      <button type="button" class="btn" onclick="retryWithCode()">Sign In</button>
+      <button type="button" class="btn btn-ghost" onclick="resetToLogin()">Back</button>
+    </div>
+
     <!-- Manual Workspace Override -->
     <div id="manualBox" style="display:none;">
       <label for="slug">Company Code or Domain</label>
@@ -100,6 +109,7 @@
 
     function resetToLogin() {
       document.getElementById("orgPicker").style.display = "none";
+      document.getElementById("codeBox").style.display = "none";
       document.getElementById("directLoginForm").style.display = "block";
       document.getElementById("modeToggle").style.display = "block";
       showErr("");
@@ -130,9 +140,25 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ identifier: ident, password: pass, slug: slugOverride || null })
         });
-        const data = await res.json();
+        const data = await res.json().catch(function () { return {}; });
+        if (res.status === 401 && data.workspace_hint && !slugOverride) {
+          // Unknown to the directory: ask for the company code once instead of guessing.
+          document.getElementById("directLoginForm").style.display = "none";
+          document.getElementById("modeToggle").style.display = "none";
+          document.getElementById("codeBox").style.display = "block";
+          showErr(data.error || "");
+          document.getElementById("codeSlug").focus();
+          return;
+        }
         if (!res.ok || !data.ok) {
-          showErr(data.error || data.detail || "Invalid credentials.");
+          showErr(data.error || data.detail || (res.status === 429 ? "Too many attempts. Please wait a few minutes." : "Invalid credentials."));
+          return;
+        }
+        if (data.status === "otp_required" && data.login_url) {
+          // Two-step verification happens on the organisation's own sign-in page.
+          localStorage.setItem("hrms_workspace_slug", data.slug);
+          localStorage.setItem("hrms_workspace_url", data.workspace_url);
+          location.replace(data.login_url);
           return;
         }
         if (data.status === "multiple" && Array.isArray(data.organizations)) {
@@ -156,10 +182,22 @@
           document.getElementById("orgPicker").style.display = "block";
           return;
         }
-        if (data.status === "authenticated" && data.handoff_url) {
+        if (data.status === "authenticated" && (data.handoff_post_url || data.handoff_url)) {
           localStorage.setItem("hrms_workspace_slug", data.slug);
           localStorage.setItem("hrms_workspace_url", data.workspace_url);
-          location.replace(data.handoff_url);
+          if (data.handoff_post_url && data.handoff_token) {
+            // POST keeps the one-time token out of URLs, history and server logs.
+            const f = document.createElement("form");
+            f.method = "POST";
+            f.action = data.handoff_post_url;
+            const t = document.createElement("input");
+            t.type = "hidden"; t.name = "token"; t.value = data.handoff_token;
+            f.appendChild(t);
+            document.body.appendChild(f);
+            f.submit();
+          } else {
+            location.replace(data.handoff_url);
+          }
         }
       } catch (e) {
         showErr("Unable to reach server. Check your internet connection and try again.");
@@ -167,6 +205,12 @@
         btn.disabled = false;
         btn.textContent = "Sign In";
       }
+    }
+
+    function retryWithCode() {
+      const code = String(document.getElementById("codeSlug").value || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+      if (code.length < 3) { showErr("Enter your company code (at least 3 letters)."); return; }
+      doMobileLogin(code);
     }
 
     document.getElementById("directLoginForm").addEventListener("submit", function(e) {

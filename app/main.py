@@ -33,7 +33,7 @@ from .face import FaceService
 from .notify import NotificationWorker
 from .services.sync_supabase import SupabaseSyncWorker
 from .routes import (
-    account, admin, ai_hr, attendance, auth_routes, dashboard, deductions, employees, inbox, passkeys,
+    account, admin, ai_hr, attendance, auth_routes, billing, dashboard, deductions, employees, inbox, passkeys,
     appraisals, celebrations, engagement, exits, field, kiosk, leave, letters, loans, me, meta, payroll, payslips, records, regularizations, tax,
 )
 
@@ -76,6 +76,30 @@ def _configure_logging(settings: Settings) -> None:
     )
 
 
+def _startup_security_checks(settings: Settings) -> None:
+    """Warn (or, with HRMS_STRICT_PRODUCTION=1, refuse to start) on unsafe production settings."""
+    problems: list[str] = []
+    if settings.saas_mode:
+        if not (settings.secret_key or "").strip():
+            problems.append("HRMS_SECRET_KEY is not set (a generated key in data/ is used; back it up or set it).")
+        if not settings.secure_cookies:
+            problems.append("HRMS_SECURE_COOKIES is off: session cookies would travel over plain HTTP.")
+        if settings.api_docs:
+            problems.append("HRMS_API_DOCS is on: the API schema is public.")
+        if not (settings.base_domain or "").strip() or settings.base_domain in ("localhost", "127.0.0.1"):
+            problems.append("HRMS_BASE_DOMAIN is not a real domain.")
+        import os
+
+        if settings.razorpay_key_id and not settings.razorpay_webhook_secret:
+            problems.append("RAZORPAY_WEBHOOK_SECRET is not set: webhooks would be verified with the API secret.")
+        if not os.environ.get("HRMS_BACKUP_KEY"):
+            logger.warning("PRODUCTION ADVICE: set HRMS_BACKUP_KEY so backups do not depend on HRMS_SECRET_KEY.")
+    for msg in problems:
+        logger.warning("PRODUCTION CHECK: %s", msg)
+    if problems and getattr(settings, "strict_production", False):
+        raise RuntimeError("Unsafe production configuration: " + " ".join(problems))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings: Settings = app.state.settings
@@ -90,6 +114,11 @@ async def lifespan(app: FastAPI):
         anyio.to_thread.current_default_thread_limiter().total_tokens = max(40, int(settings.threadpool_size))
     except Exception:  # pragma: no cover - never block startup over tuning
         logger.warning("could not resize the request thread pool")
+
+    from . import shared_state
+
+    shared_state.configure(settings.data_dir / "shared_state.db")
+    _startup_security_checks(settings)
 
     app.state.storage = Storage(settings)
     app.state.face = FaceService(settings)
@@ -106,6 +135,28 @@ async def lifespan(app: FastAPI):
         app.state.tenant_pool = tenant_pool
         app.state.platform_app = create_platform_app(settings, master_db)
         app.state.platform_app.state.tenant_pool = tenant_pool
+
+        from .platform import login_directory
+
+        try:  # quick after the first run: one MAX(id) per organisation
+            login_directory.sync_all(master_db, settings)
+        except Exception:  # pragma: no cover - an index problem must never stop the app
+            logger.exception("login directory sync failed")
+
+        import threading as _threading
+
+        directory_stop = _threading.Event()
+        app.state.directory_stop = directory_stop
+
+        def _directory_loop() -> None:
+            # New employees can use the mobile app without a company code within minutes.
+            while not directory_stop.wait(300):
+                try:
+                    login_directory.sync_all(master_db, settings)
+                except Exception:  # pragma: no cover
+                    logger.exception("login directory sync failed")
+
+        _threading.Thread(target=_directory_loop, name="login-directory-sync", daemon=True).start()
     app.state.notifier = NotificationWorker(
         app.state.storage,
         settings,
@@ -160,11 +211,14 @@ async def lifespan(app: FastAPI):
         if getattr(app.state, "supabase_sync", None) is not None:
             app.state.supabase_sync.stop()
         app.state.notifier.stop()
+        if getattr(app.state, "directory_stop", None) is not None:
+            app.state.directory_stop.set()
         if hasattr(app.state, "tenant_pool"):
             app.state.tenant_pool.close_all()
         if hasattr(app.state, "master_db"):
             app.state.master_db.close()
         app.state.storage.close()
+        shared_state.store().close()
         logger.info("HRMS stopped")
 
 
@@ -188,10 +242,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(GZipMiddleware, minimum_size=1000)
 
     if settings.saas_mode:
-        from starlette.responses import PlainTextResponse
-        from .tenant_resolver import check_tenant_active, normalize_host, resolve_host_target
+        import html as _html
+
+        import anyio.to_thread
+        from starlette.responses import HTMLResponse, JSONResponse as _JSONResponse, PlainTextResponse
+        from .tenant_resolver import normalize_host, path_allowed, resolve_host_target, tenant_access
+
+        def _blocked_response(path: str, code: int, msg: str, level: str):
+            if path.startswith("/api/"):
+                return _JSONResponse({"error": msg, "access": level}, status_code=code)
+            link = '<p><a href="/billing">Open Billing</a> &middot; <a href="/logout">Sign out</a></p>' if level != "blocked" else ""
+            body = (
+                "<!doctype html><html lang=\"en-IN\"><head><meta charset=\"utf-8\">"
+                "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Workspace unavailable</title>"
+                "<style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1.2rem;color:#1f2937}"
+                "a{color:#2563eb}</style></head><body><h1>Workspace unavailable</h1>"
+                f"<p>{_html.escape(msg)}</p>{link}</body></html>"
+            )
+            return HTMLResponse(body, status_code=code)
+
+        def _support_read_only_refusal(scope, entry):
+            """Support sessions cannot change anything when the tenant chose read-only support."""
+            from starlette.requests import Request as _Req
+
+            from .auth import read_session_token
+
+            session = read_session_token(_Req(scope).cookies.get(entry.settings.session_cookie), entry.settings)
+            if session is None or not session.support_mode:
+                return None
+            if entry.storage.get_setting("support_access", "full") == "full":
+                return None
+            return _blocked_response(scope.get("path", ""), 403,
+                                     "This organisation allows read-only support access. Changes are not permitted.",
+                                     "blocked")
 
         class SaaSRoutingMiddleware:
+            """Host -> tenant routing, lifecycle enforcement and safe use of pooled databases.
+
+            Blocking work (``master.db`` lookups, opening a tenant database) runs in the thread
+            pool so one cold tenant never stalls the event loop for everybody else.
+            """
+
             def __init__(self, inner_app):
                 self.inner_app = inner_app
 
@@ -205,11 +296,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 path = scope.get("path", "")
 
                 master = getattr(app.state, "master_db", None)
-                if master is None:
+                pool = getattr(app.state, "tenant_pool", None)
+                if master is None or pool is None:
                     await self.inner_app(scope, receive, send)
                     return
 
-                target_kind, tenant = resolve_host_target(master, raw_host, settings)
+                host_key = normalize_host(raw_host)
+                cached = pool.cached_host(host_key)
+                if cached is None:
+                    target_kind, tenant = await anyio.to_thread.run_sync(resolve_host_target, master, raw_host, settings)
+                    # Never cache a miss: a workspace created a moment ago must be reachable at once.
+                    if target_kind == "platform" or (target_kind == "tenant" and tenant is not None):
+                        pool.remember_host(host_key, target_kind, tenant)
+                else:
+                    target_kind, tenant = cached
+
                 if target_kind == "platform":
                     await app.state.platform_app(scope, receive, send)
                     return
@@ -223,19 +324,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await resp(scope, receive, send)
                     return
 
-                allowed, code, msg = check_tenant_active(tenant)
-                if not allowed:
-                    resp = PlainTextResponse(msg, status_code=code)
-                    await resp(scope, receive, send)
+                level, code, msg = tenant_access(tenant)
+                if not path_allowed(level, scope.get("method", "GET"), path):
+                    await _blocked_response(path, code, msg, level)(scope, receive, send)
                     return
 
-                t_storage, t_settings = app.state.tenant_pool.get(tenant)
-                state = scope.setdefault("state", {})
-                state["tenant"] = tenant
-                state["tenant_slug"] = tenant["slug"]
-                state["tenant_storage"] = t_storage
-                state["tenant_settings"] = t_settings
-                await self.inner_app(scope, receive, send)
+                entry = await anyio.to_thread.run_sync(pool.acquire, tenant)
+                try:
+                    if scope.get("method", "GET") not in ("GET", "HEAD", "OPTIONS") and path != "/logout":
+                        refused = await anyio.to_thread.run_sync(_support_read_only_refusal, scope, entry)
+                        if refused is not None:
+                            await refused(scope, receive, send)
+                            return
+                    state = scope.setdefault("state", {})
+                    state["tenant"] = tenant
+                    state["tenant_slug"] = tenant["slug"]
+                    state["tenant_storage"] = entry.storage
+                    state["tenant_settings"] = entry.settings
+                    state["tenant_access"] = level
+                    state["tenant_access_message"] = msg
+                    await self.inner_app(scope, receive, send)
+                finally:
+                    pool.release(entry)
 
         app.add_middleware(SaaSRoutingMiddleware)
 
@@ -460,6 +570,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(me.router)
     app.include_router(account.router)
+    if settings.saas_mode:
+        app.include_router(billing.router)
     app.include_router(
         engagement.router,
         dependencies=[Depends(require_staff_permission("announcements.manage"))],

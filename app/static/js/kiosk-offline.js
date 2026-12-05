@@ -114,7 +114,7 @@
       data.append("captured_at", String(Math.round(scan.capturedAt)));
       return fetch(cfg.offlineSyncUrl, {
         method: "POST", body: data, credentials: "same-origin", redirect: "manual",
-        headers: { "X-CSRF-Token": csrf }
+        headers: window.kioskDeviceHeaders ? window.kioskDeviceHeaders({ "X-CSRF-Token": csrf }) : { "X-CSRF-Token": csrf }
       });
     }).then(function (response) {
       if (response.type === "opaqueredirect" || response.status === 401 || response.status === 403) return "auth";

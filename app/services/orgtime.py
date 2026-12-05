@@ -37,13 +37,14 @@ ALL_STATUSES = (
 )
 
 #: Leave types that are paid (do not reduce salary) and count as leave balance.
-PAID_LEAVE_TYPES = ("paid", "sick", "casual")
-ALL_LEAVE_TYPES = ("paid", "sick", "casual", "unpaid")
+PAID_LEAVE_TYPES = ("paid", "sick", "casual", "comp_off")
+ALL_LEAVE_TYPES = ("paid", "sick", "casual", "comp_off", "unpaid")
 
 LEAVE_LABELS = {
     "paid": "Paid leave",
     "sick": "Sick leave",
     "casual": "Casual leave",
+    "comp_off": "Comp-Off",
     "unpaid": "Unpaid leave (LOP)",
 }
 
@@ -143,10 +144,19 @@ def calendar_year_bounds(ref: date | str) -> tuple[date, date]:
     return date(d.year, 1, 1), date(d.year, 12, 31)
 
 
+def academic_year_bounds(ref: date | str) -> tuple[date, date]:
+    """Returns (start_date, end_date) for an academic year (Jun 1 to May 31)."""
+    d = parse_date(ref) if isinstance(ref, str) else ref
+    start_year = d.year if d.month >= 6 else d.year - 1
+    return date(start_year, 6, 1), date(start_year + 1, 5, 31)
+
+
 def leave_cycle_bounds(ref: date | str, cycle: str = "financial_year") -> tuple[date, date]:
-    """Returns (start_date, end_date) for the leave cycle ('financial_year' or 'calendar_year')."""
+    """Returns (start_date, end_date) for the leave cycle ('financial_year', 'calendar_year', or 'academic_year')."""
     if cycle == "calendar_year":
         return calendar_year_bounds(ref)
+    if cycle == "academic_year":
+        return academic_year_bounds(ref)
     return fiscal_year_bounds(ref)
 
 
@@ -496,6 +506,9 @@ def late_assessment(storage: Storage, moment: datetime, shift: dict | None = Non
     else:
         start = shift_start_minutes(storage)
         grace = storage.get_int("late_grace_minutes", 15)
+    flexi_window = storage.get_int("flexi_window_minutes", 0)
+    if flexi_window > 0 and arrival <= start + flexi_window:
+        return {"late_minutes": 0, "fine": 0.0, "half_day": False, "policy": policy}
     late = max(0, arrival - (start + grace))
     cutoff = storage.get_int("auto_half_day_late_minutes", 60)
     half_day = policy != "none" and cutoff > 0 and arrival >= start + cutoff

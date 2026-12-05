@@ -12,12 +12,21 @@ from tests.helpers import csrf_of
 
 
 def test_salary_revision_future_month_applicability(storage, staff):
+    from datetime import timedelta
+    from app.services import orgtime
+
     emp = staff[0]
     emp_id = emp["id"]
     current_gross = float(emp["monthly_gross"])
     assert current_gross > 0
 
-    # Schedule a raise effective 2026-12-01 (next month)
+    today = orgtime.today(storage.settings)
+    cur_period = today.strftime("%Y-%m")
+    next_month_day = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+    future_period = next_month_day.strftime("%Y-%m")
+    future_eff = next_month_day.isoformat()
+
+    # Schedule a raise effective next month
     future_gross = current_gross + 10000.0
     employees_service.set_salary(
         storage,
@@ -29,21 +38,21 @@ def test_salary_revision_future_month_applicability(storage, staff):
         pf=1800.0,
         esi=0.0,
         professional_tax=0.0,
-        effective_from="2026-12-01",
-        note="Promotion effective Dec 2026",
+        effective_from=future_eff,
+        note="Promotion effective next month",
     )
 
     # 1. Active monthly gross in employees table should stay at current_gross (not future_gross)
     refreshed_emp = employees_service.get_employee(storage, emp_id)
     assert refreshed_emp["monthly_gross"] == current_gross
 
-    # 2. Payroll for 2026-11 should use current_gross
-    sal_nov = payroll_service.salary_for_period(storage, emp_id, "2026-11")
-    assert sal_nov["monthly_gross"] == current_gross
+    # 2. Payroll for current month should use current_gross
+    sal_cur = payroll_service.salary_for_period(storage, emp_id, cur_period)
+    assert sal_cur["monthly_gross"] == current_gross
 
-    # 3. Payroll for 2026-12 should use future_gross
-    sal_dec = payroll_service.salary_for_period(storage, emp_id, "2026-12")
-    assert sal_dec["monthly_gross"] == future_gross
+    # 3. Payroll for future month should use future_gross
+    sal_next = payroll_service.salary_for_period(storage, emp_id, future_period)
+    assert sal_next["monthly_gross"] == future_gross
 
 
 def test_salary_revision_current_and_retroactive_applicability(storage, staff):

@@ -72,7 +72,7 @@ SETTINGS_SPEC: list[tuple[str, str, str | None, str]] = [
     ("missing_punch_policy", "absent", "absent,half_day_lop,none", "Incomplete punch-in/out rule"),
     ("on_leave_punch_policy", "auto_reverse", "auto_reverse,block", "Punch-in on approved leave day"),
     ("pl_policy_mode", "fixed", "fixed,accrual", "Paid leave mode: fixed annual or monthly accrual"),
-    ("pl_accrual_per_month", "0.5", None, "Paid leave accrued per month (if accrual mode)"),
+    ("pl_accrual_per_month", "1.5", None, "Paid leave accrued per month (if accrual mode)"),
     ("pl_annual_quota", "6.0", None, "Annual Paid Leave (PL) quota"),
     ("sl_annual_quota", "6.0", None, "Annual Sick Leave (SL) quota"),
     ("cl_annual_quota", "6.0", None, "Annual Casual Leave (CL) quota"),

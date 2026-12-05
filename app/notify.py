@@ -527,7 +527,29 @@ def queue(
         (utcnow_iso(), channel, address, subject, body, category,
          json.dumps(meta) if meta else None),
     )
+    mark_pending(storage)
     return int(cursor.lastrowid)
+
+
+def _tenant_slug_of(storage: Storage) -> str | None:
+    """``data/tenants/<slug>/hrms.db`` -> ``slug`` (``None`` outside SaaS mode)."""
+    settings = getattr(storage, "settings", None)
+    if settings is None or not getattr(settings, "saas_mode", False):
+        return None
+    return Path(settings.data_dir).name or None
+
+
+def mark_pending(storage: Storage) -> None:
+    """Tell the SaaS worker this organisation has messages waiting (any worker process)."""
+    slug = _tenant_slug_of(storage)
+    if not slug:
+        return
+    try:
+        from .shared_state import store
+
+        store().put(f"notify_pending:{slug}", 1, 86400)
+    except Exception:  # pragma: no cover - the periodic sweep still picks it up
+        logger.debug("could not flag pending notifications for %s", slug)
 
 
 def queue_email(
@@ -1310,6 +1332,9 @@ RETRY_BACKOFF_MINUTES = (1, 5, 30)
 STALE_SENDING_MINUTES = 10
 #: How often the worker looks for scheduled alerts that have come due.
 ALERT_CHECK_SECONDS = 60
+#: SaaS: every organisation is visited this often (alerts, retries); in between, only
+#: organisations that just queued a message are opened.
+SAAS_SWEEP_SECONDS = 300
 
 
 def claim(storage: Storage, notification_id: int) -> bool:
@@ -1447,7 +1472,7 @@ class NotificationWorker:
                 if self.master_db is not None and self.tenant_pool is not None:
                     self._run_saas_cycle(alerts, now_mono >= next_alerts)
                     if now_mono >= next_alerts:
-                        next_alerts = now_mono + ALERT_CHECK_SECONDS
+                        next_alerts = now_mono + SAAS_SWEEP_SECONDS
                     continue
 
                 if now_mono >= next_alerts:
@@ -1476,7 +1501,7 @@ class NotificationWorker:
         from .platform.billing import run_daily_billing_checks
 
         if run_alerts:
-            run_daily_billing_checks(self.master_db, self.tenant_pool)
+            run_daily_billing_checks(self.master_db, self.tenant_pool, force=False)
 
         plat_rows = {r["key"]: r["value"] for r in self.master_db.query("SELECT key, value FROM platform_settings")}
         min_emp = int(plat_rows["meta_min_employees"]) if str(plat_rows.get("meta_min_employees", "")).isdigit() else 50
@@ -1488,9 +1513,14 @@ class NotificationWorker:
             except Exception:
                 meta_token = ""
 
+        from .shared_state import store
+
         for tenant in self.master_db.list_active_tenants():
             if self._stop.is_set():
                 break
+            flag = f"notify_pending:{tenant.get('slug')}"
+            if not run_alerts and store().pop(flag) is None:
+                continue  # nothing queued: do not open this organisation's database
             try:
                 t_storage, t_settings = self.tenant_pool.get(tenant)
                 active_cnt = int((t_storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status='active'") or {}).get("n") or 0)
@@ -1508,11 +1538,13 @@ class NotificationWorker:
                 else:
                     t_settings = replace(t_settings, whatsapp_provider="console")
 
-                if run_alerts:
+                if run_alerts and tenant.get("status") != "expired":  # no daily reminders for a lapsed workspace
                     alerts_mod.run_due(t_storage, t_settings)
                 results = dispatch(t_storage, t_settings, limit=20)
                 self.sent += sum(1 for r in results if r.get("ok"))
                 self.failed += sum(1 for r in results if not r.get("ok"))
+                if len(results) >= 20:
+                    store().put(flag, 1, 86400)  # more waiting: come back next tick
             except Exception:
                 logger.exception("saas notification cycle failed for tenant=%s", tenant.get("slug"))
 

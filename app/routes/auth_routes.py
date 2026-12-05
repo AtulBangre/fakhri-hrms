@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import escape as html_escape
+
 import base64
 import logging
 from urllib.parse import urlsplit
@@ -21,7 +23,7 @@ from ..auth import (
     verify_form_csrf,
 )
 from ..config import Settings
-from ..deps import get_face, get_session, get_settings_dep, get_storage, redirect, render
+from ..deps import get_client_ip, get_face, get_session, get_settings_dep, get_storage, redirect, render
 from ..face import FaceService, FaceServiceError, FaceServiceUnavailable
 from ..services import employees as employees_service
 from ..db import Storage
@@ -76,7 +78,7 @@ def login_submit(
 ):
     settings = get_settings_dep(request)
     storage = get_storage(request)
-    ip = request.client.host if request.client else None
+    ip = get_client_ip(request)
     if auth.login_locked(storage, username, ip):
         storage.audit(actor=username[:40], action="login_locked", entity="user", ip=ip)
         return render(
@@ -107,6 +109,14 @@ def login_submit(
         )
 
     auth.clear_login_failures(storage, username)
+    _remember_sign_in(request, settings, storage, user, username)
+
+    # Imported logins and temporary passwords must be replaced before first use.
+    if user.get("must_change_password"):
+        link_token = auth.issue_password_link(storage, user["id"])
+        storage.audit(actor=user["username"], action="password_change_required", entity="user", entity_id=user["id"])
+        return redirect(f"/set-password?token={link_token}",
+                        ok="Welcome! Please choose your own password to finish signing in.")
     # B20: Delete initial credentials upon successful HR login and purge legacy files
     if user["role"] == ROLE_HR:
         for fname in ("initial_credentials.txt", "employee_portal_logins.txt"):
@@ -157,8 +167,15 @@ def login_submit(
             settings=settings,
         )
         safe_next = next if is_safe_redirect(next) else ""
+        tenant_slug = getattr(request.state, "tenant_slug", None) or ""
         pending_payload = json.dumps(
-            {"uid": user["id"], "next": safe_next, "target": recipient["email"], "exp": int(now_dt.timestamp()) + 300},
+            {
+                "uid": user["id"],
+                "next": safe_next,
+                "target": recipient["email"],
+                "tenant_slug": tenant_slug,
+                "exp": int(now_dt.timestamp()) + 300,
+            },
             separators=(",", ":"),
         )
         sig = hmac.new(settings.secret_key.encode("utf-8"), pending_payload.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -172,7 +189,7 @@ def login_submit(
     token, session = create_session_token(user, settings, lifetime_seconds=lifetime)
     storage.audit(
         actor=user["username"], action="login", entity="user", entity_id=user["id"],
-        detail=user["role"], ip=request.client.host if request.client else None,
+        detail=user["role"], ip=get_client_ip(request),
     )
 
     if is_safe_redirect(next):
@@ -189,7 +206,7 @@ def login_submit(
     return redirect_response
 
 
-def _read_pending_otp(token: str | None, settings: Settings) -> dict | None:
+def _read_pending_otp(token: str | None, settings: Settings, request: Request | None = None) -> dict | None:
     import hashlib, hmac, json, time
     if not token or "." not in token:
         return None
@@ -202,6 +219,10 @@ def _read_pending_otp(token: str | None, settings: Settings) -> dict | None:
         data = json.loads(raw)
         if int(data.get("exp", 0)) < int(time.time()):
             return None
+        if request is not None:
+            current_slug = getattr(request.state, "tenant_slug", None) or ""
+            if str(data.get("tenant_slug") or "") != str(current_slug):
+                return None
         return data
     except Exception:
         return None
@@ -210,7 +231,7 @@ def _read_pending_otp(token: str | None, settings: Settings) -> dict | None:
 @router.get("/login/otp")
 def login_otp_page(request: Request):
     settings = get_settings_dep(request)
-    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings)
+    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings, request)
     if not pending:
         return RedirectResponse("/login", status_code=303)
     return render(request, "login_otp.html", active="login", user=None, masked_target=pending.get("target", "approver"), error=None)
@@ -222,7 +243,7 @@ def login_otp_verify(request: Request, code: str = Form("")):
     from datetime import datetime, timezone
     settings = get_settings_dep(request)
     storage = get_storage(request)
-    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings)
+    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings, request)
     if not pending:
         return RedirectResponse("/login", status_code=303)
 
@@ -277,6 +298,11 @@ def support_login(request: Request, token: str = ""):
     claims = verify_support_token(settings, token, slug)
     if claims is None:
         raise HTTPException(status_code=403, detail="Invalid or expired platform support token.")
+    access = storage.get_setting("support_access", "full")
+    if access == "off":
+        storage.audit(actor=f"platform:{claims['admin']}", action="SUPPORT_LOGIN_REFUSED", entity="user",
+                      detail="support access is turned off", ip=get_client_ip(request))
+        raise HTTPException(status_code=403, detail="This organisation has turned off platform support access.")
 
     admin_row = storage.query_one(
         "SELECT * FROM users WHERE role IN ('admin', 'hr') AND active = 1 ORDER BY id ASC LIMIT 1"
@@ -293,17 +319,47 @@ def support_login(request: Request, token: str = ""):
         action="SUPPORT_LOGIN",
         entity="user",
         entity_id=admin_user["id"],
-        detail=f"support impersonation by {claims['admin']}",
-        ip=request.client.host if request.client else None,
+        detail=f"support sign-in by {claims['admin']} as {admin_user['username']} ({access.replace('_', '-')})",
+        ip=get_client_ip(request),
     )
+    # Tell the organisation's admins every time support signs in.
+    from .. import notify as notify_mod
+
+    for adm in storage.query("SELECT email FROM users WHERE role IN ('admin', 'hr') AND active = 1 AND email IS NOT NULL"):
+        if adm.get("email"):
+            notify_mod.queue(
+                storage, channel="email", recipient=adm["email"],
+                subject="Fakhri HRMS support signed in to your workspace",
+                body=(f"<p>{html_escape(claims['admin'])} from Fakhri HRMS support signed in to your workspace "
+                      f"({'read-only' if access == 'read_only' else 'full access'}) for up to 15 minutes. "
+                      "Every action is recorded in your audit log. You can change or turn off support access "
+                      "in Settings.</p>"),
+                category="support_login",
+            )
     resp = RedirectResponse("/dashboard", status_code=303)
     set_session_cookie(resp, session_token, settings, max_age=900)
     return resp
 
 
-@router.get("/auth/handoff")
-def mobile_handoff_login(request: Request, token: str = ""):
-    """Single-use signed token login handoff from the universal mobile app."""
+def _remember_sign_in(request: Request, settings: Settings, storage: Storage, user: dict, typed: str) -> None:
+    """Index this sign-in in the platform directory so the mobile app can find the workspace."""
+    if not getattr(settings, "saas_mode", False):
+        return
+    master = getattr(request.app.state, "master_db", None)
+    slug = getattr(request.state, "tenant_slug", None)
+    if master is None or not slug:
+        return
+    from ..platform.login_directory import identifiers_for_user, remember
+
+    remember(master, settings, slug, [typed, *identifiers_for_user(storage, dict(user))])
+
+
+def _session_lifetime(settings: Settings, role: str) -> int:
+    return settings.kiosk_session_days * 86400 if role == ROLE_KIOSK else settings.hr_session_hours * 3600
+
+
+def _mobile_handoff(request: Request, token: str):
+    """Exchange a single-use mobile handoff token for a normal session cookie."""
     from ..db import utcnow_iso
     from ..platform.auth import verify_mobile_handoff_token
 
@@ -318,27 +374,51 @@ def mobile_handoff_login(request: Request, token: str = ""):
         "SELECT * FROM users WHERE id = ? AND active = 1",
         (int(claims["uid"]),),
     )
-    if user_row is None:
+    # A password change, deactivation or role change since the token was issued voids it.
+    if user_row is None or int(user_row.get("session_version") or 0) != int(claims.get("sv") or 0):
         return RedirectResponse("/login", status_code=303)
+    # Login OTP is never skipped: such accounts finish signing in on the web login page.
+    if (user_row.get("login_otp_mode") or "off").strip().lower() in ("self", "approver"):
+        return RedirectResponse("/login", status_code=303)
+    if user_row.get("must_change_password"):
+        link_token = auth.issue_password_link(storage, user_row["id"])
+        return redirect(f"/set-password?token={link_token}",
+                        ok="Welcome! Please choose your own password to finish signing in.")
 
     user_dict = dict(user_row)
     user_dict["tenant_slug"] = slug
-    session_token, _ = create_session_token(
-        user_dict, settings, lifetime_seconds=settings.hr_session_hours * 3600
-    )
+    role = (user_dict.get("role") or "").lower()
+    lifetime = _session_lifetime(settings, role)
+    session_token, _ = create_session_token(user_dict, settings, lifetime_seconds=lifetime)
     storage.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (utcnow_iso(), user_dict["id"]))
     storage.audit(
         actor=user_dict["username"],
         action="MOBILE_HANDOFF_LOGIN",
         entity="user",
         entity_id=user_dict["id"],
-        ip=request.client.host if request.client else None,
+        ip=get_client_ip(request),
     )
-    role = (user_dict.get("role") or "").lower()
-    target = "/kiosk" if role == "kiosk" else ("/me" if role == "employee" else "/dashboard")
-    resp = RedirectResponse(target, status_code=303)
-    set_session_cookie(resp, session_token, settings, max_age=settings.hr_session_hours * 3600)
+    resp = RedirectResponse(_home_for_role(role), status_code=303)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    set_session_cookie(resp, session_token, settings, max_age=lifetime)
     return resp
+
+
+def _home_for_role(role: str) -> str:
+    return "/kiosk" if role == ROLE_KIOSK else ("/me" if role == "employee" else "/dashboard")
+
+
+@router.post("/auth/handoff")
+def mobile_handoff_login_post(request: Request, token: str = Form("")):
+    """Preferred handoff: the token travels in the request body, never in URLs or logs."""
+    return _mobile_handoff(request, token)
+
+
+@router.get("/auth/handoff")
+def mobile_handoff_login(request: Request, token: str = ""):
+    """Compatibility handoff for older app builds (token is single-use and valid 60 s)."""
+    return _mobile_handoff(request, token)
 
 
 @router.post("/logout")
@@ -398,7 +478,7 @@ async def face_login(
     face: FaceService = Depends(get_face),
 ):
     """Sign in an employee via facial recognition using their enrolled HRMS face."""
-    ip = request.client.host if request.client else None
+    ip = get_client_ip(request)
     # per device/IP: one person's failed scans must not lock face sign-in for everybody
     failure_key = f"face_login:{ip or 'unknown'}"
 

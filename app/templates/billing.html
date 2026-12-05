@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% block title %}Plan & billing · {{ org_name }} HRMS{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div class="titles">
+    <h1>Plan & billing</h1>
+    <div class="sub">Your subscription, usage and tax invoices.</div>
+  </div>
+</div>
+
+{% if access_msg %}
+<div class="alert alert-err" role="status">{{ icon('alert') }}<div>{{ access_msg }}</div></div>
+{% endif %}
+
+<div class="grid grid-4 mb-3">
+  <div class="stat accent">
+    <div class="label">Current plan</div>
+    <div class="value">{{ tenant.plan_name }}</div>
+    <div class="foot">Status: {{ status | replace('_', ' ') | capitalize }}</div>
+  </div>
+  <div class="stat {{ 'danger' if status in ('past_due', 'expired') else '' }}">
+    <div class="label">{{ 'Trial ends' if tenant.status == 'trial' else 'Renews on' }}</div>
+    <div class="value">{{ ends_on | nice_date if ends_on else 'Not set' }}</div>
+    <div class="foot">{% if not ends_on %}Billed by arrangement{% else %}Pay before this date to avoid interruption{% endif %}</div>
+  </div>
+  {% for key, label in (('employees', 'Active employees'), ('kiosks', 'Kiosk devices')) %}
+  {% set u = usage[key] %}
+  <div class="stat {{ 'danger' if u.limit and u.used >= u.limit else '' }}">
+    <div class="label">{{ label }}</div>
+    <div class="value">{{ u.used }}{% if u.limit %}<span class="small" style="opacity:.75">/{{ u.limit }}</span>{% endif %}</div>
+    <div class="foot">{% if not u.limit %}No limit{% elif u.used >= u.limit %}Limit reached: upgrade to add more{% else %}{{ u.limit - u.used }} left on this plan{% endif %}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card mb-3">
+  <div class="card-head"><h2>Renew or change plan</h2></div>
+  <div class="card-body">
+    {% if not razorpay_ready %}
+      <p class="muted">Online payment is not switched on yet. Please contact support to renew.</p>
+    {% else %}
+    <p class="small muted">Prices are for {{ usage.employees.used }} active employee(s){% if gst.rate %} and include {{ gst.rate | round(0) | int }}% GST{% endif %}. Payment is processed securely by Razorpay; your access is extended as soon as it is confirmed.</p>
+    <div class="table-wrap">
+      <table class="data stack">
+        <thead><tr><th>Plan</th><th>Employees</th><th>Kiosks</th><th>Monthly</th><th>Yearly</th></tr></thead>
+        <tbody>
+        {% for p in plans %}
+          {% set too_small = (p.max_employees and usage.employees.used > p.max_employees) or (p.max_kiosks and usage.kiosks.used > p.max_kiosks) %}
+          <tr>
+            <td data-label="Plan"><strong>{{ p.name }}</strong>{% if p.id == tenant.plan_id %} <span class="chip chip-ok">Current</span>{% endif %}<div class="small muted">{{ p.tagline }}</div></td>
+            <td data-label="Employees">Up to {{ p.max_employees }}</td>
+            <td data-label="Kiosks">{{ p.max_kiosks }}</td>
+            {% for cycle in ('monthly', 'yearly') %}
+            {% set q = p['quote_' ~ cycle] %}
+            <td data-label="{{ cycle | capitalize }}">
+              {% if too_small %}<span class="small muted">Too small for your team</span>
+              {% elif q.total > 0 %}
+                <button type="button" class="btn btn-sm {{ 'btn-primary' if p.id == tenant.plan_id else '' }}" data-pay data-plan="{{ p.id }}" data-cycle="{{ cycle }}">
+                  Pay {{ q.total | money }}
+                </button>
+              {% else %}<span class="small muted">Contact us</span>{% endif %}
+            </td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p id="pay-status" class="small" role="status" aria-live="polite"></p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid grid-2 mb-3" style="align-items:start">
+  <form class="card" method="post" action="/billing/details">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="card-head"><h2>Billing details for GST invoices</h2></div>
+    <div class="card-body">
+      <div class="field"><label for="legal_name">Legal name</label>
+        <input id="legal_name" name="legal_name" maxlength="200" value="{{ tenant.billing_legal_name or tenant.org_name }}"></div>
+      <div class="field"><label for="gstin">GSTIN <span class="muted small">(optional; leave blank if not registered)</span></label>
+        <input id="gstin" name="gstin" maxlength="15" autocapitalize="characters" value="{{ tenant.gstin }}" placeholder="27AAPFU0939F1ZV"></div>
+      <div class="field"><label for="address">Billing address</label>
+        <textarea id="address" name="address" rows="3" maxlength="500">{{ tenant.billing_address }}</textarea></div>
+      <div class="field"><label for="state_code">GST state code</label>
+        <input id="state_code" name="state_code" maxlength="2" inputmode="numeric" value="{{ tenant.billing_state_code }}" placeholder="27"></div>
+      <div class="field"><label for="billing_email">Email for invoices and reminders</label>
+        <input id="billing_email" name="billing_email" type="email" value="{{ tenant.billing_email }}"></div>
+      <button class="btn btn-primary" type="submit">Save details</button>
+    </div>
+  </form>
+
+  <div class="card flush">
+    <div class="card-head"><h2>Invoices</h2></div>
+    <div class="table-wrap">
+      <table class="data stack">
+        <thead><tr><th>Invoice</th><th>Date</th><th>Period</th><th>Amount</th></tr></thead>
+        <tbody>
+        {% for inv in invoices %}
+          <tr>
+            <td data-label="Invoice"><a href="/billing/invoices/{{ inv.id }}" target="_blank" rel="noopener">{{ inv.invoice_number }}</a></td>
+            <td data-label="Date" class="nowrap">{{ (inv.created_at or inv.starts_at)[:10] | nice_date }}</td>
+            <td data-label="Period" class="small">{{ inv.plan_name }}, {{ inv.billing_cycle }} to {{ inv.expires_at[:10] | nice_date }}</td>
+            <td data-label="Amount">{{ inv.amount_paid_inr | money }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="empty-state">No invoices yet.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-head"><h2>Your data</h2></div>
+  <div class="card-body">
+    <p>Download everything your organisation has stored: employees, attendance, leave, payroll, documents and uploaded files.</p>
+    <a class="btn" href="/billing/export.zip">{{ icon('download') }} Download data export (ZIP)</a>
+    {% if user.role in ('admin', 'hr') %}
+    <hr style="margin:1.25rem 0">
+    {% if tenant.deletion_requested_at %}
+      <p><strong>Closure requested on {{ tenant.deletion_requested_at[:10] | nice_date }}.</strong> The workspace and all its data are deleted 30 days after that date.</p>
+      <form method="post" action="/billing/close-account">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="cancel" value="1">
+        <button class="btn btn-primary" type="submit">Cancel closure</button>
+      </form>
+    {% else %}
+      <details>
+        <summary>Close this account and delete all data</summary>
+        <form method="post" action="/billing/close-account" style="margin-top:.75rem" data-confirm="Request deletion of this workspace and all its data?">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <p class="small muted">After 30 days the database, uploaded files, face data and backups are deleted for good. You can cancel any time before then.</p>
+          <div class="field"><label for="confirm_slug">Type your company code <code>{{ tenant.slug }}</code> to confirm</label>
+            <input id="confirm_slug" name="confirm_slug" autocomplete="off" required></div>
+          <button class="btn" type="submit">Request account closure</button>
+        </form>
+      </details>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{% if razorpay_ready %}
+<script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
+<script>
+(function () {
+  const csrf = {{ csrf_token | tojson }};
+  const statusEl = document.getElementById('pay-status');
+  function say(msg) { statusEl.textContent = msg; }
+  document.querySelectorAll('[data-pay]').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      if (typeof Razorpay === 'undefined') { say('The payment window is still loading. Please try again in a moment.'); return; }
+      document.querySelectorAll('[data-pay]').forEach(function (b) { b.disabled = true; });
+      say('Starting secure payment...');
+      const fd = new FormData();
+      fd.append('_csrf', csrf); fd.append('plan_id', btn.dataset.plan); fd.append('billing_cycle', btn.dataset.cycle);
+      try {
+        const res = await fetch('/billing/order', { method: 'POST', body: fd });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok || !data.ok) { throw new Error(data.error || 'Could not start the payment.'); }
+        const rzp = new Razorpay({
+          key: data.key_id, order_id: data.order_id, amount: data.amount, currency: data.currency,
+          name: data.name, description: data.description, prefill: { email: data.prefill_email },
+          handler: async function (resp) {
+            say('Confirming your payment...');
+            const vfd = new FormData();
+            vfd.append('_csrf', csrf);
+            vfd.append('razorpay_order_id', resp.razorpay_order_id);
+            vfd.append('razorpay_payment_id', resp.razorpay_payment_id);
+            vfd.append('razorpay_signature', resp.razorpay_signature);
+            let vdata = {};
+            try {
+              const vres = await fetch('/billing/verify', { method: 'POST', body: vfd });
+              vdata = await vres.json().catch(function () { return {}; });
+            } catch (e) {
+              vdata = { error: 'Payment received. We could not confirm it just now; it will be applied automatically.' };
+            }
+            if (vdata.ok) {
+              location.href = '/billing?ok=' + encodeURIComponent('Thank you! Payment received. Invoice ' + (vdata.invoice_number || '') + ' issued.');
+            } else {
+              say(vdata.error || 'Payment received; it will be applied shortly.');
+              document.querySelectorAll('[data-pay]').forEach(function (b) { b.disabled = false; });
+            }
+          },
+          modal: { ondismiss: function () { say('Payment cancelled.'); document.querySelectorAll('[data-pay]').forEach(function (b) { b.disabled = false; }); } }
+        });
+        rzp.open();
+      } catch (err) {
+        say(err.message);
+        document.querySelectorAll('[data-pay]').forEach(function (b) { b.disabled = false; });
+      }
+    });
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

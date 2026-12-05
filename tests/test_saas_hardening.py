@@ -150,7 +150,7 @@ def test_billing_reminder_deduplication_and_platform_actions(tmp_path: Path):
     _, master, settings = _setup_saas(tmp_path)
     pool = TenantStoragePool(settings)
     alpha = master.get_tenant_by_slug("alpha")
-    master.execute("UPDATE tenants SET status = 'trial', trial_ends_at = datetime('now', '+2 days') WHERE id = ?", (alpha["id"],))
+    master.execute("UPDATE tenants SET status = 'trial', trial_ends_at = datetime('now', '+3 days') WHERE id = ?", (alpha["id"],))
 
     # Run twice -> must only insert 1 reminder per admin per day
     run_daily_billing_checks(master, pool)

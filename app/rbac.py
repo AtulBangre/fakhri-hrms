@@ -57,6 +57,13 @@ def get_user_dept_scope(storage: Storage, user_id: int) -> list[str]:
     return list(get_user_rbac(storage, user_id).get("dept_scope") or [])
 
 
+def user_dept_scope(storage: Storage, user: SessionUser | None) -> list[str]:
+    """Department scope of a ``staff`` session (empty list = no restriction or not staff)."""
+    if user is None or user.role != "staff":
+        return []
+    return [d for d in get_user_dept_scope(storage, user.id) if d and str(d).strip()]
+
+
 def user_has_permission(storage: Storage, user: SessionUser, perm_key: str) -> bool:
     if user.role == "admin":
         return True

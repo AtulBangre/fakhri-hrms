@@ -99,6 +99,7 @@
     {% endif %}
     {% if _all_p or ('settings.manage' in _perms) %}
     {{ navlink('/settings', 'settings', 'settings', 'Settings') }}
+    {% if show_billing %}{{ navlink('/billing', 'billing', 'receipt', 'Plan & billing') }}{% endif %}
     {% endif %}
     {% if 'ai_cloud' in _mods and (_all_p or ('audit.view' in _perms)) %}
     {{ navlink('/audit', 'audit', 'history', 'Audit log') }}
@@ -218,6 +219,14 @@
     </aside>
 
     <main class="content" id="main" tabindex="-1">
+      {% if support_mode %}
+      <div class="alert alert-err" role="status">{{ icon('shield') }}<div><strong>Support session.</strong> You are signed in by Fakhri HRMS support. Every action is logged; the session ends in 15 minutes.</div></div>
+      {% endif %}
+      {% if tenant_expiry_banner %}
+      <div class="alert alert-err" role="status">{{ icon('alert') }}<div>{{ tenant_expiry_banner }}
+        {% if show_billing and active != 'billing' %} <a href="/billing"><strong>Renew now</strong></a>{% endif %}</div>
+      </div>
+      {% endif %}
       {{ flash() }}
       {% block content %}{% endblock %}
     </main>

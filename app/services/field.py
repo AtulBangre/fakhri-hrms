@@ -208,13 +208,26 @@ def check_in(
     # "always_allowed": anywhere counts; the position is still recorded for HR (Feature 3)
     allowed = inside or mode == "always_allowed"
 
+    now = orgtime.local_now(settings)
+    work_day = orgtime.work_date_for(storage, employee, now)
+    today_row = attendance_service.get_row(storage, employee["id"], work_day)
+    if allowed and kind == "check_in" and today_row and today_row.get("check_in"):
+        return {
+            "ok": False, "inside": inside, "distance_m": dist, "location": location,
+            "message": "You have already checked in today — choose Check out when leaving.",
+        }
+    if allowed and kind == "check_out" and (not today_row or not today_row.get("check_in")):
+        return {
+            "ok": False, "inside": inside, "distance_m": dist, "location": location,
+            "message": "You haven't checked in today — choose Check in first.",
+        }
+
     selfie_name = None
     if selfie:
         data, original = selfie
         stored = save_upload(settings, "selfies", data, original_name=original)
         selfie_name = stored.stored_name
 
-    now = orgtime.local_now(settings)
     row_id = None
     try:
         cursor = storage.execute(
@@ -224,7 +237,7 @@ def check_in(
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
-                employee["id"], now.date().isoformat(), kind, lat, lng, accuracy, dist,
+                employee["id"], work_day.isoformat(), kind, lat, lng, accuracy, dist,
                 location["id"] if location else None, location["name"] if location else None,
                 1 if inside else 0, selfie_name, note, utcnow_iso(),
             ),
@@ -233,24 +246,6 @@ def check_in(
     except Exception:  # pragma: no cover - keep the file from leaking on a DB error
         delete_file(settings, "selfies", selfie_name)
         raise
-
-    # A reading less precise than the fence itself cannot prove where someone is (ATT-05).
-    if mode == "geofence_only" and inside and accuracy is not None and float(accuracy) > float(location["radius_m"]):
-        storage.execute("UPDATE field_checks SET inside = 0, note = COALESCE(note, 'weak gps') WHERE id = ?", (row_id,))
-        return {
-            "ok": False, "inside": False, "distance_m": dist, "location": location,
-            "message": f"GPS signal too weak (±{float(accuracy):.0f} m) — move outdoors or near a window and retry.",
-            "check_id": row_id,
-        }
-    if allowed and kind == "check_out":
-        work_day = orgtime.work_date_for(storage, employee, now)  # night shifts close the evening's row
-        today_row = attendance_service.get_row(storage, employee["id"], work_day)
-        if not today_row or not today_row.get("check_in"):
-            return {
-                "ok": False, "inside": inside, "distance_m": dist, "location": location,
-                "message": "You haven't checked in today — choose Check in first.",
-                "check_id": row_id,
-            }
 
     if not allowed:
         storage.audit(actor=actor, action="field_check_outside", entity="employee", entity_id=employee["id"],

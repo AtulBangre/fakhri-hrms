@@ -8,7 +8,6 @@ import hashlib
 import hmac
 import json
 import secrets
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -33,11 +32,24 @@ class PlatformAdmin:
     exp: int = 0
 
 
-def _signing_key(settings: Settings) -> bytes:
+def _root_secret(settings: Settings) -> bytes:
     raw = (settings.secret_key or "").strip()
     if not raw:
-        raw = "dev-insecure-platform-key-change-me"
-    return hashlib.sha256(f"platform:{raw}".encode("utf-8")).digest()
+        raw = settings.load_or_create_secret()
+    return raw.encode("utf-8")
+
+
+def derive_key(settings: Settings, purpose: str) -> bytes:
+    """A separate 256-bit key per purpose (HMAC-based key derivation from the root secret).
+
+    Leaking or misusing one derived key (say, a login-directory digest) reveals nothing
+    about the keys that sign platform sessions or encrypt stored secrets.
+    """
+    return hmac.new(_root_secret(settings), f"fakhri-hrms/v2/{purpose}".encode("utf-8"), hashlib.sha256).digest()
+
+
+def _signing_key(settings: Settings) -> bytes:
+    return derive_key(settings, "platform-tokens")
 
 
 def sign_platform_session(settings: Settings, admin: dict[str, Any], ttl_hours: int = 12) -> str:
@@ -115,31 +127,23 @@ def create_support_token(settings: Settings, tenant_slug: str, admin_email: str,
     return f"{raw}.{sig}"
 
 
-_USED_NONCES_LOCK = threading.Lock()
-_USED_SUPPORT_NONCES: dict[str, int] = {}
-_LOGIN_FAIL_LOCK = threading.Lock()
-_LOGIN_FAILS: dict[str, list[float]] = {}
-
-
 def is_platform_login_locked(key: str, *, limit: int = 6, window_sec: int = 600) -> bool:
-    now = time.monotonic()
-    with _LOGIN_FAIL_LOCK:
-        hits = [t for t in _LOGIN_FAILS.get(key, []) if now - t < window_sec]
-        _LOGIN_FAILS[key] = hits
-        return len(hits) >= limit
+    """Shared across workers and restarts (see ``app.shared_state``)."""
+    from ..shared_state import store
+
+    return store().count(f"plat_login:{key}", window_sec) >= limit
 
 
 def record_platform_login_failure(key: str, *, window_sec: int = 600) -> None:
-    now = time.monotonic()
-    with _LOGIN_FAIL_LOCK:
-        hits = [t for t in _LOGIN_FAILS.get(key, []) if now - t < window_sec]
-        hits.append(now)
-        _LOGIN_FAILS[key] = hits
+    from ..shared_state import store
+
+    store().hit(f"plat_login:{key}", window_sec)
 
 
 def clear_platform_login_failures(key: str) -> None:
-    with _LOGIN_FAIL_LOCK:
-        _LOGIN_FAILS.pop(key, None)
+    from ..shared_state import store
+
+    store().clear(f"plat_login:{key}")
 
 
 _MOBILE_HANDOFF_DOMAIN = "fakhri-mobile-handoff-v1"
@@ -183,14 +187,14 @@ def _verify_scoped_token(
     if exp < now:
         return None
     nonce = str(data.get("nonce") or "")
-    if consume and nonce:
-        with _USED_NONCES_LOCK:
-            for k, v in list(_USED_SUPPORT_NONCES.items()):
-                if v < now:
-                    _USED_SUPPORT_NONCES.pop(k, None)
-            if nonce in _USED_SUPPORT_NONCES:
-                return None
-            _USED_SUPPORT_NONCES[nonce] = exp
+    if consume:
+        if not nonce:
+            return None
+        from ..shared_state import store
+
+        # Single use across every worker process and restart.
+        if not store().consume_once(f"nonce:{domain}:{nonce}", exp):
+            return None
     return data
 
 
@@ -199,13 +203,18 @@ def create_mobile_handoff_token(
     tenant_slug: str,
     user_id: int,
     *,
+    session_version: int = 0,
     ttl_seconds: int = 60,
 ) -> str:
-    """Create a short-lived, single-use signed handoff token for mobile auto-login."""
+    """Create a short-lived, single-use signed handoff token for mobile auto-login.
+
+    ``sv`` pins the token to the user's current ``session_version``: a password change,
+    deactivation or role change made in the next minute invalidates it.
+    """
     return _sign_scoped_token(
         settings,
         _MOBILE_HANDOFF_DOMAIN,
-        {"slug": tenant_slug, "uid": int(user_id)},
+        {"slug": tenant_slug, "uid": int(user_id), "sv": int(session_version or 0)},
         ttl_seconds,
     )
 
@@ -234,32 +243,39 @@ def verify_support_token(
     )
 
 
-# ------------------------------------------- Stdlib Authenticated Encryption
-def _derive_enc_key(settings: Settings) -> bytes:
-    return hashlib.sha256(b"enc:" + _signing_key(settings)).digest()
+# ------------------------------------------------ Secrets encrypted at rest
+def _legacy_enc_key(settings: Settings) -> bytes:
+    """Key of the old home-made ``enc1:`` scheme, kept only so existing values still decrypt."""
+    legacy_signing = hashlib.sha256(b"platform:" + _root_secret(settings)).digest()
+    return hashlib.sha256(b"enc:" + legacy_signing).digest()
 
 
 def encrypt_secret(settings: Settings, plaintext: str) -> str:
-    """Encrypt a platform integration secret (e.g. Meta token) at rest in ``master.db``."""
+    """Encrypt a platform integration secret (e.g. Meta token) at rest in ``master.db``.
+
+    AES-256-GCM (``cryptography``) with a key used for nothing else.
+    """
     if not plaintext:
         return ""
-    key = _derive_enc_key(settings)
-    nonce = secrets.token_bytes(16)
-    pt_bytes = plaintext.encode("utf-8")
-    stream = bytearray()
-    counter = 0
-    while len(stream) < len(pt_bytes):
-        block = hmac.new(key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest()
-        stream.extend(block)
-        counter += 1
-    ct = bytes(a ^ b for a, b in zip(pt_bytes, stream[: len(pt_bytes)]))
-    tag = hmac.new(key, nonce + ct, hashlib.sha256).digest()[:16]
-    return "enc1:" + base64.urlsafe_b64encode(nonce + ct + tag).decode("ascii")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = secrets.token_bytes(12)
+    ct = AESGCM(derive_key(settings, "secrets-at-rest")).encrypt(nonce, plaintext.encode("utf-8"), b"enc2")
+    return "enc2:" + base64.urlsafe_b64encode(nonce + ct).decode("ascii")
 
 
 def decrypt_secret(settings: Settings, token: str) -> str:
     if not token:
         return ""
+    if token.startswith("enc2:"):
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        try:
+            raw = base64.urlsafe_b64decode(token[5:].encode("ascii"))
+            return AESGCM(derive_key(settings, "secrets-at-rest")).decrypt(raw[:12], raw[12:], b"enc2").decode("utf-8")
+        except (binascii.Error, ValueError, InvalidTag) as exc:
+            raise ValueError("Secret authentication tag mismatch.") from exc
     if not token.startswith("enc1:"):
         return token
     try:
@@ -269,7 +285,7 @@ def decrypt_secret(settings: Settings, token: str) -> str:
     if len(raw) < 32:
         raise ValueError("Corrupt encrypted secret.")
     nonce, ct, tag = raw[:16], raw[16:-16], raw[-16:]
-    key = _derive_enc_key(settings)
+    key = _legacy_enc_key(settings)
     expected_tag = hmac.new(key, nonce + ct, hashlib.sha256).digest()[:16]
     if not hmac.compare_digest(tag, expected_tag):
         raise ValueError("Secret authentication tag mismatch.")
@@ -304,5 +320,9 @@ def verify_totp_code(secret_b32: str, code: str, *, window: int = 1) -> bool:
         pos = digest[-1] & 0x0F
         val = int.from_bytes(digest[pos : pos + 4], "big") & 0x7FFFFFFF
         if hmac.compare_digest(f"{val % 1000000:06d}", target):
-            return True
+            from ..shared_state import store
+
+            # A code is good once: a shoulder-surfed or phished code cannot be replayed.
+            seen = hashlib.sha256(f"{secret_b32}:{counter + offset}".encode()).hexdigest()
+            return store().consume_once(f"totp:{seen}", time.time() + 120)
     return False

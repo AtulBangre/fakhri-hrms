@@ -22,7 +22,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from ..auth import SessionUser, require_hr_or_kiosk
+from ..auth import SessionUser, require_hr, require_hr_or_kiosk
 from ..deps import get_face, get_settings_dep, get_storage, render
 from ..uploads import UploadError, read_capped
 from ..face import FaceServiceBusy, FaceServiceError, FaceServiceUnavailable
@@ -138,6 +138,8 @@ def kiosk_screen(
         debounce_seconds=settings.kiosk_debounce_seconds,
         server_time=orgtime.local_now(settings).strftime("%H:%M:%S"),
         today_label=orgtime.human_day(orgtime.today(settings)),
+        device_required=_device_registry_on(storage),
+        can_register_device=user.is_hr,
     )
 
 
@@ -157,11 +159,12 @@ def _csrf_refused(request: Request, user: SessionUser, form_token: str | None) -
 def kiosk_challenge(
     request: Request,
     user: SessionUser = Depends(require_hr_or_kiosk),
+    storage=Depends(get_storage),
     face=Depends(get_face),
     csrf: str | None = Form(None, alias="_csrf"),
 ):
     """Start a head-turn challenge for the kiosk to show."""
-    refused = _csrf_refused(request, user, csrf)
+    refused = _csrf_refused(request, user, csrf) or _device_refused(request, storage, user)
     if refused is not None:
         return refused
     try:
@@ -193,23 +196,57 @@ def _spoof_key(request: Request, device: str) -> str:
 
 
 def _spoof_locked(request: Request, device: str) -> bool:
-    """Repeated spoofs pause this device for a moment. FaceAPI sees one key, not devices."""
-    state = getattr(request.app.state, "kiosk_spoofs", {})
-    locked_until = state.get(_spoof_key(request, device), {}).get("locked_until", 0.0)
-    return time.monotonic() < locked_until
+    """Repeated spoofs pause this device for a moment. FaceAPI sees one key, not devices.
+
+    Kept in the shared store so the pause holds across worker processes.
+    """
+    from ..shared_state import store
+
+    return store().get(f"kiosk_spoof_lock:{_spoof_key(request, device)}") is not None
 
 
 def _record_spoof(request: Request, device: str) -> None:
-    if not hasattr(request.app.state, "kiosk_spoofs"):
-        request.app.state.kiosk_spoofs = {}
-    entry = request.app.state.kiosk_spoofs.setdefault(
-        _spoof_key(request, device), {"hits": [], "locked_until": 0.0}
-    )
-    now = time.monotonic()
-    entry["hits"] = [hit for hit in entry["hits"] if now - hit < SPOOF_WINDOW_SECONDS] + [now]
-    if len(entry["hits"]) >= SPOOF_LIMIT:
-        entry["locked_until"] = now + SPOOF_LOCK_SECONDS
-        entry["hits"] = []
+    from ..shared_state import store
+
+    key = _spoof_key(request, device)
+    if store().hit(f"kiosk_spoof:{key}", SPOOF_WINDOW_SECONDS) >= SPOOF_LIMIT:
+        store().put(f"kiosk_spoof_lock:{key}", 1, SPOOF_LOCK_SECONDS)
+        store().clear(f"kiosk_spoof:{key}")
+
+
+DEVICE_HEADER = "x-kiosk-device"
+
+
+def _device_registry_on(storage) -> bool:
+    """Once a tenant registers any gate tablet, kiosk logins must use a registered one."""
+    return storage.query_one("SELECT 1 AS ok FROM kiosk_devices LIMIT 1") is not None
+
+
+def _device_refused(request: Request, storage, user: SessionUser) -> JSONResponse | None:
+    """A revoked or unregistered tablet cannot mark attendance, even with a valid kiosk login."""
+    if not user.is_kiosk or not _device_registry_on(storage):
+        return None
+    import hashlib
+
+    from ..db import utcnow_iso
+
+    raw = (request.headers.get(DEVICE_HEADER) or "").strip()
+    row = None
+    if raw:
+        row = storage.query_one(
+            "SELECT id, is_active, last_seen_at FROM kiosk_devices WHERE device_token_hash = ?",
+            (hashlib.sha256(raw.encode("utf-8")).hexdigest(),),
+        )
+    if not row or not row["is_active"]:
+        return JSONResponse(
+            {"ok": False, "action": "device_not_registered", "kind": "error",
+             "message": "This tablet is not registered for attendance, or it was revoked. Ask HR to register it."},
+            status_code=401,
+        )
+    now_iso = utcnow_iso()
+    if (row.get("last_seen_at") or "")[:16] != now_iso[:16]:  # at most one write a minute
+        storage.execute("UPDATE kiosk_devices SET last_seen_at = ? WHERE id = ?", (now_iso, row["id"]))
+    return None
 
 
 def _legacy_face_key(identification) -> str | None:
@@ -336,7 +373,7 @@ def kiosk_scan(
     csrf: str | None = Form(None, alias="_csrf"),
 ):
     """Identify the person in the captured frame(s) and mark attendance."""
-    refused = _csrf_refused(request, user, csrf)
+    refused = _csrf_refused(request, user, csrf) or _device_refused(request, storage, user)
     if refused is not None:
         return refused
     device = device_label_for(user)
@@ -479,6 +516,9 @@ def kiosk_offline_sync(
     """
     if not hmac.compare_digest(request.headers.get("x-csrf-token") or "", user.csrf):
         raise HTTPException(status_code=403, detail="Invalid CSRF token")
+    refused = _device_refused(request, storage, user)
+    if refused is not None:
+        return refused  # 401: the device keeps its copy; nothing is applied from a revoked tablet
     if user.is_employee:
         # The capture time comes from the device. That is acceptable for the shared gate,
         # never for a personal login: it would let someone punch a colleague, or
@@ -660,3 +700,104 @@ def _notify_punch(storage, settings, employee: dict, outcome) -> None:
                 storage, employee["email"], template, settings=settings,
                 category=category, **ctx,
             )
+
+
+# ------------------------------------------------------- kiosk device registry
+def _require_device_admin(request: Request, user: SessionUser = Depends(require_hr), storage=Depends(get_storage)) -> SessionUser:
+    from ..rbac import user_has_permission
+
+    if user.role == "staff" and not user_has_permission(storage, user, "settings.manage"):
+        raise HTTPException(status_code=403, detail="Permission 'settings.manage' is required.")
+    return user
+
+
+@router.get("/api/kiosk/devices")
+def list_kiosk_devices(
+    user: SessionUser = Depends(_require_device_admin),
+    storage=Depends(get_storage),
+):
+    """List registered gate kiosk devices for this tenant."""
+    rows = storage.query(
+        "SELECT id, device_name, location, is_active, last_seen_at, created_at FROM kiosk_devices ORDER BY id DESC"
+    )
+    return {"devices": [dict(r) for r in rows]}
+
+
+@router.post("/api/kiosk/devices")
+def register_kiosk_device(
+    request: Request,
+    device_name: str = Form(...),
+    location: str = Form(""),
+    csrf: str = Form("", alias="_csrf"),
+    user: SessionUser = Depends(_require_device_admin),
+    storage=Depends(get_storage),
+):
+    """Register a gate kiosk tablet and return its device token (shown once).
+
+    From the scanner page HR taps "Register this tablet": the token is kept in the
+    tablet's browser storage and sent with every scan. Counted against the plan's kiosks.
+    """
+    import hashlib
+    import secrets
+    from ..auth import verify_form_csrf
+    from ..db import utcnow_iso
+    verify_form_csrf(user, csrf)
+    name = device_name.strip()[:80]
+    if not name:
+        raise HTTPException(status_code=400, detail="Device name is required.")
+    tenant = getattr(request.state, "tenant", None)
+    if tenant is not None:
+        devices = int((storage.query_one("SELECT COUNT(*) AS n FROM kiosk_devices WHERE is_active = 1") or {}).get("n") or 0)
+        limit = 0 if tenant.get("is_primary") else int(tenant.get("max_kiosks") or 1)
+        # Registered tablets only: the kiosk login itself runs on one of them.
+        if limit and devices + 1 > limit:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Your plan allows {limit} kiosk device(s) and {devices} are registered. "
+                       "Revoke an old tablet or upgrade from the Billing page to add more.",
+            )
+    raw_token = secrets.token_urlsafe(24)
+    tok_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now_iso = utcnow_iso()
+    dev_id = int(storage.execute(
+        "INSERT INTO kiosk_devices (device_name, location, device_token_hash, is_active, last_seen_at, created_at) "
+        "VALUES (?, ?, ?, 1, ?, ?)",
+        (name, location.strip()[:120], tok_hash, now_iso, now_iso),
+    ).lastrowid)
+    storage.audit(actor=user.username, action="kiosk_device_registered", entity="kiosk_device", entity_id=dev_id, detail=name)
+    return {"ok": True, "id": dev_id, "device_name": name, "device_token": raw_token}
+
+
+@router.post("/api/kiosk/devices/{device_id}/revoke")
+def revoke_kiosk_device(
+    device_id: int,
+    csrf: str = Form("", alias="_csrf"),
+    user: SessionUser = Depends(_require_device_admin),
+    storage=Depends(get_storage),
+):
+    """Revoke a registered kiosk tablet: its very next scan is refused."""
+    from ..auth import verify_form_csrf
+
+    verify_form_csrf(user, csrf)
+    storage.execute("UPDATE kiosk_devices SET is_active = 0 WHERE id = ?", (device_id,))
+    storage.audit(actor=user.username, action="kiosk_device_revoked", entity="kiosk_device", entity_id=device_id)
+    return {"ok": True, "id": device_id}
+
+
+@router.post("/api/kiosk/devices/heartbeat")
+def kiosk_device_heartbeat(
+    device_token: str = Form(...),
+    user: SessionUser = Depends(require_hr_or_kiosk),
+    storage=Depends(get_storage),
+):
+    """Record a heartbeat for an active registered kiosk tablet."""
+    import hashlib
+    from ..db import utcnow_iso
+
+    tok_hash = hashlib.sha256(device_token.strip().encode("utf-8")).hexdigest()
+    row = storage.query_one("SELECT id, is_active FROM kiosk_devices WHERE device_token_hash = ?", (tok_hash,))
+    if not row or not row["is_active"]:
+        raise HTTPException(status_code=401, detail="Invalid or revoked kiosk device token.")
+    now_iso = utcnow_iso()
+    storage.execute("UPDATE kiosk_devices SET last_seen_at = ? WHERE id = ?", (now_iso, row["id"]))
+    return {"ok": True, "last_seen_at": now_iso}

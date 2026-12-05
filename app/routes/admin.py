@@ -141,6 +141,18 @@ def update_user_rbac(
         approver_id = int(raw_approver)
 
     clean_perms = ["*"] if role == "admin" else sorted(p for p in permissions if p in ALL_PERMISSION_KEYS)
+    if user.role == "staff":
+        # A staff member can only hand out access they hold themselves.
+        from ..rbac import get_user_rbac
+
+        actor_perms = set(get_user_rbac(storage, user.id)["permissions"])
+        if "*" not in actor_perms:
+            beyond = sorted(set(clean_perms) - actor_perms)
+            if beyond:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You cannot grant permissions you do not have: " + ", ".join(beyond) + ".",
+                )
     clean_depts = sorted({d.strip() for d in dept_scope if d and d.strip()})
     effective_approver = approver_id if login_otp_mode == "approver" else None
     storage.execute(
@@ -279,6 +291,8 @@ def add_user(
     verify_form_csrf(user, csrf)
     if role not in (auth.ROLE_HR, auth.ROLE_ADMIN, auth.ROLE_STAFF, auth.ROLE_KIOSK):
         return redirect("/settings", err="Role must be hr, admin, staff, or kiosk.")
+    if user.role == "staff" and role in (auth.ROLE_ADMIN, auth.ROLE_HR):
+        raise HTTPException(status_code=403, detail="Staff users cannot create Admin or HR accounts.")
     tenant = getattr(request.state, "tenant", None)
     if role == auth.ROLE_KIOSK and tenant is not None and not tenant.get("is_primary"):
         active_kiosks = int((storage.query_one("SELECT COUNT(*) AS n FROM users WHERE role='kiosk' AND active=1") or {}).get("n") or 0)
@@ -292,9 +306,15 @@ def add_user(
         storage, username=username, password=password, role=role,
         display_name=display_name or username, device_label=device_label or None,
     )
+    if role == auth.ROLE_STAFF:
+        # Staff start with no access; permissions are granted explicitly in Staff Access.
+        storage.execute("UPDATE users SET permissions_json = '[]' WHERE id = ?", (created["id"],))
     if email.strip():
         storage.execute("UPDATE users SET email = ? WHERE id = ?", (email.strip().lower(), created["id"]))
     storage.audit(actor=user.username, action="create_user", entity="user", entity_id=username, detail=role)
+    if role == auth.ROLE_STAFF:
+        return redirect("/settings", ok=f"Staff login created for '{username}'. "
+                        "Now choose what they can access under Staff access & permissions.")
     return redirect("/settings", ok=f"{role.upper()} login created for '{username}'.")
 
 
@@ -310,8 +330,8 @@ def reset_password(
     verify_form_csrf(user, csrf)
     if user.role == "staff":
         target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
-        if target and target["role"] == "admin":
-            raise HTTPException(status_code=403, detail="Staff users cannot reset a Company Admin password.")
+        if target and target["role"] in ("admin", "hr"):
+            raise HTTPException(status_code=403, detail="Staff users cannot reset Admin or HR passwords.")
     if len(password) < 8:
         return redirect("/settings", err="Password must be at least 8 characters.")
     change_password(storage, user_id, password)
@@ -331,8 +351,8 @@ def toggle_user(
 ):
     verify_form_csrf(user, csrf)
     target = storage.query_one("SELECT role, active FROM users WHERE id = ?", (user_id,))
-    if user.role == "staff" and target and target["role"] == "admin":
-        raise HTTPException(status_code=403, detail="Staff users cannot modify a Company Admin account.")
+    if user.role == "staff" and target and target["role"] in ("admin", "hr"):
+        raise HTTPException(status_code=403, detail="Staff users cannot modify Admin or HR accounts.")
     if active == "1" and target and target["role"] == "kiosk" and not target["active"]:
         tenant = getattr(request.state, "tenant", None)
         if getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
@@ -357,6 +377,10 @@ def set_email(
     email: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
+        if target and target["role"] in ("admin", "hr"):
+            raise HTTPException(status_code=403, detail="Staff users cannot modify Admin or HR emails.")
     value = email.strip().lower()
     if value and ("@" not in value or "." not in value.split("@")[-1]):
         return redirect("/settings", err="Enter a valid email address.")
@@ -392,8 +416,8 @@ def remove_user(
     verify_form_csrf(user, csrf)
     if user.role == "staff":
         target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
-        if target and target["role"] == "admin":
-            raise HTTPException(status_code=403, detail="Staff users cannot delete a Company Admin account.")
+        if target and target["role"] in ("admin", "hr"):
+            raise HTTPException(status_code=403, detail="Staff users cannot delete Admin or HR accounts.")
     if user_id == user.id:
         return redirect("/settings", err="You cannot delete your own account.")
     delete_user(storage, user_id)

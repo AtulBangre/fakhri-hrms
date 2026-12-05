@@ -93,7 +93,7 @@ def get_monthly_recognition(
     cur_d = month_start
     while cur_d <= end_date:
         d_iso = cur_d.isoformat()
-        if cur_d.weekday() != 6 and d_iso not in holidays_set:
+        if not orgtime.is_week_off(storage, cur_d) and d_iso not in holidays_set:
             working_dates.append(d_iso)
         cur_d += timedelta(days=1)
     total_working_days = max(1, len(working_dates))
@@ -198,7 +198,10 @@ def get_monthly_recognition(
         s_punctuality = round(max(0.0, 25.0 - p_deduction), 1)
 
         # --- C. Working Hours / Diligence (Max 20) ---
-        target_daily_mins = 480  # 8 hrs
+        try:
+            target_daily_mins = max(60, int(storage.get_setting("standard_work_minutes", "480") or 480))
+        except (TypeError, ValueError):
+            target_daily_mins = 480
         expected_mins = effective_attended * target_daily_mins
         if expected_mins > 0:
             hours_ratio = min(1.2, worked_mins / expected_mins)

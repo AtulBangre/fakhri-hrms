@@ -16,6 +16,8 @@ and reported back so HR can see exactly which dates were charged.
 
 from __future__ import annotations
 
+from ..config import DEFAULT_PL_ACCRUAL_PER_MONTH
+
 from .csvsafe import csv_cell
 
 from datetime import date, datetime
@@ -338,6 +340,7 @@ def _check_balance(storage: Storage, settings: Settings, employee_id: int, days:
         "sick": ("sick leave", "sl", "annual_sl", "used_sl", ("sick",)),
         "casual": ("casual leave", "cl", "annual_cl", "used_cl", ("casual",)),
         "paid": ("paid leave", "pl", "accrued", "used_pl", ("paid",)),
+        "comp_off": ("comp-off", "comp_off", "comp_off_quota", "used_comp_off", ("comp_off",)),
     }
     if leave_type in kinds:
         quota_label, key, allocated_key, used_key, types = kinds[leave_type]
@@ -808,7 +811,7 @@ def _compute_balance_from_rows(
             "cycle_type": storage.get_setting("leave_carry_forward_cycle", "financial_year"),
             "max_carry_forward": storage.get_float("leave_max_carry_forward", 0.0),
             "pl_annual_quota": storage.get_float("pl_annual_quota", 6.0),
-            "pl_accrual_per_month": storage.get_float("pl_accrual_per_month", 1.5),
+            "pl_accrual_per_month": storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH),
             "pl_lop_threshold_days": storage.get_int("pl_lop_threshold_days", 15),
             "sl_annual_quota": storage.get_float("sl_annual_quota", 6.0),
             "cl_annual_quota": storage.get_float("cl_annual_quota", 6.0),
@@ -822,7 +825,7 @@ def _compute_balance_from_rows(
     cycle_start, cycle_end = orgtime.leave_cycle_bounds(cycle_on or as_of, cycle_type)
 
     custom_pl = next(
-        (v for v in (employee.get("custom_pl_quota"), employee.get("custom_pl_accrual"))
+        (v for v in (employee.get("custom_pl_accrual"), employee.get("custom_pl_quota"))
          if v is not None and str(v).strip() != ""),
         None,
     )
@@ -905,6 +908,11 @@ def _compute_balance_from_rows(
     custom_cl = employee.get("custom_cl_quota")
     annual_cl = float(custom_cl) if custom_cl is not None and str(custom_cl).strip() != "" else policy_cfg["cl_annual_quota"]
 
+    used_comp_off = _bucket_days_from_rows(storage, leave_rows, "comp_off", ("approved",), cycle_start, cycle_end)
+    pending_comp_off = _bucket_days_from_rows(storage, leave_rows, "comp_off", PENDING_STATUSES, cycle_start, cycle_end)
+    comp_off_quota = float(employee.get("comp_off_balance") or 0.0)
+    comp_off_available = max(round(comp_off_quota - used_comp_off - pending_comp_off, 1), 0.0)
+
     pl_available = max(round(accrued - used_pl - pending_pl, 1), 0.0)
     sl_available = max(round(annual_sl - used_sl - pending_sl, 1), 0.0)
     cl_available = max(round(annual_cl - used_cl - pending_cl, 1), 0.0)
@@ -979,6 +987,10 @@ def _compute_balance_from_rows(
         "cl_net": round(annual_cl - used_cl - pending_cl, 2),
         "sl_available": sl_available,
         "cl_available": cl_available,
+        "comp_off_available": comp_off_available,
+        "comp_off_net": round(comp_off_quota - used_comp_off - pending_comp_off, 2),
+        "comp_off_quota": comp_off_quota,
+        "used_comp_off": used_comp_off,
         "annual_sl": annual_sl,
         "annual_cl": annual_cl,
         "used_pl": used_pl,
@@ -1011,7 +1023,7 @@ def balances_for_employees(
         "cycle_type": storage.get_setting("leave_carry_forward_cycle", "financial_year"),
         "max_carry_forward": storage.get_float("leave_max_carry_forward", 0.0),
         "pl_annual_quota": storage.get_float("pl_annual_quota", 6.0),
-        "pl_accrual_per_month": storage.get_float("pl_accrual_per_month", 1.5),
+        "pl_accrual_per_month": storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH),
         "pl_lop_threshold_days": storage.get_int("pl_lop_threshold_days", 15),
         "sl_annual_quota": storage.get_float("sl_annual_quota", 6.0),
         "cl_annual_quota": storage.get_float("cl_annual_quota", 6.0),
@@ -1128,7 +1140,7 @@ def export_balances_xlsx(storage: Storage, settings: Settings) -> bytes:
     people = employees_service.list_employees(storage, status="active", limit=1000)
     pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
     default_pl = (
-        storage.get_float("pl_accrual_per_month", 0.5)
+        storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH)
         if pl_mode == "accrual"
         else storage.get_float("pl_annual_quota", 6.0)
     )
@@ -1284,7 +1296,7 @@ def export_balances_csv(storage: Storage, settings: Settings) -> str:
     people = employees_service.list_employees(storage, status="active", limit=1000)
     pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
     default_pl = (
-        storage.get_float("pl_accrual_per_month", 0.5)
+        storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH)
         if pl_mode == "accrual"
         else storage.get_float("pl_annual_quota", 6.0)
     )
@@ -1322,7 +1334,7 @@ def get_balances_template_csv(storage: Storage) -> str:
     people = employees_service.list_employees(storage, status="active", limit=1000)
     pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
     default_pl = (
-        storage.get_float("pl_accrual_per_month", 0.5)
+        storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH)
         if pl_mode == "accrual"
         else storage.get_float("pl_annual_quota", 6.0)
     )
@@ -1458,7 +1470,7 @@ def import_balances_data(storage: Storage, rows: list[list[str]], *, actor: str 
 
     pl_mode = (storage.get_setting("pl_policy_mode", "accrual") or "accrual").strip().lower()
     default_pl = (
-        storage.get_float("pl_accrual_per_month", 0.5)
+        storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH)
         if pl_mode == "accrual"
         else storage.get_float("pl_annual_quota", 6.0)
     )
@@ -1574,3 +1586,30 @@ def import_balances_csv(storage: Storage, csv_text: str, *, actor: str = "") -> 
     """Bulk import leave quotas from CSV text (backwards compatible wrapper)."""
     rows = parse_spreadsheet_rows(csv_text.encode("utf-8"), "import.csv")
     return import_balances_data(storage, rows, actor=actor)
+
+
+def grant_comp_off(storage, *, employee_id: int, days: float, reason: str, actor: str) -> float:
+    """Credit (or, with a negative value, take back) comp-off days. Returns the new total credit.
+
+    Comp-off is earned by working a week-off or holiday; HR records it here and the
+    employee can then apply for it like any other paid leave.
+    """
+    from . import employees as employees_service
+
+    if not reason or not reason.strip():
+        raise employees_service.ValidationError("Give a reason, for example the date worked.")
+    try:
+        value = round(float(days), 1)
+    except (TypeError, ValueError):
+        raise employees_service.ValidationError("Days must be a number such as 1 or 0.5.") from None
+    if value == 0 or abs(value) > 10 or (value * 2) != int(value * 2):
+        raise employees_service.ValidationError("Days must be in half-day steps between -10 and 10, and not zero.")
+    employee = employees_service.require_employee(storage, employee_id)
+    current = float(employee.get("comp_off_balance") or 0.0)
+    new_total = round(current + value, 1)
+    if new_total < 0:
+        raise employees_service.ValidationError(f"{employee['name']} has only {current:g} comp-off day(s) credited.")
+    storage.execute("UPDATE employees SET comp_off_balance = ? WHERE id = ?", (new_total, employee_id))
+    storage.audit(actor=actor, action="comp_off_granted" if value > 0 else "comp_off_reversed",
+                  entity="employee", entity_id=employee_id, detail=f"{value:+g} day(s): {reason.strip()[:200]}")
+    return new_total

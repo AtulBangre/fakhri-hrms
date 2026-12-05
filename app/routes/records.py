@@ -96,6 +96,11 @@ def download_document(
                         tab=None if session.is_hr else "documents")
     if not session.is_hr and session.employee_id != row["employee_id"]:
         return redirect("/me/profile", err="That document is not yours.", tab="documents")
+    if session.is_hr and session.role == "staff":
+        from ..rbac import check_employee_dept_scope, user_has_permission
+        if not user_has_permission(storage, session, "letters_docs.manage"):
+            raise HTTPException(status_code=403, detail="Permission 'letters_docs.manage' is required.")
+        check_employee_dept_scope(storage, session, int(row["employee_id"]))
     try:
         path = path_for(settings, "documents", row["stored_name"])
     except UploadError as exc:
@@ -113,6 +118,10 @@ def verify_document(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        doc = records.get_document(storage, document_id)
+        check_employee_dept_scope(storage, user, int(doc["employee_id"]))
     records.set_verified(storage, document_id, verified=True, actor=user.username)
     return redirect("/documents", ok="Marked as verified.")
 
@@ -127,6 +136,10 @@ def delete_document(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        from ..rbac import check_employee_dept_scope
+        doc = records.get_document(storage, document_id)
+        check_employee_dept_scope(storage, user, int(doc["employee_id"]))
     records.delete_document(storage, settings, document_id, actor=user.username)
     return redirect("/documents", ok="Document deleted.")
 
@@ -377,7 +390,9 @@ def claim_receipt(
     if not session.is_hr and session.employee_id != claim["employee_id"]:
         return redirect("/me/expenses", err="That receipt is not yours.")
     if session.is_hr and session.role == "staff":
-        from ..rbac import check_employee_dept_scope
+        from ..rbac import check_employee_dept_scope, user_has_permission
+        if not user_has_permission(storage, session, "loans_expenses.manage"):
+            raise HTTPException(status_code=403, detail="Permission 'loans_expenses.manage' is required.")
         check_employee_dept_scope(storage, session, int(claim["employee_id"]))
     if not claim["receipt_name"]:
         return redirect("/expenses" if session.is_hr else "/me/expenses", err="No receipt was attached to this claim.")

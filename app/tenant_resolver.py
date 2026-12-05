@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from .config import Settings
@@ -44,13 +45,103 @@ def resolve_host_target(
     return "unknown", None
 
 
-def check_tenant_active(tenant: dict[str, Any]) -> tuple[bool, int, str]:
-    """Return ``(allowed, status_code, message)``."""
+#: Full access continues this many days after a trial or subscription ends (banner shown).
+GRACE_DAYS = 3
+#: Then the organisation is read-only (data, payslips, exports, kiosk punches still work) for this long.
+PAST_DUE_DAYS = 30
+
+#: Paths that keep working while an organisation is past due (read-only) or expired.
+_ALWAYS_OPEN_PREFIXES = (
+    "/login", "/logout", "/set-password", "/forgot-password", "/reset-password", "/auth/",
+    "/billing", "/static/", "/healthz", "/offline", "/sw.js", "/manifest.webmanifest",
+    "/kiosk.webmanifest", "/favicon.ico", "/account/data-export",
+)
+#: Attendance keeps flowing while past due, so payroll for the overdue month is not lost.
+_PAST_DUE_WRITE_PREFIXES = ("/api/kiosk/", "/kiosk", "/api/field/", "/me/password")
+
+
+def _parse_ts(raw: Any) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        value = datetime.fromisoformat(str(raw).replace("Z", "+00:00").replace(" ", "T"))
+    except ValueError:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def subscription_end(tenant: dict[str, Any]) -> datetime | None:
+    """When paid access (or the trial) ends; ``None`` = no end date (manually billed)."""
+    sub = _parse_ts(tenant.get("sub_expires_at"))
+    if sub is not None:
+        return sub
+    if tenant.get("status") in ("trial", "past_due"):
+        return _parse_ts(tenant.get("trial_ends_at"))
+    return None
+
+
+def effective_status(tenant: dict[str, Any], now: datetime | None = None) -> str:
+    """The status that applies right now, even before the daily billing job has run."""
     if tenant.get("is_primary"):
-        return True, 200, ""
-    status_val = tenant.get("status", "active")
-    if status_val == "suspended":
-        return False, 403, "Organization account is suspended. Please contact platform support."
+        return "active"
+    if tenant.get("archived_at"):
+        return "archived"
+    status_val = str(tenant.get("status") or "").strip().lower()
+    if status_val in ("active", "trial", "past_due"):
+        end = subscription_end(tenant)
+        if end is not None:
+            days_over = ((now or datetime.now(timezone.utc)) - end).total_seconds() / 86400.0
+            if days_over > GRACE_DAYS + PAST_DUE_DAYS:
+                return "expired"
+            if days_over > GRACE_DAYS:
+                return "past_due"
+            if status_val == "past_due":
+                return "active"  # renewed: the daily job will catch up
+    return status_val
+
+
+def tenant_access(tenant: dict[str, Any]) -> tuple[str, int, str]:
+    """``(level, http_status, message)`` with level ``full``, ``read_only``, ``billing_only`` or ``blocked``."""
+    status_val = effective_status(tenant)
+    if status_val in ("active", "trial"):
+        return "full", 200, ""
+    if status_val == "past_due":
+        return "read_only", 402, (
+            "Your subscription is overdue, so this workspace is read-only. You can still view and export "
+            "your data and the attendance kiosk keeps recording. Renew from the Billing page to restore full access."
+        )
     if status_val == "expired":
-        return False, 402, "Organization subscription has expired. Please renew to continue."
-    return True, 200, ""
+        return "billing_only", 402, (
+            "Your subscription has expired. Sign in as the company admin and renew from the Billing page, "
+            "or export your data."
+        )
+    if status_val == "provisioning":
+        return "blocked", 503, "This workspace is being set up. Please try again in a minute."
+    if status_val == "suspended":
+        return "blocked", 403, "Organization account is suspended. Please contact platform support."
+    if status_val == "archived":
+        return "blocked", 410, "This organization has been closed. Please contact platform support."
+    return "blocked", 403, "This organization is not available. Please contact platform support."
+
+
+def path_allowed(level: str, method: str, path: str) -> bool:
+    """Whether a request may proceed at access ``level``."""
+    if level == "full":
+        return True
+    if level == "blocked":
+        return False
+    if any(path == p.rstrip("/") or path.startswith(p) for p in _ALWAYS_OPEN_PREFIXES):
+        return True
+    if level == "read_only":
+        if method in ("GET", "HEAD", "OPTIONS"):
+            return True
+        return any(path.startswith(p) for p in _PAST_DUE_WRITE_PREFIXES)
+    return False  # billing_only
+
+
+def check_tenant_active(tenant: dict[str, Any]) -> tuple[bool, int, str]:
+    """``(allowed_to_sign_in, status_code, message)`` — kept for callers that only need a yes/no."""
+    level, code, msg = tenant_access(tenant)
+    if level == "blocked":
+        return False, code, msg
+    return True, 200, msg

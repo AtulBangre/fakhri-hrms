@@ -809,14 +809,23 @@ def mark_offline_scan(
     A scan older than the day's recorded check-in cannot be placed safely: it would
     change the person's late mark and hours, so it is refused and HR decides.
     """
-    existing = get_row(storage, employee["id"], moment.date())
-    if existing and existing.get("check_in") and orgtime.hhmmss(moment) < existing["check_in"]:
-        return MarkOutcome(
-            ok=False, action="out_of_order", kind="warning",
-            message=f"An offline scan at {orgtime.hhmmss(moment)[:5]} is earlier than the recorded check-in.",
-            employee=employee, attendance=existing, status=existing["status"], check_in=existing["check_in"],
-            check_out=existing.get("check_out"),
-        )
+    work_d = orgtime.work_date_for(storage, employee, moment)
+    existing = get_row(storage, employee["id"], work_d)
+    if existing and existing.get("check_in"):
+        shift = orgtime.shift_for(storage, employee)
+        in_hhmm = existing["check_in"][:5]
+        scan_hhmm = orgtime.hhmmss(moment)[:5]
+        # For night shifts (start > end), post-midnight times (00:00..end) are AFTER pre-midnight check-in.
+        is_night = (shift.get("start_time") or "") > (shift.get("end_time") or "")
+        in_post_mid = is_night and in_hhmm < (shift.get("start_time") or "")
+        scan_post_mid = is_night and scan_hhmm < (shift.get("start_time") or "")
+        if (scan_post_mid, orgtime.hhmmss(moment)) < (in_post_mid, existing["check_in"]):
+            return MarkOutcome(
+                ok=False, action="out_of_order", kind="warning",
+                message=f"An offline scan at {scan_hhmm} is earlier than the recorded check-in.",
+                employee=employee, attendance=existing, status=existing["status"], check_in=existing["check_in"],
+                check_out=existing.get("check_out"),
+            )
     return mark_by_face(storage, settings, employee, device_label=device_label, moment=moment,
                         similarity=similarity, source="face_offline", photo_bytes=photo_bytes)
 
@@ -1397,7 +1406,7 @@ def recalculate_employee_attendance(
     if not employee:
         return {"updated": 0, "changes": []}
 
-    today = datetime.now().date()
+    today = orgtime.today(storage.settings)
     start_date = start_date or today.replace(day=1)
     end_date = end_date or orgtime.month_bounds(today.strftime("%Y-%m"))[1]
 

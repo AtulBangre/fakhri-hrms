@@ -290,6 +290,7 @@ def record_repayment(
     period: str = "",
     note: str | None = None,
     actor: str | None = None,
+    in_tx: bool = False,
 ) -> None:
     """Record an EMI repayment and adjust remaining balance."""
     amount = round(float(amount), 2)
@@ -297,7 +298,8 @@ def record_repayment(
         return
 
     now = utcnow_iso()
-    with storage.transaction():
+
+    def _apply() -> None:
         loan = storage.query_one("SELECT * FROM employee_loans WHERE id = ?", (loan_id,))
         if not loan:
             raise ValueError(f"Loan #{loan_id} not found.")
@@ -321,6 +323,13 @@ def record_repayment(
             """,
             (new_total_repaid, new_remaining, new_status, now, loan_id),
         )
+        return new_remaining, new_status
+
+    if in_tx:
+        new_remaining, new_status = _apply()
+    else:
+        with storage.transaction():
+            new_remaining, new_status = _apply()
     storage.audit(
         actor=actor,
         action="record_loan_repayment",

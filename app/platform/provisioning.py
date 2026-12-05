@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import io
+import os
 import re
+import secrets
 import shutil
+import sqlite3
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,7 +26,12 @@ MAX_LOGO_BYTES = 2 * 1024 * 1024
 _ALLOWED_LOGO_FORMATS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$")
-RESERVED_SLUGS = frozenset({"platform", "www", "api", "static", "admin", "root", "demo-reserved"})
+RESERVED_SLUGS = frozenset({
+    "platform", "www", "api", "static", "admin", "root", "demo-reserved", "app", "apps", "mail", "email",
+    "smtp", "imap", "pop", "ns1", "ns2", "dns", "status", "docs", "help", "support", "billing", "pay",
+    "payments", "cdn", "assets", "media", "files", "face", "faceapi", "login", "auth", "sso", "account",
+    "accounts", "dashboard", "blog", "dev", "test", "staging", "internal", "system", "hrms", "fakhri-support",
+})
 
 
 def validate_slug(slug: str) -> str:
@@ -64,8 +73,43 @@ def _apply_onboarding_to_storage(
     employees: list[dict[str, Any]],
     logo_data: tuple[bytes, str] | None,
     max_employees: int | None,
+    confirm_admin_rows: bool = True,
 ) -> dict[str, Any]:
-    """Apply settings, shifts, holidays, logo, and bulk employees into tenant DB."""
+    """Apply settings, shifts, holidays, logo, and bulk employees into tenant DB.
+
+    All-or-nothing: every check runs before the first write, and the writes happen in
+    one transaction, so a bad row never leaves the organisation half configured.
+    """
+    if employees:
+        existing_codes_pre = {str(r["code"]).lower() for r in storage.query("SELECT code FROM employees")}
+        for emp in employees:
+            if emp["code"].lower() in existing_codes_pre:
+                raise ValueError(f"Employee code '{emp['code']}' already exists in this organization.")
+        admin_rows = [e["code"] for e in employees
+                      if e.get("create_portal_login") and (e.get("portal_role") or "") in ("hr", "admin")]
+        if admin_rows and not confirm_admin_rows:
+            raise ValueError(
+                f"The sheet creates {len(admin_rows)} HR/Admin login(s) ({', '.join(admin_rows[:5])}). "
+                "Tick 'I confirm the HR/Admin logins in this sheet' to continue."
+            )
+    with storage.transaction():
+        return _apply_onboarding_tx(
+            storage, uploads_dir, settings_map=settings_map, shifts=shifts, holidays=holidays,
+            employees=employees, logo_data=logo_data, max_employees=max_employees,
+        )
+
+
+def _apply_onboarding_tx(
+    storage: Storage,
+    uploads_dir: Path,
+    *,
+    settings_map: dict[str, str],
+    shifts: list[dict[str, Any]],
+    holidays: list[tuple[str, str]],
+    employees: list[dict[str, Any]],
+    logo_data: tuple[bytes, str] | None,
+    max_employees: int | None,
+) -> dict[str, Any]:
     if max_employees and max_employees > 0 and employees:
         row = storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'")
         existing_active = int(row["n"] if row else 0)
@@ -243,8 +287,9 @@ def _apply_onboarding_to_storage(
                         """
                         INSERT INTO users (
                             username, password_hash, salt, role, employee_id, display_name,
-                            email, active, created_at, permissions_json, dept_scope_json, login_otp_mode
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', 'off')
+                            email, active, created_at, permissions_json, dept_scope_json, login_otp_mode,
+                            must_change_password
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', 'off', 1)
                         """,
                         (
                             uname,
@@ -298,24 +343,38 @@ def provision_tenant(
     logo_bytes: bytes | None = None,
     settings_overrides: dict[str, str] | None = None,
     onboarding_payload: OnboardingPayload | None = None,
+    industry_preset: str = "generic",
+    send_welcome: bool = False,
+    confirm_admin_rows: bool = True,
 ) -> dict[str, Any]:
-    """Create an isolated SQLite DB, uploads folder, Company Admin, and optional bulk onboarding."""
+    """Create an isolated SQLite DB, uploads folder, Company Admin, and optional bulk onboarding.
+
+    Safe against double submission: the master row is reserved first (``status =
+    'provisioning'``), the database is built in a staging folder and moved into place,
+    and a failure removes only what this call created.
+    """
     clean_slug = validate_slug(slug)
     if master.get_tenant_by_slug(clean_slug) is not None:
         raise ValueError(f"Tenant slug '{clean_slug}' already exists.")
+    if status not in ("trial", "active", "suspended"):
+        raise ValueError("Initial status must be 'trial', 'active' or 'suspended'.")
     plan = master.query_one("SELECT * FROM plans WHERE id = ?", (plan_id,))
     if plan is None:
         raise ValueError("Selected plan does not exist.")
 
     logo_data = validate_and_reencode_logo(logo_bytes) if logo_bytes else None
 
-    merged_settings: dict[str, str] = {}
-    shifts: list[dict[str, Any]] = []
+    from .presets import get_industry_preset
+
+    preset = get_industry_preset(industry_preset)
+    merged_settings: dict[str, str] = dict(preset.get("settings") or {})
+    shifts: list[dict[str, Any]] = list(preset.get("shifts") or [])
     holidays: list[tuple[str, str]] = []
     employees: list[dict[str, Any]] = []
     if onboarding_payload is not None:
         merged_settings.update(onboarding_payload.settings)
-        shifts = list(onboarding_payload.shifts)
+        if onboarding_payload.shifts:
+            shifts = list(onboarding_payload.shifts)
         holidays = list(onboarding_payload.holidays)
         employees = list(onboarding_payload.employees)
     if settings_overrides:
@@ -331,11 +390,13 @@ def provision_tenant(
                 f"Excel contains {active_incoming} active employees, which exceeds {plan['name']} plan limit ({max_emp})."
             )
 
-    tenant_dir = Path(base_settings.data_dir) / "tenants" / clean_slug
+    tenants_root = Path(base_settings.data_dir) / "tenants"
+    tenant_dir = tenants_root / clean_slug
     db_path = tenant_dir / "hrms.db"
     uploads_dir = tenant_dir / "uploads"
     face_collection = f"tenant_{clean_slug}"
     temp_password = admin_password or generate_password()
+    clean_admin_email = admin_email.strip().lower()
     onboard_summary: dict[str, Any] = {
         "settings_applied": 0,
         "holidays_added": 0,
@@ -344,20 +405,43 @@ def provision_tenant(
         "portal_credentials": [],
     }
 
+    # 1. Reserve the slug. UNIQUE(slug) makes this the lock: a double-clicked "Create",
+    #    or the same lead approved in two tabs, fails here before touching any file.
     try:
-        uploads_dir.mkdir(parents=True, exist_ok=True)
+        tenant_id = master.execute(
+            """
+            INSERT INTO tenants (
+                slug, org_name, status, is_primary, plan_id,
+                db_path, uploads_dir, face_collection, trial_ends_at
+            ) VALUES (?, ?, 'provisioning', 0, ?, ?, ?, ?, NULL)
+            """,
+            (clean_slug, org_name.strip(), plan_id, str(db_path), str(uploads_dir), face_collection),
+        )
+    except sqlite3.IntegrityError as exc:
+        raise ValueError(f"Tenant slug '{clean_slug}' already exists.") from exc
+
+    # 2. Build the organisation in a private staging folder, then move it into place.
+    staging = tenants_root / ".staging" / f"{clean_slug}-{secrets.token_hex(4)}"
+    welcome_link = None
+    try:
+        if tenant_dir.exists():
+            # Left behind by a crash before this release; we hold the slug, so park it safely.
+            orphan = tenants_root / ".orphaned" / f"{clean_slug}-{int(time.time())}"
+            orphan.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(tenant_dir, orphan)
+        (staging / "uploads").mkdir(parents=True, exist_ok=True)
         tenant_settings = replace(
             base_settings,
             saas_mode=True,
             org_name=org_name.strip(),
-            data_dir=tenant_dir,
+            data_dir=staging,
             db_filename="hrms.db",
             face_collection=face_collection,
         )
         storage = Storage(tenant_settings)
         try:
             pw_hash, pw_salt = hash_password(temp_password)
-            storage.execute(
+            cur = storage.execute(
                 """
                 INSERT INTO users (
                     username, password_hash, salt, role, display_name, email,
@@ -365,28 +449,36 @@ def provision_tenant(
                 ) VALUES (?, ?, ?, 'hr', ?, ?, 1, ?, '["*"]', '[]', 'off')
                 """,
                 (
-                    admin_email.strip().lower(),
+                    clean_admin_email,
                     pw_hash,
                     pw_salt,
                     admin_name.strip() or "Company Admin",
-                    admin_email.strip().lower(),
+                    clean_admin_email,
                     utcnow_iso(),
                 ),
             )
+            admin_id = int(cur.lastrowid)
             storage.set_setting("org_name", org_name.strip())
             if merged_settings or shifts or holidays or employees or logo_data is not None:
                 onboard_summary = _apply_onboarding_to_storage(
                     storage,
-                    uploads_dir,
+                    staging / "uploads",
                     settings_map=merged_settings,
                     shifts=shifts,
                     holidays=holidays,
                     employees=employees,
                     logo_data=logo_data,
                     max_employees=max_emp,
+                    confirm_admin_rows=confirm_admin_rows,
+                )
+            if send_welcome:
+                welcome_link = _queue_welcome_email(
+                    storage, base_settings, clean_slug, org_name.strip(), admin_id,
+                    admin_name.strip() or "there", clean_admin_email,
                 )
         finally:
             storage.close()
+        os.replace(staging, tenant_dir)
 
         trial_ends = (
             (datetime.now(timezone.utc) + timedelta(days=trial_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -394,27 +486,22 @@ def provision_tenant(
             else None
         )
         master.execute(
-            """
-            INSERT INTO tenants (
-                slug, org_name, status, is_primary, plan_id,
-                db_path, uploads_dir, face_collection, trial_ends_at
-            ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
-            """,
-            (
-                clean_slug,
-                org_name.strip(),
-                status,
-                plan_id,
-                str(db_path),
-                str(uploads_dir),
-                face_collection,
-                trial_ends,
-            ),
+            "UPDATE tenants SET status = ?, trial_ends_at = ?, billing_email = ? WHERE id = ?",
+            (status, trial_ends, clean_admin_email, tenant_id),
         )
     except Exception:
-        shutil.rmtree(tenant_dir, ignore_errors=True)
+        # Undo only what this request created: its staging folder and its own master row.
+        shutil.rmtree(staging, ignore_errors=True)
+        if not (db_path.exists() and master.query_one(
+            "SELECT 1 AS ok FROM tenants WHERE id = ? AND status != 'provisioning'", (tenant_id,)
+        )):
+            master.execute("DELETE FROM tenants WHERE id = ? AND status = 'provisioning'", (tenant_id,))
         raise
 
+    from .login_directory import remember
+
+    remember(master, base_settings, clean_slug,
+             [clean_admin_email] + [c.get("username") for c in onboard_summary.get("portal_credentials") or []])
     master.log_audit(
         actor_email,
         "PROVISION_TENANT",
@@ -425,14 +512,56 @@ def provision_tenant(
             "status": status,
             "employees_onboarded": onboard_summary["employees_created"],
             "logo_saved": onboard_summary["logo_saved"],
+            "welcome_email": bool(welcome_link),
         },
     )
     return {
         "tenant": master.get_tenant_by_slug(clean_slug),
-        "admin_username": admin_email.strip().lower(),
+        "admin_username": clean_admin_email,
         "temp_password": temp_password,
+        "welcome_link": welcome_link,
         "onboarding": onboard_summary,
     }
+
+
+def workspace_url(base_settings: Settings, slug: str, custom_domain: str | None = None) -> str:
+    base_dom = base_settings.base_domain or "hrms.fakhriitservices.com"
+    host = custom_domain or f"{slug}.{base_dom}"
+    scheme = "http" if base_dom == "localhost" or base_dom.endswith(".localhost") else "https"
+    return f"{scheme}://{host}"
+
+
+def _queue_welcome_email(
+    storage: Storage,
+    base_settings: Settings,
+    slug: str,
+    org_name: str,
+    admin_id: int,
+    admin_name: str,
+    admin_email: str,
+) -> str:
+    """Queue (in the tenant's own outbox) a welcome email with a one-time set-password link."""
+    import html as _html
+
+    from ..auth import PASSWORD_LINK_HOURS, issue_password_link
+    from .. import notify
+
+    token = issue_password_link(storage, admin_id)
+    url = workspace_url(base_settings, slug)
+    link = f"{url}/set-password?token={token}"
+    body = (
+        f"<p>Hello {_html.escape(admin_name)},</p>"
+        f"<p>Your Fakhri HRMS workspace for <strong>{_html.escape(org_name)}</strong> is ready at "
+        f"<a href=\"{_html.escape(url)}\">{_html.escape(url)}</a>.</p>"
+        f"<p>Your sign-in username is <strong>{_html.escape(admin_email)}</strong>. "
+        f"Set your password using this secure link (valid for {PASSWORD_LINK_HOURS} hours, single use):</p>"
+        f"<p><a href=\"{_html.escape(link)}\">Set my password</a></p>"
+        "<p>Next steps: add your employees (or upload the onboarding sheet), set up shifts and holidays, "
+        "and register your attendance kiosk.</p>"
+    )
+    notify.queue(storage, channel="email", recipient=admin_email,
+                 subject=f"Welcome to Fakhri HRMS — {org_name}", body=body, category="welcome")
+    return link
 
 
 def onboard_excel_into_tenant(
@@ -443,6 +572,7 @@ def onboard_excel_into_tenant(
     onboarding_payload: OnboardingPayload,
     logo_bytes: bytes | None = None,
     actor_email: str = "platform",
+    confirm_admin_rows: bool = True,
 ) -> dict[str, Any]:
     """Apply Excel settings/employees and optional logo into an already-provisioned tenant."""
     tenant = master.get_tenant_by_slug(slug)
@@ -473,9 +603,14 @@ def onboard_excel_into_tenant(
             employees=onboarding_payload.employees,
             logo_data=logo_data,
             max_employees=None if tenant.get("is_primary") else max_emp,
+            confirm_admin_rows=confirm_admin_rows,
         )
     finally:
         storage.close()
+
+    from .login_directory import remember
+
+    remember(master, base_settings, slug, [c.get("username") for c in summary.get("portal_credentials") or []])
 
     master.log_audit(
         actor_email,
@@ -499,8 +634,9 @@ def approve_trial_lead(
     actor_email: str,
     admin_password: str | None = None,
     slug_override: str | None = None,
+    send_welcome: bool = True,
 ) -> dict[str, Any]:
-    """Convert a pending ``trial_leads`` row into a live trial tenant."""
+    """Convert a pending ``trial_leads`` row into a live trial tenant (and email the admin)."""
     lead = master.query_one("SELECT * FROM trial_leads WHERE id = ?", (lead_id,))
     if lead is None:
         raise ValueError("Trial lead not found.")
@@ -524,9 +660,10 @@ def approve_trial_lead(
         admin_email=lead["email"],
         admin_password=admin_password,
         actor_email=actor_email,
+        send_welcome=send_welcome,
     )
     master.execute(
-        "UPDATE trial_leads SET status = 'approved', reviewed_by = ? WHERE id = ?",
-        (actor_email, lead_id),
+        "UPDATE trial_leads SET status = 'approved', reviewed_by = ?, tenant_slug = ? WHERE id = ?",
+        (actor_email, result["tenant"]["slug"], lead_id),
     )
     return result

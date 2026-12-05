@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from ..config import DEFAULT_PL_ACCRUAL_PER_MONTH
+
 import json
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import PlainTextResponse
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
+from ..config import Settings
 from .. import notify
 from ..deps import get_settings_dep, get_storage, leave_status, redirect, render
 from ..services import employees as employees_service
@@ -17,12 +20,21 @@ from ..services import orgtime
 router = APIRouter(prefix="/leave", tags=["leave"])
 
 
+def _deny_if_dept_scoped(storage, user: SessionUser) -> None:
+    if user.role == "staff":
+        from fastapi import HTTPException
+        from ..rbac import user_dept_scope
+        if user_dept_scope(storage, user):
+            raise HTTPException(status_code=403, detail="Department-scoped staff cannot export company-wide leave balances.")
+
+
 @router.get("/balances/export.xlsx")
 def export_balances_xlsx(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
 ):
+    _deny_if_dept_scoped(storage, user)
     xlsx_bytes = leave_service.export_balances_xlsx(storage, settings)
     today_str = orgtime.today(settings).isoformat()
     filename = f"leave_balances_{today_str}.xlsx"
@@ -39,6 +51,7 @@ def export_balances(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
 ):
+    _deny_if_dept_scoped(storage, user)
     csv_text = leave_service.export_balances_csv(storage, settings)
     today_str = orgtime.today(settings).isoformat()
     return PlainTextResponse(
@@ -53,6 +66,7 @@ def balances_template(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
 ):
+    _deny_if_dept_scoped(storage, user)
     csv_text = leave_service.get_balances_template_csv(storage)
     return PlainTextResponse(
         csv_text,
@@ -199,9 +213,38 @@ def list_page(
         pending_count=leave_service.count_pending(storage),
         pl_policy_mode=pl_policy_mode,
         cycle_label=cycle_label,
-        accrual_per_month=storage.get_float("pl_accrual_per_month", 1.5),
+        accrual_per_month=storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH),
         import_summary=import_summary,
     )
+
+
+@router.post("/comp-off")
+def grant_comp_off(
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    csrf: str = Form("", alias="_csrf"),
+    employee_id: int = Form(...),
+    days: str = Form("1"),
+    reason: str = Form(""),
+):
+    """Credit comp-off for working a week-off or holiday."""
+    verify_form_csrf(user, csrf)
+    if user.role == "staff":
+        from ..rbac import user_dept_scope
+
+        scope = [d.strip().lower() for d in user_dept_scope(storage, user)]
+        if scope:
+            emp = storage.query_one("SELECT department FROM employees WHERE id = ?", (employee_id,)) or {}
+            if str(emp.get("department") or "").strip().lower() not in scope:
+                from fastapi import HTTPException
+
+                raise HTTPException(status_code=403, detail="This employee is outside your departments.")
+    try:
+        total = leave_service.grant_comp_off(storage, employee_id=employee_id, days=days, reason=reason, actor=user.username)
+    except employees_service.ValidationError as exc:
+        return redirect("/leave", err=str(exc))
+    name = (storage.query_one("SELECT name FROM employees WHERE id = ?", (employee_id,)) or {}).get("name", "Employee")
+    return redirect("/leave", ok=f"Comp-off updated for {name}: {total:g} day(s) credited in total.")
 
 
 @router.post("/apply")

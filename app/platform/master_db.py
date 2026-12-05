@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -106,7 +107,63 @@ CREATE TABLE IF NOT EXISTS trial_leads (
     reviewed_by        TEXT,
     created_at         TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Hashed sign-in identifiers -> organisations, so the mobile app can find a user's
+-- workspace without testing a password against every tenant.
+CREATE TABLE IF NOT EXISTS login_directory (
+    ident_hash  TEXT NOT NULL,
+    tenant_slug TEXT NOT NULL,
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (ident_hash, tenant_slug)
+);
+
+-- Every Razorpay order the platform creates; verify and webhook trust only this row.
+CREATE TABLE IF NOT EXISTS razorpay_orders (
+    order_id      TEXT PRIMARY KEY,
+    tenant_id     INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    plan_id       INTEGER NOT NULL REFERENCES plans(id),
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+    amount_paise  INTEGER NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'created',
+    payment_id    TEXT,
+    created_by    TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    paid_at       TEXT
+);
+
+-- Gap-free invoice series per Indian financial year (FHR/2026-27/0001).
+CREATE TABLE IF NOT EXISTS invoice_counters (
+    fy       TEXT PRIMARY KEY,
+    last_seq INTEGER NOT NULL DEFAULT 0
+);
 """
+
+#: Columns added after the first release (``ALTER TABLE`` is idempotent via a check).
+MASTER_COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "tenants": [
+        ("gstin", "TEXT NOT NULL DEFAULT ''"),
+        ("billing_legal_name", "TEXT NOT NULL DEFAULT ''"),
+        ("billing_address", "TEXT NOT NULL DEFAULT ''"),
+        ("billing_state_code", "TEXT NOT NULL DEFAULT ''"),
+        ("billing_email", "TEXT NOT NULL DEFAULT ''"),
+        ("deletion_requested_at", "TEXT"),
+        ("deletion_requested_by", "TEXT"),
+    ],
+    "trial_leads": [
+        ("verify_token_hash", "TEXT"),
+        ("verified_at", "TEXT"),
+        ("tenant_slug", "TEXT"),
+    ],
+    "tenant_subscriptions": [
+        ("taxable_amount_inr", "REAL NOT NULL DEFAULT 0"),
+        ("cgst_inr", "REAL NOT NULL DEFAULT 0"),
+        ("sgst_inr", "REAL NOT NULL DEFAULT 0"),
+        ("igst_inr", "REAL NOT NULL DEFAULT 0"),
+        ("place_of_supply", "TEXT NOT NULL DEFAULT ''"),
+        ("customer_gstin", "TEXT NOT NULL DEFAULT ''"),
+        ("razorpay_order_id", "TEXT"),
+    ],
+}
 
 
 def _now_iso() -> str:
@@ -133,7 +190,15 @@ class MasterStorage:
             self._conn.execute("PRAGMA busy_timeout=10000;")
             self._conn.execute("PRAGMA foreign_keys=ON;")
             self._conn.executescript(MASTER_SCHEMA)
+            self._migrate_columns()
             self._conn.commit()
+
+    def _migrate_columns(self) -> None:
+        for table, columns in MASTER_COLUMN_MIGRATIONS.items():
+            existing = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for name, ddl in columns:
+                if name not in existing:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
     def close(self) -> None:
         with self._lock:
@@ -152,15 +217,39 @@ class MasterStorage:
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         with self._lock:
             cur = self._conn.execute(sql, params)
-            self._conn.commit()
+            if not getattr(self, "_tx_depth", 0):
+                self._conn.commit()
             return cur.lastrowid or 0
+
+    @contextmanager
+    def transaction(self):
+        """All-or-nothing block; holds the lock so other threads wait rather than interleave."""
+        with self._lock:
+            depth = getattr(self, "_tx_depth", 0)
+            if depth == 0:
+                self._conn.commit()
+                self._conn.execute("BEGIN IMMEDIATE")
+            self._tx_depth = depth + 1
+            try:
+                yield self
+            except BaseException:
+                self._tx_depth = depth
+                if depth == 0:
+                    self._conn.rollback()
+                raise
+            else:
+                self._tx_depth = depth
+                if depth == 0:
+                    self._conn.commit()
 
     def get_tenant_by_slug(self, slug: str) -> dict[str, Any] | None:
         return self.query_one(
             """
             SELECT t.*, p.slug AS plan_slug, p.name AS plan_name,
                    p.modules_json AS plan_modules_json,
-                   p.max_employees, p.max_kiosks, p.max_storage_mb, p.whatsapp_tier
+                   p.max_employees, p.max_kiosks, p.max_storage_mb, p.whatsapp_tier,
+                   (SELECT MAX(s.expires_at) FROM tenant_subscriptions s
+                     WHERE s.tenant_id = t.id AND s.status = 'paid') AS sub_expires_at
             FROM tenants t
             JOIN plans p ON p.id = t.plan_id
             WHERE t.slug = ?
@@ -173,7 +262,9 @@ class MasterStorage:
             """
             SELECT t.*, p.slug AS plan_slug, p.name AS plan_name,
                    p.modules_json AS plan_modules_json,
-                   p.max_employees, p.max_kiosks, p.max_storage_mb, p.whatsapp_tier
+                   p.max_employees, p.max_kiosks, p.max_storage_mb, p.whatsapp_tier,
+                   (SELECT MAX(s.expires_at) FROM tenant_subscriptions s
+                     WHERE s.tenant_id = t.id AND s.status = 'paid') AS sub_expires_at
             FROM tenants t
             JOIN plans p ON p.id = t.plan_id
             WHERE t.is_primary = 1
@@ -186,7 +277,9 @@ class MasterStorage:
             """
             SELECT t.*, p.slug AS plan_slug, p.name AS plan_name,
                    p.modules_json AS plan_modules_json,
-                   p.max_employees, p.max_kiosks, p.max_storage_mb, p.whatsapp_tier
+                   p.max_employees, p.max_kiosks, p.max_storage_mb, p.whatsapp_tier,
+                   (SELECT MAX(s.expires_at) FROM tenant_subscriptions s
+                     WHERE s.tenant_id = t.id AND s.status = 'paid') AS sub_expires_at
             FROM tenants t
             JOIN plans p ON p.id = t.plan_id
             WHERE lower(t.custom_domain) = lower(?)
@@ -195,12 +288,17 @@ class MasterStorage:
         )
 
     def list_active_tenants(self) -> list[dict[str, Any]]:
+        """Organisations whose outbox is still served.
+
+        Past-due (read-only) and expired workspaces are included: their kiosk punches,
+        password resets and renewal emails must still go out.
+        """
         return self.query(
             """
             SELECT t.*, p.slug AS plan_slug, p.whatsapp_tier
             FROM tenants t
             JOIN plans p ON p.id = t.plan_id
-            WHERE t.status IN ('active', 'trial')
+            WHERE t.status IN ('active', 'trial', 'past_due', 'expired') AND t.archived_at IS NULL
             ORDER BY t.is_primary DESC, t.id ASC
             """
         )

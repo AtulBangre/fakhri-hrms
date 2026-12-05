@@ -100,7 +100,7 @@ def get_employees_dataset(
     settings: Settings,
     *,
     q: str = "",
-    department: str = "",
+    department: str | list[str] = "",
     shift_id: str = "",
     work_mode: str = "",
     status: str = "all",
@@ -114,7 +114,12 @@ def get_employees_dataset(
     elif status == "inactive":
         sql += " AND status = 'inactive'"
 
-    if department:
+    if isinstance(department, (list, tuple, set)):
+        depts = [str(d).strip() for d in department if str(d).strip()]
+        if depts:
+            sql += " AND lower(trim(COALESCE(department, ''))) IN (" + ",".join("?" for _ in depts) + ")"
+            params.extend(d.lower() for d in depts)
+    elif department:
         sql += " AND department = ?"
         params.append(department)
 
@@ -317,7 +322,7 @@ def export_employees_xlsx(
     settings: Settings,
     *,
     q: str = "",
-    department: str = "",
+    department: str | list[str] = "",
     shift_id: str = "",
     work_mode: str = "",
     status: str = "all",
@@ -481,7 +486,7 @@ def export_employees_csv(
     settings: Settings,
     *,
     q: str = "",
-    department: str = "",
+    department: str | list[str] = "",
     shift_id: str = "",
     work_mode: str = "",
     status: str = "all",

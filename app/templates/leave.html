@@ -555,7 +555,25 @@
       </table>
     </div>
   </div>
+<div class="card mb-3" id="comp-off" style="margin-top:1rem">
+  <div class="card-head"><h3>Grant comp-off</h3><span class="spacer"></span>
+    <span class="small muted">For working a week-off or holiday. The employee can then apply for it as paid leave.</span></div>
+  <form method="post" action="/leave/comp-off" class="card-body" style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field" style="min-width:220px;flex:1"><label for="co_emp">Employee</label>
+      <select id="co_emp" name="employee_id" required>
+        <option value="">Choose…</option>
+        {% for e in employees %}<option value="{{ e.id }}">{{ e.name }}{% if e.code %} ({{ e.code }}){% endif %}</option>{% endfor %}
+      </select></div>
+    <div class="field" style="width:110px"><label for="co_days">Days</label>
+      <input id="co_days" name="days" type="number" step="0.5" min="-10" max="10" value="1" required></div>
+    <div class="field" style="min-width:220px;flex:2"><label for="co_reason">Reason</label>
+      <input id="co_reason" name="reason" maxlength="200" placeholder="Worked on Sunday, 12 Oct" required></div>
+    <button class="btn btn-primary" type="submit">Credit comp-off</button>
+  </form>
 </div>
+</div>
+
 
 <!-- ========================================== -->
 <!-- TAB 4: HOLIDAYS & RULES                    -->

@@ -627,11 +627,40 @@ CREATE TABLE IF NOT EXISTS mobile_devices (
     updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_mobile_devices_user ON mobile_devices(user_id);
+
+CREATE TABLE IF NOT EXISTS kiosk_devices (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_name       TEXT NOT NULL,
+    location          TEXT NOT NULL DEFAULT '',
+    device_token_hash TEXT NOT NULL UNIQUE,
+    is_active         INTEGER NOT NULL DEFAULT 1,
+    last_seen_at      TEXT,
+    created_at        TEXT NOT NULL
+);
 """
 
 
 def utcnow_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+_FINGERPRINT: int | None = None
+
+
+def _schema_fingerprint() -> int:
+    """A number that changes whenever the schema, migrations or default settings change.
+
+    Stored in ``PRAGMA user_version`` after a successful migration; a database that
+    already carries it is known to be current.
+    """
+    global _FINGERPRINT
+    if _FINGERPRINT is None:
+        import hashlib
+
+        h = hashlib.sha256(Path(__file__).read_bytes())
+        h.update(repr([(d[0], d[1]) for d in SETTING_DEFS]).encode("utf-8"))
+        _FINGERPRINT = int(h.hexdigest()[:7], 16) or 1
+    return _FINGERPRINT
 
 
 class Storage:
@@ -663,10 +692,36 @@ class Storage:
             self._conn.execute(f"PRAGMA mmap_size={self._mmap_size};")
             self._conn.execute("PRAGMA temp_store=MEMORY;")
             self._conn.execute("PRAGMA foreign_keys=ON;")
-            self._conn.executescript(SCHEMA)
-            self._conn.commit()
+            fingerprint = _schema_fingerprint()
+            current = int(self._conn.execute("PRAGMA user_version").fetchone()[0] or 0)
+            up_to_date = False
+            if not self._is_memory and current == fingerprint:
+                # Also require that nobody changed the schema since (restored file, manual edit).
+                cookie = int(self._conn.execute("PRAGMA schema_version").fetchone()[0] or 0)
+                try:
+                    row = self._conn.execute(
+                        "SELECT value FROM app_settings WHERE key = '_schema_cookie'"
+                    ).fetchone()
+                except sqlite3.Error:
+                    row = None
+                up_to_date = row is not None and str(row[0]) == str(cookie)
+            if not up_to_date:
+                self._conn.executescript(SCHEMA)
+                self._conn.commit()
+        if up_to_date:
+            # Opened by this exact code before: schema checks, migrations and seeding are
+            # skipped, so opening a large tenant database takes milliseconds (S12).
+            return
         self._migrate()
         self._seed_settings()
+        if not self._is_memory:
+            with self._lock:
+                self._conn.execute(f"PRAGMA user_version = {fingerprint}")
+                cookie = int(self._conn.execute("PRAGMA schema_version").fetchone()[0] or 0)
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('_schema_cookie', ?)", (str(cookie),)
+                )
+                self._conn.commit()
 
     def _migrate(self) -> None:
         """Bring an older database up to date, in place.
@@ -910,6 +965,7 @@ class Storage:
             ("dept_scope_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("login_otp_mode", "TEXT NOT NULL DEFAULT 'off'"),
             ("login_otp_approver_id", "INTEGER"),
+            ("must_change_password", "INTEGER NOT NULL DEFAULT 0"),
         ],
         "payslips": [
             ("tds", "REAL NOT NULL DEFAULT 0"),
@@ -993,6 +1049,8 @@ class Storage:
             ("self_punch_mode", "TEXT NOT NULL DEFAULT 'inherit'"),
             ("photo_filename", "TEXT"),
             ("shift_id", "INTEGER REFERENCES shifts(id)"),
+            ("wage_type", "TEXT NOT NULL DEFAULT 'monthly'"),
+            ("comp_off_balance", "REAL NOT NULL DEFAULT 0"),
             ("manager_id", "INTEGER REFERENCES employees(id)"),
             ("custom_pl_accrual", "REAL"),
             ("custom_sl_quota", "REAL"),
@@ -1186,14 +1244,17 @@ class Storage:
         with self._lock:
             self._invalidate(sql)
             cursor = self._conn.execute(sql, tuple(params))
-            self._conn.commit()
+            # Inside ``with storage.transaction():`` the block commits (or rolls back) as one unit.
+            if getattr(self._tx_local, "depth", 0) == 0:
+                self._conn.commit()
             return cursor
 
     def executemany(self, sql: str, rows: Sequence[Sequence[Any]]) -> None:
         with self._lock:
             self._invalidate(sql)
             self._conn.executemany(sql, rows)
-            self._conn.commit()
+            if getattr(self._tx_local, "depth", 0) == 0:
+                self._conn.commit()
 
     def _drop_stale_caches(self) -> None:
         """Another process (the CLI, a second worker) may have written the file."""
