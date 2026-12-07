@@ -26,13 +26,23 @@ services:
       FACEAPI_LIVENESS_MODE: "${FACEAPI_LIVENESS_MODE:-shadow}"
       FACEAPI_LOG_LEVEL: INFO
       FACEAPI_DATA_DIR: /app/data
+      WORKERS: "${FACEAPI_WORKERS:-1}"
       OMP_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     deploy:
       resources:
         limits:
-          cpus: "2.0"
-          memory: 1000M
+          cpus: "1.0"
+          memory: 350M
     ports:
       # loopback only: never expose the Face API without Caddy and TLS in front of it
       - "127.0.0.1:${FACEAPI_PORT:-8000}:8000"
@@ -77,11 +87,20 @@ services:
       - "${HOST_PORT:-8100}:8100"
     volumes:
       - hrms-data:/app/data
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     deploy:
       resources:
         limits:
-          cpus: "1.5"
-          memory: 1G   # was 700M: load tests peaked near 500 MB before the memory fixes
+          cpus: "1.0"
+          memory: 350M
     healthcheck:
       test:
         - CMD
@@ -106,11 +125,16 @@ services:
       WAHA_DASHBOARD_ENABLED: "false"
     volumes:
       - waha-data:/app/.sessions
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     deploy:
       resources:
         limits:
           cpus: "0.5"
-          memory: 350M
+          memory: 250M
 
   # Optional HTTPS reverse proxy: `docker compose --profile tls up -d`
   caddy:
@@ -126,6 +150,15 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
 
 volumes:
   hrms-data:
