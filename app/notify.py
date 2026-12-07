@@ -362,10 +362,10 @@ def render(template: str, settings: Settings, **ctx: Any) -> tuple[str, str, str
 
 # --------------------------------------------------------------- HR alerts
 def hr_emails(storage: Storage, settings: Settings | None = None) -> list[str]:
-    """Every active HR login with an email address (set under Settings → Logins)."""
+    """Every active HR or Admin login with an email address (set under Settings → Logins)."""
     emails = [
         row["email"] for row in storage.query(
-            "SELECT DISTINCT email FROM users WHERE role = 'hr' AND active = 1 AND email IS NOT NULL AND email != ''"
+            "SELECT DISTINCT email FROM users WHERE role IN ('hr', 'admin') AND active = 1 AND email IS NOT NULL AND email != ''"
         )
     ]
     if not emails and settings and settings.smtp_from:

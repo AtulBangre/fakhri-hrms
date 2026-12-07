@@ -44,20 +44,28 @@
   </div>
   <div class="card-body">
     <dl class="today-figures">
-      <div><dt>Present today</dt><dd>{{ board.counts.present }}<span class="of">/{{ board.counts.total }}</span></dd></div>
-      <div><dt>Late</dt><dd>{{ board.counts.late }}</dd></div>
-      <div><dt>On leave</dt><dd>{{ board.counts.leave }}</dd></div>
-      <div><dt>Half day</dt><dd>{{ board.counts.half_day }}</dd></div>
-      <div class="{{ 'is-alert' if board.counts.absent }}"><dt>Absent</dt><dd>{{ board.counts.absent }}</dd></div>
-      <div><dt>Not marked yet</dt><dd>{{ board.counts.not_marked }}</dd></div>
+      <div><dt>Present today</dt><dd><a href="/attendance?status=present">{{ board.counts.present }}<span class="of">/{{ board.counts.total }}</span></a></dd></div>
+      <div><dt>Late</dt><dd><a href="/attendance?status=late">{{ board.counts.late }}</a></dd></div>
+      <div><dt>On leave</dt><dd><a href="/attendance?status=leave">{{ board.counts.leave }}</a></dd></div>
+      <div><dt>Half day</dt><dd><a href="/attendance?status=half_day">{{ board.counts.half_day }}</a></dd></div>
+      <div class="{{ 'is-alert' if board.counts.absent }}"><dt>Absent</dt><dd><a href="/attendance?status=absent">{{ board.counts.absent }}</a></dd></div>
+      <div><dt>Not marked yet</dt><dd><a href="/attendance?status=not_marked">{{ board.counts.not_marked }}</a></dd></div>
     </dl>
     {% set strip_rows = board.rows[:150] %}
+    {% set marked_today = board.counts.present + board.counts.half_day + board.counts.leave %}
     {% if strip_rows %}
-      {{ team_strip(strip_rows) }}
-      <p class="t-cap muted mt-sm mb-0">
-        One square per person: P present · A absent · H half day · L leave · – off · · not marked yet. A bar under the letter means late.
-        {% if board.rows | length > 150 %}<a href="/attendance">See all {{ board.rows | length }} on the daily board</a>{% endif %}
-      </p>
+      <div class="today-progress-wrap">
+        <progress class="today-progress" value="{{ marked_today }}" max="{{ board.counts.total or 1 }}"></progress>
+        <span class="t-cap muted">{{ board.counts.attendance_percent }}% marked{% if marked_today == 0 %} · waiting for gate scans{% endif %}</span>
+      </div>
+      <details class="today-grid-details"{% if marked_today > 0 %} open{% endif %}>
+        <summary class="t-cap muted">Team attendance grid ({{ strip_rows | length }})</summary>
+        {{ team_strip(strip_rows) }}
+        <p class="t-cap muted mt-sm mb-0">
+          One square per person: P present · A absent · H half day · L leave · – off · initials not marked yet. A bar under the letter means late.
+          {% if board.rows | length > 150 %}<a href="/attendance">See all {{ board.rows | length }} on the daily board</a>{% endif %}
+        </p>
+      </details>
     {% else %}
       <p class="muted mb-0">No active employees yet. <a href="/employees/new">Add the first one</a>.</p>
     {% endif %}

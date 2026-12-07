@@ -6,8 +6,9 @@
     {% for row in rows %}
       {% set st = row.effective_status %}
       {% set tip = row.name ~ ' · ' ~ STATUS_LABELS.get(st, st) ~ ((' · in ' ~ row.check_in_label) if row.check_in_label and row.check_in_label != '—' else '') ~ (' · late' if row.is_late else '') %}
+      {% set initials = (row.name.split()[0][:1] ~ (row.name.split()[1][:1] if row.name.split() | length > 1 else '')) | upper %}
       <li><a class="mark-cell {{ st | status_mark }}{{ ' is-late' if row.is_late }}" href="/employees/{{ row.employee_id }}?tab=attendance"
-             title="{{ tip }}" aria-label="{{ tip }}">{{ st | status_letter }}</a></li>
+             title="{{ tip }}" aria-label="{{ tip }}">{{ initials if st == 'not_marked' and initials else (st | status_letter) }}</a></li>
     {% endfor %}
   </ul>
 {%- endmacro %}

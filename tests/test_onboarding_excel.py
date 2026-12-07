@@ -262,3 +262,21 @@ def test_e2e_provision_with_logo_excel_and_rollback(tmp_path: Path):
     assert bad_resp.status_code == 303
     assert "err=" in bad_resp.headers["location"]  # platform portal keeps messages in the URL
     assert not (settings.data_dir / "tenants" / "broken-org").exists()
+
+    # 5. Missing onboarding Excel is rejected (mandatory upload)
+    missing_resp = client.post(
+        "/tenants",
+        data={
+            "_csrf": csrf,
+            "org_name": "Missing Excel Org",
+            "slug": "missing-excel-org",
+            "plan_id": str(starter["id"]),
+            "tenant_status": "trial",
+            "admin_name": "No Excel",
+            "admin_email": "hr@noexcel.test",
+        },
+        follow_redirects=False,
+    )
+    assert missing_resp.status_code == 303
+    assert "err=" in missing_resp.headers["location"]
+    assert not (settings.data_dir / "tenants" / "missing-excel-org").exists()

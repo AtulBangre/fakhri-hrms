@@ -18,6 +18,26 @@
   </div>
   <form id="provisionForm" method="post" action="/tenants" enctype="multipart/form-data" novalidate>
     <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+    <div style="margin-bottom:16px;padding:14px;border:1px dashed var(--brand-soft-border);border-radius:10px;background:#fff;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+        <label for="p_excel" style="margin:0;font-weight:700;">1. Upload Filled Onboarding Excel (.xlsx, max 5 MB) *</label>
+        <span style="font-size:12px;color:var(--muted);">Single sheet <code>HRMS_Setup</code> — auto-fills settings &amp; employees below</span>
+      </div>
+      <input id="p_excel" type="file" name="onboarding_excel" accept=".xlsx" required onchange="analyzeOnboardingExcel()" />
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500;font-size:12.5px;color:var(--muted);cursor:pointer;">
+        <input id="p_skip_samples" type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" onchange="if(document.getElementById('p_excel').files.length) analyzeOnboardingExcel();" />
+        Skip untouched sample rows (EMP001 / EMP002) if still present in the sheet
+      </label>
+      <div id="adminRowsConfirm" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12.5px;">
+        <div id="adminRowsList" style="margin-bottom:6px;"></div>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">
+          <input id="p_confirm_admin" type="checkbox" name="confirm_admin_rows" value="1" style="width:auto;" />
+          I confirm the HR/Admin logins in this sheet. Each gets full access to the organisation.
+        </label>
+      </div>
+      <div id="excelStatusBar" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;font-size:12.5px;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"></div>
+    </div>
+
     <div class="form-grid">
       <div><label for="p_org">Company Name *</label><input id="p_org" name="org_name" placeholder="Acme Technologies" required /></div>
       <div><label for="p_slug">Subdomain Slug * (3-32 lowercase/hyphen)</label><input id="p_slug" name="slug" pattern="[a-z0-9][a-z0-9-]{1,30}[a-z0-9]" placeholder="acme" required /></div>
@@ -75,26 +95,6 @@
         <div><label for="p_send">Shift End (HH:MM) *</label><input id="p_send" name="shift_end" value="18:30" placeholder="18:30" pattern="([01]\d|2[0-3]):[0-5]\d" required /></div>
         <div><label for="p_grace">Late Grace (minutes) *</label><input id="p_grace" name="late_grace_minutes" type="number" value="15" min="0" max="240" placeholder="15" required /></div>
       </div>
-    </div>
-
-    <div style="margin-top:16px;padding:14px;border:1px dashed var(--brand-soft-border);border-radius:10px;background:#fff;">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-        <label for="p_excel" style="margin:0;font-weight:700;">Upload Filled Onboarding Excel (.xlsx, max 5 MB)</label>
-        <span style="font-size:12px;color:var(--muted);">Single sheet <code>HRMS_Setup</code> with Settings + Employees</span>
-      </div>
-      <input id="p_excel" type="file" name="onboarding_excel" accept=".xlsx" onchange="analyzeOnboardingExcel()" />
-      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:500;font-size:12.5px;color:var(--muted);cursor:pointer;">
-        <input id="p_skip_samples" type="checkbox" name="skip_sample_rows" value="1" checked style="width:auto;" onchange="if(document.getElementById('p_excel').files.length) analyzeOnboardingExcel();" />
-        Skip untouched sample rows (EMP001 / EMP002) if still present in the sheet
-      </label>
-      <div id="adminRowsConfirm" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12.5px;">
-        <div id="adminRowsList" style="margin-bottom:6px;"></div>
-        <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">
-          <input id="p_confirm_admin" type="checkbox" name="confirm_admin_rows" value="1" style="width:auto;" />
-          I confirm the HR/Admin logins in this sheet. Each gets full access to the organisation.
-        </label>
-      </div>
-      <div id="excelStatusBar" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;font-size:12.5px;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"></div>
     </div>
 
     <button type="button" id="openPreviewBtn" class="btn" style="margin-top:14px;" onclick="openProvisionPreview()" {% if not plans %}disabled title="Create an active plan first"{% endif %}>Create Isolated Tenant</button>
@@ -251,6 +251,7 @@
         window.showToast && window.showToast(data.error || 'Excel validation failed.', 'error');
       } else {
         _excelAnalysis = data;
+        autofillFromOnboardingExcel(data);
         renderAdminRows(data);
       }
       renderExcelDialog(_excelAnalysis, file.name);
@@ -259,6 +260,52 @@
       window.showToast && window.showToast('Network error analyzing Excel file.', 'error');
       bar.style.display = 'none';
     }
+  }
+
+  function autofillFromOnboardingExcel(data) {
+    if (!data || !data.settings) return;
+    const s = data.settings;
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && val !== undefined && val !== null && String(val).trim() !== '') {
+        el.value = String(val).trim();
+      }
+    };
+
+    if (s.org_name && String(s.org_name).trim()) {
+      setVal('p_org', s.org_name);
+      const slugEl = document.getElementById('p_slug');
+      if (slugEl && !slugEl.value.trim()) {
+        const autoSlug = String(s.org_name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/g, '');
+        if (autoSlug.length >= 3) slugEl.value = autoSlug;
+      }
+    }
+    setVal('p_tagline', s.org_tagline);
+    setVal('p_sstart', s.shift_start);
+    setVal('p_send', s.shift_end);
+    setVal('p_grace', s.late_grace_minutes);
+
+    if (s.currency_symbol) {
+      const currEl = document.getElementById('p_curr');
+      const val = String(s.currency_symbol).trim();
+      if (currEl && Array.from(currEl.options).some(o => o.value === val)) currEl.value = val;
+    }
+    if (s.week_off_days !== undefined) {
+      const woMap = { sun: '6', sunday: '6', '6': '6', 'sat+sun': '5,6', 'sat,sun': '5,6', '5,6': '5,6', fri: '4', friday: '4', '4': '4', none: 'none', '': 'none' };
+      const mapped = woMap[String(s.week_off_days).trim().toLowerCase()];
+      const woEl = document.getElementById('p_wo');
+      if (woEl && mapped) woEl.value = mapped;
+    }
+
+    const validRows = data.valid_rows || [];
+    const adminRow = validRows.find(r => r.portal_role === 'admin' || r.portal_role === 'hr');
+    if (adminRow) {
+      const aname = document.getElementById('p_aname');
+      const aemail = document.getElementById('p_aemail');
+      if (aname && !aname.value.trim() && adminRow.name) aname.value = adminRow.name;
+      if (aemail && !aemail.value.trim() && adminRow.email) aemail.value = adminRow.email;
+    }
+    window.showToast && window.showToast('Excel parsed — available settings autofilled.', 'info');
   }
 
   function renderAdminRows(data) {
@@ -335,6 +382,12 @@
 
   function openProvisionPreview() {
     const form = document.getElementById('provisionForm');
+    const excelInput = document.getElementById('p_excel');
+    if (!excelInput.files || !excelInput.files.length) {
+      window.showToast && window.showToast('Please upload the filled onboarding Excel (.xlsx) first.', 'error');
+      excelInput.focus();
+      return;
+    }
     if (!form.reportValidity()) {
       window.showToast && window.showToast('Please fill all mandatory (*) fields correctly.', 'error');
       return;

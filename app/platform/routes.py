@@ -688,20 +688,20 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             if len(logo_bytes) > MAX_LOGO_BYTES:
                 return _redir("/tenants?new=1", err="Organization logo must be 2 MB or smaller.")
 
-        onboarding_payload = None
-        if onboarding_excel is not None and onboarding_excel.filename:
-            if not onboarding_excel.filename.lower().endswith(".xlsx"):
-                return _redir("/tenants?new=1", err="Onboarding file must be an .xlsx Excel file.")
-            xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
-            if len(xlsx_bytes) > MAX_XLSX_BYTES:
-                return _redir("/tenants?new=1", err="Excel file exceeds 5 MB limit.")
-            try:
-                onboarding_payload = parse_and_validate_onboarding_xlsx(
-                    xlsx_bytes,
-                    skip_samples=(skip_sample_rows == "1"),
-                )
-            except ValueError as exc:
-                return _redir("/tenants?new=1", err=f"Excel error: {exc}")
+        if onboarding_excel is None or not onboarding_excel.filename:
+            return _redir("/tenants?new=1", err="Please upload the filled onboarding Excel (.xlsx) file.")
+        if not onboarding_excel.filename.lower().endswith(".xlsx"):
+            return _redir("/tenants?new=1", err="Onboarding file must be an .xlsx Excel file.")
+        xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
+        if len(xlsx_bytes) > MAX_XLSX_BYTES:
+            return _redir("/tenants?new=1", err="Excel file exceeds 5 MB limit.")
+        try:
+            onboarding_payload = parse_and_validate_onboarding_xlsx(
+                xlsx_bytes,
+                skip_samples=(skip_sample_rows == "1"),
+            )
+        except ValueError as exc:
+            return _redir("/tenants?new=1", err=f"Excel error: {exc}")
 
         settings_overrides = {
             "org_tagline": org_tagline.strip(),
