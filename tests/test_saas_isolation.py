@@ -135,3 +135,52 @@ def test_support_login_and_kiosk_spoof_isolation(tmp_path):
             _record_spoof(req_acme, "gate-1")
         assert _spoof_locked(req_acme, "gate-1") is True
         assert _spoof_locked(req_fakhri, "gate-1") is False
+
+
+def test_recognition_cache_is_tenant_isolated(tmp_path):
+    from app.services import orgtime, recognition
+
+    recognition.clear_cache()
+    app, settings = _boot_saas_app(tmp_path)
+    with TestClient(app):
+        fakhri_row = app.state.master_db.get_tenant_by_slug("fakhri")
+        acme_row = app.state.master_db.get_tenant_by_slug("acme")
+        f_storage, f_settings = app.state.tenant_pool.get(fakhri_row)
+        a_storage, a_settings = app.state.tenant_pool.get(acme_row)
+
+        today_iso = orgtime.today(f_settings).isoformat()
+        f_cur = f_storage.execute(
+            "INSERT INTO employees (code, name, department, designation, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, 'active', datetime('now'), datetime('now'))",
+            ("FAKHRI01", "Fakhri Star", "Ops", "Lead"),
+        )
+        f_storage.execute(
+            "INSERT INTO attendance (employee_id, work_date, status, check_in, source, created_at, updated_at) "
+            "VALUES (?, ?, 'present', '09:30:00', 'face', datetime('now'), datetime('now'))",
+            (f_cur.lastrowid, today_iso),
+        )
+        a_cur = a_storage.execute(
+            "INSERT INTO employees (code, name, department, designation, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, 'active', datetime('now'), datetime('now'))",
+            ("ACME01", "Acme Star", "Sales", "Exec"),
+        )
+        a_storage.execute(
+            "INSERT INTO attendance (employee_id, work_date, status, check_in, source, created_at, updated_at) "
+            "VALUES (?, ?, 'present', '09:30:00', 'face', datetime('now'), datetime('now'))",
+            (a_cur.lastrowid, today_iso),
+        )
+
+        f_res = recognition.get_monthly_recognition(f_storage, f_settings)
+        a_res = recognition.get_monthly_recognition(a_storage, a_settings)
+
+        f_names = [c["employee"]["name"] for c in f_res["top3"]]
+        a_names = [c["employee"]["name"] for c in a_res["top3"]]
+        assert "Fakhri Star" in f_names
+        assert "Fakhri Star" not in a_names
+        assert "Acme Star" in a_names
+
+        # Tenant-scoped clear_cache removes only Fakhri's entries
+        recognition.clear_cache(f_storage, f_settings)
+        assert any(k[0].endswith("acme/hrms.db") for k in recognition._CACHE)
+        assert not any(k[0].endswith("fakhri/hrms.db") for k in recognition._CACHE)
+

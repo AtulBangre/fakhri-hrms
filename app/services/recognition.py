@@ -13,21 +13,46 @@ from __future__ import annotations
 
 import time
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 from ..config import Settings
 from ..db import Storage
 from . import orgtime
 
-# Lightweight in-memory cache: (period, is_live) -> (timestamp, data)
-_CACHE: dict[tuple[str, bool], tuple[float, dict[str, Any]]] = {}
+# Lightweight in-memory cache: (tenant_key, period, is_live) -> (timestamp, data)
+_CACHE: dict[tuple[str, str, bool], tuple[float, dict[str, Any]]] = {}
 _CACHE_TTL_LIVE = 300.0  # 5 minutes for live period
 _CACHE_TTL_PAST = 86400.0  # 24 hours for finalized past months
+_CACHE_MAX_ENTRIES = 512
 
 
-def clear_cache() -> None:
-    """Clear recognition cache (e.g. after attendance scans or testing)."""
-    _CACHE.clear()
+def _tenant_cache_key(storage: Storage, settings: Settings | None = None) -> str:
+    """Return a stable, tenant-isolated cache namespace for ``storage``."""
+    db_path = getattr(storage, "db_path", None)
+    if db_path and str(db_path) != ":memory:":
+        return str(Path(db_path).resolve())
+    data_dir = getattr(settings, "data_dir", None) if settings is not None else None
+    if data_dir:
+        return f"mem:{Path(data_dir).resolve()}:{id(storage)}"
+    return f"mem:{id(storage)}"
+
+
+def _cache_store(cache_key: tuple[str, str, bool], now: float, result: dict[str, Any]) -> None:
+    if len(_CACHE) >= _CACHE_MAX_ENTRIES and cache_key not in _CACHE:
+        oldest_key = min(_CACHE, key=lambda k: _CACHE[k][0])
+        _CACHE.pop(oldest_key, None)
+    _CACHE[cache_key] = (now, result)
+
+
+def clear_cache(storage: Storage | None = None, settings: Settings | None = None) -> None:
+    """Clear recognition cache (all tenants when ``storage`` is None, else only that tenant)."""
+    if storage is None:
+        _CACHE.clear()
+        return
+    prefix = _tenant_cache_key(storage, settings)
+    for key in [k for k in _CACHE if k[0] == prefix]:
+        _CACHE.pop(key, None)
 
 
 def available_periods(today: date, count: int = 6) -> list[dict[str, Any]]:
@@ -71,7 +96,7 @@ def get_monthly_recognition(
             period = parsed
 
     is_live = (period == current_period)
-    cache_key = (period, is_live)
+    cache_key = (_tenant_cache_key(storage, settings), period, is_live)
 
     now = time.time()
     if use_cache and cache_key in _CACHE:
@@ -117,7 +142,7 @@ def get_monthly_recognition(
             "candidates_count": 0,
             "available_periods": available_periods(today),
         }
-        _CACHE[cache_key] = (now, result)
+        _cache_store(cache_key, now, result)
         return result
 
     # 2. Fast Aggregation: Attendance in date range
@@ -344,7 +369,7 @@ def get_monthly_recognition(
         "available_periods": available_periods(today),
     }
 
-    _CACHE[cache_key] = (now, result)
+    _cache_store(cache_key, now, result)
     return result
 
 

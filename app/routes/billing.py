@@ -41,7 +41,8 @@ def _context(request: Request) -> tuple[Any, Any, dict[str, Any]]:
     tenant = getattr(request.state, "tenant", None)
     if master is None or tenant is None:
         raise HTTPException(status_code=404, detail="Billing is managed by your administrator.")
-    return master, request.app.state.settings, tenant
+    tenant_settings = getattr(request.state, "tenant_settings", None) or request.app.state.settings
+    return master, tenant_settings, tenant
 
 
 def require_billing_admin(request: Request, user: SessionUser = Depends(require_hr), storage=Depends(get_storage)) -> SessionUser:
