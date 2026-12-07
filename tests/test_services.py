@@ -396,13 +396,23 @@ def test_changing_the_company_shift_reaches_new_scans_and_registers(storage: Sto
     assert all(item["shift"]["start_time"] == "11:00" for item in register["rows"])
 
 
-def test_third_scan_after_checkout_is_refused(storage: Storage, settings, aarav):
+def test_a_later_scan_moves_the_check_out(storage: Storage, settings, aarav):
+    """Scanned out at 18:30 but stayed on: the 19:30 scan is when they really left."""
     attendance_service.mark_by_face(storage, settings, aarav, moment=at(9, 30))
     attendance_service.mark_by_face(storage, settings, aarav, moment=at(18, 30))
     outcome = attendance_service.mark_by_face(storage, settings, aarav, moment=at(19, 30))
-    assert outcome.ok is False and outcome.action == "already_done"
+    assert outcome.ok and outcome.action == "check_out"
     row = attendance_service.get_row(storage, aarav["id"], date(2026, 1, 5))
-    assert row["check_out"] == "18:30:00"  # not moved
+    assert row["check_out"] == "19:30:00" and row["check_in"] == "09:30:00"
+    assert row["worked_minutes"] == 600
+
+
+def test_a_repeat_scan_within_the_debounce_does_not_move_the_check_out(storage: Storage, settings, aarav):
+    attendance_service.mark_by_face(storage, settings, aarav, moment=at(9, 30))
+    attendance_service.mark_by_face(storage, settings, aarav, moment=at(18, 30))
+    again = attendance_service.mark_by_face(storage, settings, aarav, moment=at(18, 30).replace(second=20))
+    assert again.action == "duplicate"
+    assert attendance_service.get_row(storage, aarav["id"], date(2026, 1, 5))["check_out"] == "18:30:00"
 
 
 def test_scan_on_leave_is_blocked_when_configured(storage: Storage, settings, aarav):
@@ -527,7 +537,7 @@ def test_register_matrix_and_csv(storage: Storage, settings, staff):
     cell = next(c for c, d in zip(row["cells"], register["days"]) if d["iso"] == "2026-01-05")
     assert cell["code"] == "P"
     week_off_cell = next(c for c, d in zip(row["cells"], register["days"]) if d["iso"] == "2026-01-04")
-    assert week_off_cell["code"] == "W"
+    assert week_off_cell["code"] == "–"  # ui-ux.md 5.2: off days are a dash
 
     csv_text = attendance_service.register_csv(register)
     assert "Employee Code,Employee Name" in csv_text

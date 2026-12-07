@@ -30,6 +30,18 @@ KIOSK_PASSWORD = "gatepass123"
 
 
 @pytest.fixture(autouse=True)
+def _first_scan_is_a_check_in(request, monkeypatch):
+    """Most tests scan at the real clock time. Near shift end a first scan is recorded as a
+    check-out (checkout_only_window_minutes), which would make them depend on the hour they
+    run at. Tests of that rule opt back in with ``@pytest.mark.checkout_window``."""
+    if request.node.get_closest_marker("checkout_window"):
+        return
+    from app.services import attendance as attendance_service
+
+    monkeypatch.setattr(attendance_service, "in_checkout_only_window", lambda *_args, **_kwargs: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_cloud_database(monkeypatch):
     """Second safety net: opening a Postgres connection fails any test that tries."""
     from app.services import sync_supabase
@@ -307,3 +319,22 @@ def ess_client(client, ess_credentials, hr_user, kiosk_user):
     )
     assert response.status_code == 303, response.text
     return client
+
+
+def flash_of(response) -> dict:
+    """The one-time message a redirect carries (``{"ok": ...}`` or ``{"err": ...}``).
+
+    Messages travel in a signed cookie now, not in the redirect address.
+    """
+    import base64
+    import json
+    from http.cookies import SimpleCookie
+
+    for raw in response.headers.get_list("set-cookie"):
+        jar = SimpleCookie()
+        jar.load(raw)
+        if "hrms_flash" in jar and jar["hrms_flash"].value:
+            body = jar["hrms_flash"].value.rpartition(".")[0]
+            data = json.loads(base64.urlsafe_b64decode(body.encode("ascii")))
+            return {k: data[k] for k in ("ok", "err") if data.get(k)}
+    return {}

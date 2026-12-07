@@ -13,7 +13,7 @@
 {% if parsed.errors %}
   <div class="alert alert-err">{{ icon('alert') }}<div>
     <strong>{{ parsed.errors | length }} line(s) need fixing</strong> — the schedule is applied all-or-nothing.
-    <ul class="mb-0" style="margin:.3rem 0 0;padding-left:1.1rem">{% for e in parsed.errors[:20] %}<li>{{ e }}</li>{% endfor %}</ul>
+    <ul class="mb-0 mt-xs mr-0 ml-0 pl-lg">{% for e in parsed.errors[:20] %}<li>{{ e }}</li>{% endfor %}</ul>
     <div class="small mt-1">Tip: write amounts as <span class="mono">150000</span>, or quote them: <span class="mono">"1,50,000"</span>.</div>
   </div></div>
 {% endif %}
@@ -32,7 +32,7 @@
           <td data-label="Taxable income" class="num">{{ row.taxable_income | money if row.taxable_income is not none else '—' }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="4" class="empty-state">No valid lines.</td></tr>
+        <tr><td colspan="4" class="empty-state">No line in the file could be read. Check that it uses the downloaded template, then upload it again.</td></tr>
       {% endfor %}
       </tbody>
     </table>

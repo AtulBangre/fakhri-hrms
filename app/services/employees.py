@@ -58,7 +58,15 @@ def self_punch_mode(storage: Storage, employee: dict[str, Any]) -> str:
 
 
 class ValidationError(ValueError):
-    """User-facing validation failure (shown as a form error)."""
+    """User-facing validation failure (shown as a form error).
+
+    ``field`` names the form field at fault, when there is one, so the form can be
+    re-rendered with the message next to that field (see :mod:`app.forms`).
+    """
+
+    def __init__(self, message: str = "", *, field: str | None = None):
+        super().__init__(message)
+        self.field = field
 
 
 def next_employee_code(storage: Storage, prefix: str = "FITS") -> str:
@@ -285,37 +293,37 @@ def clean_identity(data: dict[str, Any]) -> dict[str, Any]:
     if data.get("pan"):
         pan = str(data["pan"]).strip().upper().replace(" ", "")
         if not _PAN.match(pan):
-            raise ValidationError("PAN must look like ABCDE1234F.")
+            raise ValidationError("PAN must look like ABCDE1234F.", field="pan")
         data["pan"] = pan
     if data.get("ifsc"):
         ifsc = str(data["ifsc"]).strip().upper().replace(" ", "")
         if not _IFSC.match(ifsc):
-            raise ValidationError("IFSC must look like HDFC0001234 (4 letters, 0, then 6 letters/digits).")
+            raise ValidationError("IFSC must look like HDFC0001234 (4 letters, 0, then 6 letters/digits).", field="ifsc")
         data["ifsc"] = ifsc
     if data.get("account_number"):
         account = str(data["account_number"]).replace(" ", "").replace("-", "")
         if not account.isdigit() or not 9 <= len(account) <= 18:
-            raise ValidationError("Bank account number must be 9–18 digits.")
+            raise ValidationError("Bank account number must be 9–18 digits.", field="account_number")
         data["account_number"] = account
     aadhaar = str(data.pop("aadhaar", "") or "").replace(" ", "").replace("-", "")
     if aadhaar:
         if not aadhaar.isdigit() or len(aadhaar) != 12 or aadhaar[0] in "01" or not verhoeff_ok(aadhaar):
-            raise ValidationError("That Aadhaar number is not valid — check the 12 digits.")
+            raise ValidationError("That Aadhaar number is not valid — check the 12 digits.", field="aadhaar")
         data["aadhaar_last4"] = aadhaar[-4:]
     if data.get("uan"):
         uan = str(data["uan"]).strip().replace(" ", "").replace("-", "")
         if uan and (not uan.isdigit() or len(uan) != 12):
-            raise ValidationError("UAN must be a 12-digit number.")
+            raise ValidationError("UAN must be a 12-digit number.", field="uan")
         data["uan"] = uan or None
     if data.get("esic_ip"):
         esic = str(data["esic_ip"]).strip().replace(" ", "").replace("-", "")
         if esic and (not esic.isdigit() or not 10 <= len(esic) <= 17):
-            raise ValidationError("ESIC Insurance Number must be 10–17 digits.")
+            raise ValidationError("ESIC Insurance Number must be 10–17 digits.", field="esic_ip")
         data["esic_ip"] = esic or None
     if data.get("date_of_birth"):
-        data["date_of_birth"] = _clean_date(str(data["date_of_birth"]))
+        data["date_of_birth"] = _clean_date(str(data["date_of_birth"]), "date_of_birth")
     if data.get("anniversary"):
-        data["anniversary"] = _clean_date(str(data["anniversary"]))
+        data["anniversary"] = _clean_date(str(data["anniversary"]), "anniversary")
     return data
 
 
@@ -324,23 +332,23 @@ def masked_aadhaar(last4: str | None) -> str:
 
 
 # ------------------------------------------------------------------ mutation
-def _clean_date(value: str | None) -> str | None:
+def _clean_date(value: str | None, field: str | None = None) -> str | None:
     if not value:
         return None
     try:
         return date.fromisoformat(value[:10]).isoformat()
     except ValueError as exc:
-        raise ValidationError(f"'{value}' is not a valid date (expected YYYY-MM-DD).") from exc
+        raise ValidationError(f"'{value}' is not a valid date (expected YYYY-MM-DD).", field=field) from exc
 
 
 def create_employee(storage: Storage, data: dict[str, Any]) -> int:
     name = (data.get("name") or "").strip()
     if not name:
-        raise ValidationError("Employee name is required.")
+        raise ValidationError("Employee name is required.", field="name")
 
     code = (data.get("code") or "").strip().upper() or next_employee_code(storage)
     if get_employee_by_code(storage, code):
-        raise ValidationError(f"Employee code '{code}' is already used.")
+        raise ValidationError(f"Employee code '{code}' is already used.", field="code")
 
     employment_type = data.get("employment_type") or "full_time"
     if employment_type not in EMPLOYMENT_TYPES:
@@ -348,7 +356,7 @@ def create_employee(storage: Storage, data: dict[str, Any]) -> int:
 
     gross = float(data.get("monthly_gross") or 0)
     if gross < 0:
-        raise ValidationError("Monthly salary cannot be negative.")
+        raise ValidationError("Monthly salary cannot be negative.", field="monthly_gross")
     clean_identity(data)
 
     now = utcnow_iso()
@@ -361,7 +369,7 @@ def create_employee(storage: Storage, data: dict[str, Any]) -> int:
         (
             code, name, (data.get("email") or "").strip() or None, (data.get("phone") or "").strip() or None,
             normalise_department(storage, data.get("department")), (data.get("designation") or "").strip() or None,
-            _clean_date(data.get("joined_on")), employment_type,
+            _clean_date(data.get("joined_on"), "joined_on"), employment_type,
             data.get("status") or "active", gross, (data.get("notes") or "").strip() or None, now, now,
         ),
     )
@@ -411,16 +419,16 @@ def update_employee(storage: Storage, employee_id: int, data: dict[str, Any]) ->
     if "name" in data:
         name = (data.get("name") or "").strip()
         if not name:
-            raise ValidationError("Employee name is required.")
+            raise ValidationError("Employee name is required.", field="name")
         updates["name"] = name
 
     if "code" in data:
         code = (data.get("code") or "").strip().upper()
         if not code:
-            raise ValidationError("Employee code is required.")
+            raise ValidationError("Employee code is required.", field="code")
         clash = get_employee_by_code(storage, code)
         if clash and clash["id"] != employee_id:
-            raise ValidationError(f"Employee code '{code}' is already used.")
+            raise ValidationError(f"Employee code '{code}' is already used.", field="code")
         if code != employee["code"] and employee.get("face_id") and not employee.get("face_key"):
             raise ValidationError(
                 "This person's face was enrolled under the old code. Remove the face enrolment (or re-enrol it) "
@@ -448,7 +456,7 @@ def update_employee(storage: Storage, employee_id: int, data: dict[str, Any]) ->
             updates[field] = text
 
     if "joined_on" in data:
-        updates["joined_on"] = _clean_date(data.get("joined_on"))
+        updates["joined_on"] = _clean_date(data.get("joined_on"), "joined_on")
 
     if "shift_id" in data:
         sid = data["shift_id"]
@@ -459,10 +467,10 @@ def update_employee(storage: Storage, employee_id: int, data: dict[str, Any]) ->
         if mid is not None and str(mid).strip() != "":
             mid_val = int(mid)
             if mid_val == employee_id:
-                raise ValidationError("An employee cannot be their own reporting manager.")
+                raise ValidationError("An employee cannot be their own reporting manager.", field="manager_id")
             manager = get_employee(storage, mid_val)
             if manager is None:
-                raise ValidationError("The selected reporting manager does not exist.")
+                raise ValidationError("The selected reporting manager does not exist.", field="manager_id")
             if manager.get("status") != "active" and mid_val != employee.get("manager_id"):
                 raise ValidationError(f"{manager['name']} is inactive and cannot be a reporting manager.")
             # walk up the chain: A reports to B reports to A would leave leave requests nowhere to go
@@ -495,12 +503,12 @@ def update_employee(storage: Storage, employee_id: int, data: dict[str, Any]) ->
             try:
                 cgm_val = int(cgm)
                 if cgm_val < 0 or cgm_val > 720:
-                    raise ValidationError("Custom grace period must be between 0 and 720 minutes.")
+                    raise ValidationError("Custom grace period must be between 0 and 720 minutes.", field="custom_grace_minutes")
                 updates["custom_grace_minutes"] = cgm_val
             except ValueError as exc:
                 if isinstance(exc, ValidationError):
                     raise
-                raise ValidationError("Custom grace minutes must be a valid number.") from exc
+                raise ValidationError("Custom grace minutes must be a valid number.", field="custom_grace_minutes") from exc
         else:
             updates["custom_grace_minutes"] = None
 
@@ -522,12 +530,12 @@ def update_employee(storage: Storage, employee_id: int, data: dict[str, Any]) ->
             try:
                 rp_val = float(rp)
                 if rp_val < 0 or rp_val > 100:
-                    raise ValidationError("Retention percentage must be between 0 and 100.")
+                    raise ValidationError("Retention percentage must be between 0 and 100.", field="retention_percent")
                 updates["retention_percent"] = rp_val
             except ValueError as exc:
                 if isinstance(exc, ValidationError):
                     raise
-                raise ValidationError("Retention percentage must be a valid number.") from exc
+                raise ValidationError("Retention percentage must be a valid number.", field="retention_percent") from exc
 
     if "retention_months" in data:
         rm = data["retention_months"]
@@ -535,12 +543,12 @@ def update_employee(storage: Storage, employee_id: int, data: dict[str, Any]) ->
             try:
                 rm_val = int(rm)
                 if rm_val < 1 or rm_val > 60:
-                    raise ValidationError("Retention months must be between 1 and 60.")
+                    raise ValidationError("Retention months must be between 1 and 60.", field="retention_months")
                 updates["retention_months"] = rm_val
             except ValueError as exc:
                 if isinstance(exc, ValidationError):
                     raise
-                raise ValidationError("Retention months must be an integer.") from exc
+                raise ValidationError("Retention months must be an integer.", field="retention_months") from exc
 
     if not updates:
         return
@@ -658,10 +666,10 @@ def set_salary(
 ) -> dict[str, Any]:
     require_employee(storage, employee_id)
     if monthly_gross < 0:
-        raise ValidationError("Monthly salary cannot be negative.")
+        raise ValidationError("Monthly salary cannot be negative.", field="monthly_gross")
     if statutory_mode not in ("fixed", "auto"):
         raise ValidationError("PF/ESI mode must be 'fixed' or 'auto'.")
-    effective_from = _clean_date(effective_from) or orgtime.today_str(storage.settings)
+    effective_from = _clean_date(effective_from, "effective_from") or orgtime.today_str(storage.settings)
     now = utcnow_iso()
 
     storage.execute(

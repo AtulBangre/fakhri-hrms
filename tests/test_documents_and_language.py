@@ -20,6 +20,7 @@ from app import numfmt, pdf
 from app.deps import money, status_label
 from app.services import exits, letters, orgtime, payroll
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "app" / "templates"
 
@@ -162,7 +163,7 @@ def test_no_hindi_or_hinglish_in_templates_or_messages():
 
 def test_pages_declare_indian_english_and_british_spellings(hr_client: TestClient):
     page = hr_client.get("/employees/chart").text
-    assert '<html lang="en-IN">' in page and "Organisation Hierarchy" in page
+    assert '<html lang="en-IN">' in page and "Organisation hierarchy" in page
     assert status_label("finalized") == "Finalised" and status_label("on_hold") == "On hold"
 
 
@@ -177,7 +178,7 @@ def test_incomplete_form_returns_to_the_page_with_a_message(hr_client: TestClien
                               headers={"referer": "http://testserver/employees/bulk-update"},
                               follow_redirects=False)
     assert response.status_code == 303
-    assert response.headers["location"].startswith("/employees/bulk-update?err=Please+select+at+least+one+employee")
+    assert (response.headers["location"].startswith("/employees/bulk-update") and "err" in flash_of(response))
     # API callers still get JSON
     api = hr_client.post("/api/ai-hr/query", json={}, headers={"accept": "application/json"})
     assert api.status_code in (400, 403, 422)

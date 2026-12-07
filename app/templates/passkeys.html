@@ -4,12 +4,12 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>Fingerprint or Face ID sign-in</h1>
+    <h1>Fingerprint or face ID sign-in</h1>
     <div class="sub">Sign in with your phone's fingerprint, face or PIN. Your password keeps working too.</div>
   </div>
 </div>
 
-<div class="card mb-3" style="max-width:560px">
+<div class="card mb-3 maxw-md">
   <div class="card-head"><h2>Your devices</h2></div>
   <div class="list">
     {% for item in passkeys %}
@@ -22,12 +22,12 @@
         </form>
       </div>
     {% else %}
-      <div class="empty-state">No device added yet.</div>
+      <div class="empty-state">Phones and laptops that can sign you in with a fingerprint or face appear here. Use <strong>Add this device</strong> to add the one you are on.</div>
     {% endfor %}
   </div>
 </div>
 
-<div class="card" style="max-width:560px">
+<div class="card maxw-md">
   <div class="card-head"><h2>Add this device</h2></div>
   <div class="card-body">
     {% if available %}

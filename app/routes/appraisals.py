@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from .. import notify
 from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..forms import failed, keep_form
 from ..services import appraisal, orgtime
 
 router = APIRouter(tags=["appraisal"])
@@ -53,6 +54,7 @@ def create_cycle(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     name: str = Form(""),
     period_start: str = Form(""),
@@ -61,11 +63,17 @@ def create_cycle(
     goals: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "cycle-new", error, page="/appraisals", field=field)
+        return failed(cycles_page(request, user=user, storage=storage, settings=settings))
+
     try:
         cycle = appraisal.create_cycle(storage, name=name, period_start=period_start, period_end=period_end,
                                        self_due=self_due, goals_template=goals, actor=user.username)
     except appraisal.ValidationError as exc:
-        return redirect("/appraisals", err=str(exc))
+        return refused(exc)
     return redirect(f"/appraisals/cycles/{cycle['id']}", ok="Cycle created as a draft. Launch it when ready.")
 
 

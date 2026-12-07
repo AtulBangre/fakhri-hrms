@@ -7,7 +7,8 @@ from fastapi.responses import FileResponse
 
 from .. import auth
 from ..auth import SessionUser, current_user, require_employee, require_hr, verify_form_csrf
-from ..deps import get_face, get_settings_dep, get_storage, redirect, render
+from ..deps import get_face, get_settings_dep, get_storage, redirect, render, return_target
+from ..forms import failed, keep_form
 from ..face import FaceServiceError, FaceServiceUnavailable
 from ..services import account as account_service
 from ..services import employees as employees_service
@@ -168,6 +169,21 @@ def my_profile(
     )
 
 
+def _check_profile_values(values: dict[str, str]) -> None:
+    """Format checks for a self-service change (HR still approves the change itself)."""
+    import re as _re
+
+    email = (values.get("email") or "").strip()
+    if email and not _re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise employees_service.ValidationError("Enter an email address like name@example.com.", field="email")
+    phone = (values.get("phone") or "").strip()
+    if phone and len(_re.sub(r"\D", "", phone)) < 10:
+        raise employees_service.ValidationError("Enter a 10-digit mobile number.", field="phone")
+    bank = {key: values[key] for key in ("ifsc", "account_number") if (values.get(key) or "").strip()}
+    if bank:
+        employees_service.clean_identity(bank)
+
+
 @router.post("/me/profile")
 def submit_profile_changes(
     request: Request,
@@ -198,6 +214,12 @@ def submit_profile_changes(
         }.items()
         if value is not None
     }
+    # Check the format now, so a typo is fixed here rather than discovered by HR.
+    try:
+        _check_profile_values(values)
+    except employees_service.ValidationError as exc:
+        keep_form(request, "profile-change", exc, page="/me/profile")
+        return failed(my_profile(request, user=user, storage=storage))
     created = account_service.submit_change_requests(
         storage, settings, employee=employee, values=values, requested_by=user.id
     )
@@ -254,7 +276,7 @@ def submit_my_face(
     except UploadError as exc:
         return redirect("/me/face", err=str(exc))
     if not photo:
-        return redirect("/me/face", err="Empty capture. Please try again in better light.")
+        return redirect("/me/face", err="The camera sent an empty picture. Face a window or lamp and capture again.")
     # Say at once if the photo cannot work, rather than making HR reject it. This only
     # reads: nothing is added to the gallery. If the service is down, HR still reviews it.
     try:
@@ -339,10 +361,12 @@ def decide_profile_request(
     face=Depends(get_face),
     csrf: str = Form("", alias="_csrf"),
     note: str = Form(""),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/profile-requests")
     verify_form_csrf(user, csrf)
     if decision not in ("approve", "reject"):
-        return redirect("/profile-requests", err="Unknown decision.")
+        return redirect(back, err="Unknown decision.")
     req_row = storage.query_one("SELECT employee_id FROM profile_change_requests WHERE id = ?", (request_id,))
     if req_row is not None:
         check_employee_dept_scope(storage, user, int(req_row["employee_id"]))
@@ -352,12 +376,12 @@ def decide_profile_request(
             decided_by=user.username, note=note or None, face=face,
         )
     except employees_service.DuplicateFaceError as exc:
-        return redirect("/profile-requests", err=f"Not approved: {exc}")
+        return redirect(back, err=f"Not approved: {exc}")
     except FaceServiceUnavailable as exc:
-        return redirect("/profile-requests", err=f"Face service offline, so nothing changed. Try again later. {exc}")
+        return redirect(back, err=f"Face service offline, so nothing changed. Try again later. {exc}")
     except FaceServiceError as exc:
-        return redirect("/profile-requests", err=f"This photo could not be enrolled: {exc.message}")
+        return redirect(back, err=f"This photo could not be enrolled: {exc.message}")
     except ValueError as exc:
-        return redirect("/profile-requests", err=str(exc))
+        return redirect(back, err=str(exc))
     label = account_service.FIELD_LABELS.get(row["field"], row["field"])
-    return redirect("/profile-requests", ok=f"{label} {row['status']}.")
+    return redirect(back, ok=f"{label} {row['status']}.")

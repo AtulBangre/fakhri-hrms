@@ -352,13 +352,13 @@ def verify_payslip(storage: Storage, query_str: str) -> dict[str, Any]:
     effective = row["slip_status"] or row["run_status"] or "draft"
     if effective in ("finalized", "paid"):
         verdict = "valid"
-        verdict_label = "Valid · Authentic & Finalized"
+        verdict_label = "Valid · authentic and finalised"
     elif effective == "on_hold":
         verdict = "on_hold"
-        verdict_label = "On Hold · Not Released"
+        verdict_label = "On hold · not released"
     else:
         verdict = "draft"
-        verdict_label = "Draft · Not Finalized"
+        verdict_label = "Draft · not finalised"
 
     return {
         "found": True,

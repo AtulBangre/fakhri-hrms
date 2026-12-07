@@ -19,6 +19,7 @@ from app import auth, notify
 from app.services import account, payroll, records
 from app.uploads import save_upload
 from tests.conftest import HR_PASSWORD, HR_USERNAME, KIOSK_PASSWORD, KIOSK_USERNAME
+from tests.conftest import flash_of
 from tests.helpers import csrf_of
 
 PUBLIC = {
@@ -183,7 +184,7 @@ def test_employee_cannot_open_another_persons_payslip(ess_client: TestClient, st
     theirs = next(s for s in payroll.list_slips(storage, "2026-01") if s["employee_id"] == staff[1]["id"])
     for url in (f"/me/payslips/{theirs['id']}", f"/me/payslips/{theirs['id']}.pdf"):
         response = ess_client.get(url, follow_redirects=False)
-        assert response.status_code == 303 and "not found" in response.headers["location"].replace("+", " ")
+        assert response.status_code == 303 and "not found" in flash_of(response).get("err", "")
 
 
 def test_employee_cannot_open_another_persons_document(ess_client: TestClient, storage, settings, staff):

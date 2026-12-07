@@ -155,7 +155,7 @@ def resign(storage: Storage, settings: Settings, *, employee_id: int, reason: st
         raise ValidationError("You already have a resignation in progress.")
     reason = (reason or "").strip()
     if len(reason) < 5:
-        raise ValidationError("Please give a short reason for leaving.")
+        raise ValidationError("Add a short reason for leaving.")
     today = orgtime.today(settings)
     notice = notice_period(storage)
     lwd = _date(proposed_last_day, "last working day") if proposed_last_day else today + timedelta(days=notice)
@@ -246,7 +246,7 @@ def withdraw(storage: Storage, exit_id: int, *, actor: str | None = None,
     if row["status"] not in OPEN_STATUSES:
         raise ValidationError(f"This exit is already {row['status']}.")
     if employee_id is not None and row["status"] != "requested":
-        raise ValidationError("HR has already accepted your resignation — please speak to HR to withdraw it.")
+        raise ValidationError("HR has already accepted your resignation. Ask HR to withdraw it.")
     storage.execute("UPDATE employee_exits SET status = 'withdrawn', updated_at = ? WHERE id = ?",
                     (utcnow_iso(), exit_id))
     storage.audit(actor=actor, action="exit_withdrawn", entity="employee", entity_id=row["employee_id"])

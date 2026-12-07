@@ -13,6 +13,7 @@ from app.services import field as field_service
 from app.services import records
 from tests.conftest import HR_PASSWORD, HR_USERNAME
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 400
@@ -36,7 +37,7 @@ def test_hr_uploads_a_document_and_it_is_stored(hr_client, storage, settings, st
         file=("aadhaar.pdf", PDF, "application/pdf"),
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     rows = records.list_documents(storage, employee_id=staff[0]["id"])
     assert len(rows) == 1
@@ -54,7 +55,7 @@ def test_upload_rejects_a_wrong_file_type(hr_client, storage, staff):
         hr_client, "/documents", token, employee_id=str(staff[0]["id"]), category="pan",
         file=("cv.exe", b"MZ\x90\x00binary", "application/octet-stream"),
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert records.list_documents(storage) == []
 
 
@@ -65,7 +66,7 @@ def test_upload_rejects_an_oversized_file(hr_client, storage, staff):
         hr_client, "/documents", token, employee_id=str(staff[0]["id"]), category="other",
         file=("huge.pdf", big, "application/pdf"),
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert records.list_documents(storage) == []
 
 
@@ -98,7 +99,7 @@ def test_employee_sees_only_their_own_documents(
 
     blocked = ess_client.get(f"/documents/{other['id']}/file", follow_redirects=False)
     assert blocked.status_code == 303
-    assert "err=" in blocked.headers["location"]
+    assert "err" in flash_of(blocked)
 
 
 def test_hr_can_verify_and_delete_a_document(hr_client, storage, settings, staff):
@@ -158,7 +159,7 @@ def test_asset_lifecycle_assign_and_return(hr_client, storage, staff):
         f"/assets/{asset['id']}/assign", data={"_csrf": token, "employee_id": staff[1]["id"]},
         follow_redirects=False,
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
     hr_client.post(f"/assets/{asset['id']}/return", data={"_csrf": token}, follow_redirects=False)
     returned = records.get_asset(storage, asset["id"])
@@ -195,7 +196,7 @@ def test_employee_submits_a_claim_with_a_receipt(ess_client, storage, settings, 
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     claims = records.list_claims(storage, employee_id=staff[0]["id"])
     assert len(claims) == 1
@@ -218,7 +219,8 @@ def test_claim_validation(ess_client, storage, staff, ess_credentials, settings)
         response = ess_client.post(
             "/me/expenses", data={"_csrf": token, **payload}, follow_redirects=False
         )
-        assert "err=" in response.headers["location"], payload
+        assert response.status_code == 422, payload
+        assert 'id="form-errors-expense-claim"' in response.text, payload
     assert records.list_claims(storage, employee_id=staff[0]["id"]) == []
 
 
@@ -264,7 +266,7 @@ def test_receipt_access_is_restricted(
 
     blocked = ess_client.get(f"/expenses/{theirs['id']}/receipt", follow_redirects=False)
     assert blocked.status_code == 303
-    assert "err=" in blocked.headers["location"]
+    assert "err" in flash_of(blocked)
 
 
 def test_expense_stats_totals(storage, settings, staff):

@@ -72,7 +72,8 @@ def test_c1_copy_buttons_quote_values_safely(hr_client, storage, staff):
     storage.execute("UPDATE employees SET esic_ip = ? WHERE id = ?", ("1');alert(1);//", staff[0]["id"]))
     page = hr_client.get(f"/employees/{staff[0]['id']}").text
     assert "copyToClipboard('1');alert(1)" not in page
-    assert "copyToClipboard(\"1\\u0027);alert(1);//\", this)" in page
+    assert " onclick=" not in page  # no inline handlers: the value travels as JSON data
+    assert """data-args='["1\\u0027);alert(1);//", "$this"]'""" in page
 
 
 # ------------------------------------------------- C2/C3: remote employee kiosk
@@ -408,9 +409,11 @@ def test_u9_later_scan_corrects_an_early_check_out(storage, settings, staff):
     fixed = attendance_service.mark_by_face(storage, settings, person, moment=at(18, 35))
     assert fixed.action == "check_out" and fixed.status == orgtime.STATUS_PRESENT
     row = attendance_service.get_row(storage, person["id"], day)
-    assert row["check_out"].startswith("18:35") and "corrected from 13:00" in row["note"]
-    # once the check-out is after shift end, another scan is still refused
-    assert attendance_service.mark_by_face(storage, settings, person, moment=at(20, 0)).action == "already_done"
+    assert row["check_out"].startswith("18:35") and "moved from 13:00" in row["note"]
+    # someone who stays on after scanning out is recorded as leaving at their last scan
+    late = attendance_service.mark_by_face(storage, settings, person, moment=at(20, 0))
+    assert late.action == "check_out" and late.status == orgtime.STATUS_PRESENT
+    assert attendance_service.get_row(storage, person["id"], day)["check_out"].startswith("20:00")
 
 
 def test_historical_import_never_touches_real_runs_or_the_running_month(storage, settings):

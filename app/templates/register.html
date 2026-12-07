@@ -22,6 +22,14 @@
   </div>
 </div>
 
+{% if register.future_entries %}
+<div class="alert alert-warn" role="status">{{ icon('alert') }}<div>
+  <strong>{{ register.future_entries | length }} {{ 'entry is' if register.future_entries | length == 1 else 'entries are' }} marked for days that have not come yet.</strong>
+  They are left out of the totals below. Open the day and use <strong>Clear</strong>:
+  {% for e in register.future_entries %}<a href="/attendance?day={{ e.iso }}#emp-{{ e.employee.id }}">{{ e.employee.name }}, {{ e.label }} ({{ e.status | lower }})</a>{{ ', ' if not loop.last else '.' }}{% endfor %}
+</div></div>
+{% endif %}
+
 <div class="card mb-3">
   <div class="card-body">
     <form class="filters" method="get" action="/attendance/register">
@@ -40,7 +48,7 @@
       </div>
       <button class="btn btn-primary" type="submit">Show</button>
       <a class="btn" href="/attendance/register">This month</a>
-      <div class="field" style="margin-left:auto">
+      <div class="field ml-auto">
         <label for="shiftQuickFilter">Shift</label>
         <select id="shiftQuickFilter">
           <option value="">All shifts</option>
@@ -48,36 +56,37 @@
         </select>
       </div>
       <div class="field">
-        <label for="statusQuickFilter">Filter Exceptions</label>
+        <label for="statusQuickFilter">Show only</label>
         <select id="statusQuickFilter">
           <option value="">All statuses</option>
-          <option value="MISSING_OUT">⚠️ Missing Check-out</option>
-          <option value="FINE">Has Fine (₹)</option>
-          <option value="A">Has Absent (A)</option>
-          <option value="½">Has Half-Day (½)</option>
-          <option value="L">Has Leave (L)</option>
+          <option value="MISSING_OUT">Missing check-in or check-out</option>
+          <option value="FINE">Has fine (₹)</option>
+          <option value="A">Has absent (A)</option>
+          <option value="H">Has half day (H)</option>
+          <option value="L">Has paid leave (L)</option>
+          <option value="U">Has unpaid leave (U)</option>
         </select>
       </div>
       <div class="field">
-        <label for="empFilter">Quick Search</label>
-        <input id="empFilter" name="q" type="text" value="{{ q or '' }}" placeholder="Filter by name/code..." style="min-width: 170px;">
+        <label for="empFilter">Search</label>
+        <input class="minw-sm" id="empFilter" name="q" type="text" value="{{ q or '' }}" placeholder="Filter by name/code…">
       </div>
     </form>
   </div>
 </div>
 
 <div class="register-wrap">
-  <table class="register" id="registerTable">
+  <table class="register dense" id="registerTable">
     <thead>
       <tr>
         <th class="sticky-col">Employee</th>
         {% for day in register.days %}
           <th class="{{ 'weekend' if day.is_week_off or day.is_holiday }}"
               title="{{ day.iso }}{% if day.holiday_name %} · {{ day.holiday_name }}{% endif %}">
-            {{ day.day }}<br><span class="muted" style="font-weight:400">{{ day.weekday_short }}</span>
+            {{ day.day }}<br><span class="muted w-400">{{ day.weekday_short }}</span>
           </th>
         {% endfor %}
-        <th title="Present + ½ half days + paid leave">Payable</th>
+        <th title="Present + half days × 0.5 + paid leave">Payable</th>
         <th title="Absent + unpaid leave">LOP</th>
         <th title="Total late arrival fines for this month">Fines (₹)</th>
       </tr>
@@ -92,26 +101,27 @@
             data-has-missing-out="{{ 'true' if (row.totals.missing_out and row.totals.missing_out > 0) else 'false' }}">
           <td class="sticky-col">
             <a href="/employees/{{ row.employee.id }}"><strong>{{ row.employee.name }}</strong></a>
-            <span class="sub muted" style="display:block">{{ row.employee.code }}{% if row.employee.department %} · {{ row.employee.department }}{% endif %}</span>
+            <span class="sub muted d-block">{{ row.employee.code }}{% if row.employee.department %} · {{ row.employee.department }}{% endif %}</span>
           </td>
           {% for cell, day in row.cells | zip(register.days) %}
             {#- Row-level values (employee, shift) live on the <tr>; only per-day values are written here,
                 and only when they are set. This keeps the register small on phones (B16). -#}
-            <td class="cell {{ cell.css }} interactive-cell{{ ' has-fine' if cell.has_fine }}{{ ' missing-out' if cell.missing_out }}{{ ' today-col' if day.is_today }}{{ ' weekend' if day.is_week_off or day.is_holiday }}" data-date="{{ day.iso }}" data-code="{{ cell.code }}"
+            <td class="cell {{ cell.css }} {{ cell.cls | status_mark }} interactive-cell{{ ' has-fine' if cell.has_fine }}{{ ' missing-out' if cell.missing_out }}{{ ' today-col' if day.is_today }}{{ ' weekend' if day.is_week_off or day.is_holiday }}" data-date="{{ day.iso }}" data-code="{{ cell.code }}"
               {%- if cell.check_in and cell.check_in != '—' %} data-in="{{ cell.check_in }}"{% endif %}
               {%- if cell.check_out and cell.check_out != '—' %} data-out="{{ cell.check_out }}"{% endif %}
               {%- if cell.late_fine %} data-fine="{{ cell.late_fine }}"{% endif %}
               {%- if cell.early_leave_approved %} data-early-leave="1"{% endif %}
-              {%- if day.is_today %} data-today="true"{% endif %} title="{{ day.iso }} — {{ cell.title }}">{{ cell.code }}</td>
+              {%- if day.is_today %} data-today="true"{% endif %}
+              {%- if day.is_future %} data-future="true"{% endif %} title="{{ day.iso }} — {{ cell.title }}">{{ cell.code }}</td>
           {% endfor %}
           <td class="num"><strong>{{ row.totals.payable_days | number }}</strong></td>
           <td class="num">{{ row.totals.lop_days | number }}</td>
-          <td class="num" style="color:{{ 'var(--danger)' if row.totals.fines else 'inherit' }};font-weight:{{ '600' if row.totals.fines else 'normal' }};">
+          <td class="num{{ ' c-danger w-600' if row.totals.fines }}">
             {% if row.totals.fines %}₹{{ row.totals.fines | plain }}{% else %}—{% endif %}
           </td>
         </tr>
       {% else %}
-        <tr><td class="sticky-col empty-state">No employees to show.</td></tr>
+        <tr><td class="sticky-col empty-state">No one matches. Clear the search or filter to see everyone.</td></tr>
       {% endfor %}
     </tbody>
     <tfoot>
@@ -124,7 +134,7 @@
           </td>
         {% endfor %}
         <td colspan="2"></td>
-        <td class="num" style="color:var(--danger);font-weight:700;">
+        <td class="num c-danger w-700">
           {% if register.total_fines %}₹{{ register.total_fines | plain }}{% else %}—{% endif %}
         </td>
       </tr>
@@ -133,14 +143,14 @@
 </div>
 
 {% if pager and pager.pages > 1 %}
-  <div class="pager mt-3" style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap">
+  <div class="pager mt-3 d-flex items-center justify-between gap-md wrap">
     <span class="small muted">Page {{ pager.page }} of {{ pager.pages }} ({{ pager.total }} employees)</span>
-    <div style="display:flex;gap:.4rem;align-items:center">
+    <div class="d-flex gap-sm items-center">
       {% if pager.page > 1 %}
-        <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&page={{ pager.page - 1 }}&per_page={{ pager.per_page }}">← Previous</a>
+        <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&page={{ pager.page - 1 }}&per_page={{ pager.per_page }}">{{ icon('chevron-left') }} Previous</a>
       {% endif %}
       {% if pager.page < pager.pages %}
-        <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&page={{ pager.page + 1 }}&per_page={{ pager.per_page }}">Next →</a>
+        <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&page={{ pager.page + 1 }}&per_page={{ pager.per_page }}">Next {{ icon('chevron-right') }}</a>
       {% endif %}
       <a class="btn btn-sm" href="/attendance/register?period={{ register.period }}&department={{ department | urlencode }}&q={{ (q or '') | urlencode }}&per_page=500">Show all</a>
     </div>
@@ -149,18 +159,12 @@
 
 <div class="grid grid-2 mt-3">
   <div class="card">
-    <div class="card-head"><h3>Legend & Quick Actions</h3></div>
+    <div class="card-head"><h3>Legend & quick actions</h3></div>
     <div class="card-body pill-row">
-      <span class="chip chip-ok">P · present</span>
-      <span class="chip chip-warn">½ · half day</span>
-      <span class="chip chip-info">L · leave</span>
-      <span class="chip chip-danger">A · absent</span>
-      <span class="chip chip-muted">W · week off</span>
-      <span class="chip chip-muted">H · holiday</span>
-      <span class="chip chip-ghost">· · not marked</span>
-      <span class="chip chip-ghost">– · not employed</span>
-      <span class="chip chip-danger" style="position:relative;padding-left:1.35rem;"><span style="position:absolute;left:7px;top:50%;transform:translateY(-50%);width:6px;height:6px;background:#ef4444;border-radius:50%;"></span>● · fined day</span>
-      <span class="chip" style="position:relative;padding-left:1.35rem;background:#fef9c3;color:#854d0e;border:1px solid #fef08a;"><span style="position:absolute;left:7px;top:50%;transform:translateY(-50%);width:6px;height:6px;background:#eab308;border-radius:50%;"></span>● · missing check-out</span>
+      {% include "_mark_legend.html" %}
+      <span class="chip chip-ghost">· not marked</span>
+      <span class="chip chip-danger"><span class="legend-dot"></span>Fined day</span>
+      <span class="chip chip-warn"><span class="legend-dot"></span>Missing check-in or check-out</span>
     </div>
     <div class="card-foot small muted">Tip: Click any attendance cell above to instantly adjust or regularise that day's record.</div>
   </div>
@@ -180,14 +184,14 @@
   <div class="modal-box" role="dialog" aria-modal="true">
     <div class="modal-head">
       <h3 id="modalEmpTitle">Quick attendance edit</h3>
-      <button type="button" class="btn btn-sm btn-ghost" id="closeModalBtn">✕</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="closeModalBtn" aria-label="Close">{{ icon('x') }}</button>
     </div>
     <form method="post" action="/attendance/mark">
       <div class="modal-body">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="employee_id" id="modalEmpId">
         <input type="hidden" name="work_date" id="modalWorkDate">
-        <input type="hidden" name="return_url" value="{{ request.url }}">
+        {{ return_field(request) }}
 
         <div class="kv mb-3">
           <div><span class="k">Employee</span><span class="v" id="modalEmpNameDisplay">—</span></div>
@@ -197,22 +201,23 @@
 
         <div class="form-row cols-2">
           <div class="field">
-            <label for="modalStatus">Set Status</label>
+            <label for="modalStatus">Set status</label>
             <select id="modalStatus" name="status" required>
-              <option value="present">Present (Full Day)</option>
-              <option value="half_day">Half Day</option>
-              <option value="leave">Approved Leave</option>
-              <option value="absent">Absent (Loss of Pay)</option>
+              <option value="present">Present (full day)</option>
+              <option value="half_day">Half day</option>
+              <option value="leave">Approved leave</option>
+              <option value="absent">Absent (loss of pay)</option>
             </select>
+            <p class="hint" id="modalFutureHint" hidden>This day has not come yet. Only planned leave can be entered ahead.</p>
           </div>
           <div class="field">
-            <label for="modalLeaveType">Leave Type (if leave/HD)</label>
+            <label for="modalLeaveType">Leave type (if leave/HD)</label>
             <select id="modalLeaveType" name="leave_type">
-              <option value="">— Not Applicable —</option>
-              <option value="paid">Paid Leave (PL)</option>
-              <option value="sick">Sick Leave (SL)</option>
-              <option value="casual">Casual Leave (CL)</option>
-              <option value="unpaid">Unpaid Leave (LWP)</option>
+              <option value="">— Not applicable —</option>
+              <option value="paid">Paid leave (PL)</option>
+              <option value="sick">Sick leave (SL)</option>
+              <option value="casual">Casual leave (CL)</option>
+              <option value="unpaid">Unpaid leave (LWP)</option>
             </select>
           </div>
         </div>
@@ -229,36 +234,36 @@
         </div>
 
         <div class="field">
-          <label for="modalNote">Reason / Note</label>
+          <label for="modalNote">Reason / note</label>
           <input id="modalNote" name="note" type="text" placeholder="e.g. Corrected by HR or approved half-day">
         </div>
 
-        <div class="card mb-2" style="background:var(--subtle);padding:0.75rem;border-radius:var(--radius);border:1px solid var(--border);">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+        <div class="card mb-2 bg-subtle p-md r-sm bordered">
+          <div class="d-flex items-center justify-between gap-md wrap">
             <div>
-              <span style="font-size:0.75rem;font-weight:600;color:var(--muted);display:block;">Late Arrival Fine / Penalty</span>
-              <span id="modalFineCurrentBadge" class="chip chip-ghost" style="font-size:0.78rem;margin-top:2px;">No fine</span>
+              <span class="t-cap w-600 muted d-block">Late Arrival Fine / Penalty</span>
+              <span id="modalFineCurrentBadge" class="chip chip-ghost t-cap mt-2xs">No fine</span>
             </div>
-            <div style="display:flex;align-items:flex-end;gap:0.85rem;flex-wrap:wrap;">
-              <div class="field" style="margin-bottom:0;">
-                <label for="modalLateFine" style="font-size:0.75rem;">Fine Amount (₹)</label>
-                <input id="modalLateFine" name="late_fine" type="number" min="0" step="any" style="width:110px;padding:0.3rem 0.5rem;" placeholder="₹0">
+            <div class="d-flex items-end gap-md wrap">
+              <div class="field mb-0">
+                <label class="t-cap" for="modalLateFine">Fine amount (₹)</label>
+                <input class="py-xs px-sm w-110" id="modalLateFine" name="late_fine" type="number" min="0" step="any" placeholder="₹0">
               </div>
-              <label class="checkline" style="font-size:0.82rem;margin-bottom:0;cursor:pointer;padding-bottom:0.4rem;">
+              <label class="checkline t-cap mb-0 pointer pb-sm">
                 <input type="checkbox" id="modalWaiveFine" name="waive_fine" value="1">
-                <strong style="color:var(--danger);">Waive Fine (₹0)</strong>
+                <strong class="c-danger">Waive fine (₹0)</strong>
               </label>
             </div>
           </div>
         </div>
 
-        <div class="card mb-2" style="background:var(--subtle);padding:0.75rem;border-radius:var(--radius);border:1px solid var(--border);">
-          <label class="checkline" style="font-size:0.85rem;margin-bottom:0;cursor:pointer;">
+        <div class="card mb-2 bg-subtle p-md r-sm bordered">
+          <label class="checkline t-cap mb-0 pointer">
             <input type="checkbox" id="modalEarlyLeave" name="early_leave" value="1">
-            <strong>Approved Early Leave / Short Leave</strong>
-            <span class="sub" style="display:block;margin-left:1.5rem;font-size:0.75rem;color:var(--muted);">Full day Present, no late/early fine, no half-day downgrade, 0 leave deducted</span>
+            <strong>Approved early leave / short leave</strong>
+            <span class="sub d-block ml-2xl t-cap muted">Full day present, no late/early fine, no half-day downgrade, 0 leave deducted</span>
           </label>
-          <label class="checkline" style="font-size:0.85rem;margin:.4rem 0 0"><input type="checkbox" name="allow_negative" value="1"> Allow leave beyond the employee's balance</label>
+          <label class="checkline t-cap mt-sm mr-0 mb-0 ml-0"><input type="checkbox" name="allow_negative" value="1"> Allow leave beyond the employee's balance</label>
         </div>
       </div>
       <div class="modal-foot">
@@ -357,7 +362,7 @@
           var tr = cell.closest("tr");
           return tr ? tr.getAttribute(name) : null;
         }
-        var codeToStatus = { "P": "present", "½": "half_day", "L": "leave", "A": "absent" };
+        var codeToStatus = { "P": "present", "H": "half_day", "L": "leave", "U": "leave", "A": "absent" };
         var empId = attr("data-emp-id");
         var empName = attr("data-emp-name");
         var date = attr("data-date");
@@ -368,8 +373,14 @@
         document.getElementById("modalEmpId").value = empId || "";
         document.getElementById("modalWorkDate").value = date || "";
         document.getElementById("modalEmpNameDisplay").textContent = empName || "—";
-        document.getElementById("modalDateDisplay").textContent = date || "—";
-        document.getElementById("modalCurrentCodeDisplay").textContent = code || "—";
+        // DD Mon YYYY, and the record in words (the cell's tooltip), not the single letter
+        var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        var parts = (date || "").split("-");
+        document.getElementById("modalDateDisplay").textContent =
+          parts.length === 3 ? parts[2] + " " + months[parseInt(parts[1], 10) - 1] + " " + parts[0] : "—";
+        var tip = cell.getAttribute("title") || "";
+        document.getElementById("modalCurrentCodeDisplay").textContent =
+          (tip.indexOf(" — ") > -1 ? tip.split(" — ").slice(1).join(" — ") : "") || code || "—";
 
         var fineBadge = document.getElementById("modalFineCurrentBadge");
         var fineInput = document.getElementById("modalLateFine");
@@ -395,6 +406,13 @@
         document.getElementById("modalNote").value = "";
 
         var statusSelect = document.getElementById("modalStatus");
+        // A day that has not come yet can only hold planned leave (the server refuses the rest).
+        var isFuture = attr("data-future") === "true";
+        Array.prototype.forEach.call(statusSelect.options, function (opt) {
+          opt.disabled = isFuture && opt.value !== "leave";
+        });
+        document.getElementById("modalFutureHint").hidden = !isFuture;
+        if (isFuture) status = "leave";
         if (statusSelect && status) statusSelect.value = status;
         // The shared form logic listens for this and fills empty times from the shift.
         statusSelect.dispatchEvent(new Event("change", { bubbles: true }));

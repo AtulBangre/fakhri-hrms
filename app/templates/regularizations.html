@@ -26,9 +26,10 @@
   {% if status == 'pending' and rows %}
   <form id="bulkForm" method="post" action="/attendance/regularizations/bulk" data-confirm="Apply this action to all selected regularization requests?">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {{ return_field(request) }}
     <div class="bulk-bar">
       <span><strong data-bulk-count>0</strong> selected</span>
-      <span class="spacer" style="margin-left:auto"></span>
+      <span class="spacer ml-auto"></span>
       <button class="btn btn-primary" name="action" value="approve" type="submit">{{ icon('check') }} Approve selected</button>
       <button class="btn" name="action" value="reject" type="submit">{{ icon('x') }} Reject selected</button>
     </div>
@@ -45,7 +46,7 @@
       </thead>
       <tbody>
       {% for row in rows %}
-        <tr>
+        <tr id="reg-{{ row.id }}">
           {% if status == 'pending' and rows %}
             <td class="check-cell">{% if row.status == 'pending' %}<input type="checkbox" name="ids" value="{{ row.id }}" form="bulkForm" data-bulk-item aria-label="Select {{ row.name }}">{% endif %}</td>
           {% endif %}
@@ -55,15 +56,16 @@
           <td data-label="Was"><span class="{{ (row.previous_status or 'absent') | chip }}">{{ STATUS_LABELS.get(row.previous_status, 'Not marked') }}</span></td>
           <td data-label="Requested"><span class="{{ row.requested_status | chip }}">{{ STATUS_LABELS.get(row.requested_status) }}</span></td>
           <td data-label="In – out" class="num-cell nowrap">{{ row.check_in | clock }} – {{ row.check_out | clock }}</td>
-          <td data-label="Reason" class="small" style="max-width:320px">{{ row.reason }}
+          <td data-label="Reason" class="small maxw-xs">{{ row.reason }}
             {% if row.decision_note %}<span class="sub">Note: {{ row.decision_note }}</span>{% endif %}</td>
           <td data-label="Status"><span class="chip {{ {'pending':'chip-warn','approved':'chip-ok','rejected':'chip-danger'}.get(row.status, 'chip-muted') }}">{{ row.status | status_label }}</span>
             {% if row.decided_by %}<span class="sub">{{ row.decided_by }}</span>{% endif %}</td>
           <td class="actions-cell">
             {% if row.status == 'pending' %}
               <form method="post" action="/attendance/regularizations/{{ row.id }}/approve"
-                    {% if row.previous_status in ('leave', 'half_day') %}data-confirm="{{ row.work_date }} is on approved leave. Approving gives that leave day back to {{ row.name }}'s balance. Continue?"{% endif %}>
+                    {% if row.previous_status in ('leave', 'half_day') %}data-confirm="{{ row.work_date }} is on approved leave. Approving gives that leave day back to {{ row.name }}'s balance. Continue?"{% endif %} data-row-leaves data-inplace>
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                {{ return_field(request) }}
                 {% if row.previous_status in ('leave', 'half_day') %}<input type="hidden" name="release_leave" value="1">{% endif %}
                 {% if row.check_out %}<label class="checkline small" title="Full day present with no half-day or fine, even though they left before the shift ended"><input type="checkbox" name="early_leave" value="1"> Approved early leave</label>{% endif %}
                 <button class="btn btn-sm btn-primary" type="submit">{{ icon('check') }} Approve</button>
@@ -73,11 +75,12 @@
           </td>
         </tr>
         {% if row.status == 'pending' %}
-        <tr class="detail-row hidden" id="reject-{{ row.id }}">
+        <tr class="detail-row hidden" id="reject-{{ row.id }}" data-belongs-to="reg-{{ row.id }}">
           <td colspan="9">
-            <form class="inline-form" method="post" action="/attendance/regularizations/{{ row.id }}/reject" style="width:100%">
+            <form class="inline-form w-full" method="post" action="/attendance/regularizations/{{ row.id }}/reject" data-row-of="reg-{{ row.id }}" data-row-leaves data-inplace>
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <input name="note" type="text" placeholder="Reason for rejecting (shown to the employee)" style="flex:1;min-width:220px">
+              {{ return_field(request) }}
+              <input class="flex-1 minw-md" name="note" type="text" placeholder="Reason for rejecting (shown to the employee)">
               <button class="btn btn-sm btn-danger" type="submit">Reject request</button>
             </form>
           </td>

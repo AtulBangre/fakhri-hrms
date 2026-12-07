@@ -447,6 +447,8 @@ def push_punch(storage: Storage, settings: Settings, employee: dict[str, Any], o
     elif outcome.action == "check_out":
         title = f"Checked out at {(outcome.check_out or '')[:5]}"
         body = "Attendance for today is complete."
+        if not outcome.check_in:
+            body = "There is no check-in for today. Send a correction from My attendance so the day is paid."
         if outcome.status == "half_day":
             body += " It is marked as a half day."
     else:

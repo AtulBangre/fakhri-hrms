@@ -5,19 +5,19 @@
 {% set e = data.employee %}
 <div class="page-head no-print">
   <div class="titles">
-    <h1>Form 16 — Part B</h1>
+    <h1>Form 16 — part B</h1>
     <div class="sub">{{ e.name }} · FY {{ fy }} · regime {{ data.regime }}</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="{{ back_url }}">← Back</a>
+    <a class="btn" href="{{ back_url }}">{{ icon('chevron-left') }} Back</a>
     <button type="button" class="btn btn-primary" data-print>{{ icon('printer') }} Print / save as PDF</button>
   </div>
 </div>
 
-<div class="card payslip-print" style="max-width:820px">
+<div class="card payslip-print maxw-xl">
   <div class="card-body">
-    <div style="border-bottom:2px solid var(--primary);padding-bottom:.75rem;margin-bottom:1rem">
-      <h2 style="margin:0">{{ org_name }}</h2>
+    <div class="pb-md mb-lg accent-bottom">
+      <h2 class="m-0">{{ org_name }}</h2>
       <div class="small muted">Details of salary paid and tax deducted · Part B (annexure) · FY {{ fy }} · assessment year {{ fy[:4] | int + 1 }}-{{ '%02d' % ((fy[:4] | int + 2) % 100) }}</div>
     </div>
 
@@ -60,9 +60,9 @@
           {{ data.tds_confirmed | money }}. The remaining months' payroll recovers the difference; reconcile before issuing.</div></div>
     {% endif %}
 
-    <div class="grid grid-2" style="margin-top:2.5rem">
+    <div class="grid grid-2 mt-3xl">
       <div class="small muted">Confirmed by {{ data.confirmed_by or '—' }} on {{ data.confirmed_at | nice_date }}</div>
-      <div style="border-top:1px dashed var(--border-strong);padding-top:.4rem" class="small muted right">Signature of person responsible for deduction of tax</div>
+      <div class="small muted right bt b-dashed bc-strong pt-sm">Signature of person responsible for deduction of tax</div>
     </div>
     <div class="small muted mt-2">Part A (TRACES certificate with TAN and challan details) is downloaded separately from the TRACES portal.
       This annexure is generated from {{ org_name }} HRMS payroll records.</div>

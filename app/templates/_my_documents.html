@@ -1,7 +1,7 @@
 {# Employee documents: list + upload. Used as the "Documents" tab of /me/profile. #}
 {% if summary.missing_required %}
   <div class="alert alert-warn">
-    <div>Still missing: <strong>{% for c in summary.missing_required %}{{ categories.get(c, c) }}{% if not loop.last %}, {% endif %}{% endfor %}</strong> — please upload when you can.</div>
+    <div>Still missing: <strong>{% for c in summary.missing_required %}{{ categories.get(c, c) }}{% if not loop.last %}, {% endif %}{% endfor %}</strong> — upload them below when you can.</div>
   </div>
 {% endif %}
 
@@ -54,7 +54,7 @@
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="4" class="empty-state">Nothing uploaded yet.</td></tr>
+            <tr><td colspan="4" class="empty-state">Your ID, address and education papers are kept here for HR. Add the first one with <strong>Upload a document</strong>.</td></tr>
           {% endfor %}
           </tbody>
         </table>

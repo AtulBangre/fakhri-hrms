@@ -98,15 +98,15 @@ def _read_challenge(request: Request, storage, settings: Settings) -> bytes:
     raw = request.cookies.get(COOKIE) or ""
     parts = raw.split(".")
     if len(parts) != 3:
-        raise HTTPException(status_code=400, detail="Please try again.")
+        raise HTTPException(status_code=400, detail="The fingerprint request expired. Tap the fingerprint button again.")
     payload = f"{parts[0]}.{parts[1]}"
     expected = _sign(payload.encode().hex(), settings.load_or_create_secret())
     if not hmac.compare_digest(expected, parts[2]) or int(parts[1]) < time.time():
-        raise HTTPException(status_code=400, detail="That took too long. Please try again.")
+        raise HTTPException(status_code=400, detail="That took too long. Tap the fingerprint button again.")
     # Each challenge works once, even if an answer to it is captured and replayed.
     fingerprint = hashlib.sha256(parts[0].encode()).hexdigest()[:32]
     if not alerts.claim(storage, f"passkey:{fingerprint}", orgtime.today(settings)):
-        raise HTTPException(status_code=400, detail="Please try again.")
+        raise HTTPException(status_code=400, detail="The fingerprint request expired. Tap the fingerprint button again.")
     return base64url_to_bytes(parts[0])
 
 

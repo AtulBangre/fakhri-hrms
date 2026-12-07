@@ -16,13 +16,13 @@
     {{ navlink('/me/profile', 'me-profile', 'user', 'Profile') }}
     {% if is_manager %}
       <div class="nav-section">Management</div>
-      {{ navlink('/me/team', 'me-team', 'users', 'My Team') }}
+      {{ navlink('/me/team', 'me-team', 'users', 'My team') }}
     {% endif %}
     <div class="nav-section">Work</div>
     {% if remote_work_enabled and ('biometric_kiosk' in _mods) %}{{ navlink('/kiosk', 'kiosk', 'scan', 'Kiosk punch') }}{% endif %}
     {% if self_punch and self_punch != 'disabled' and ('biometric_kiosk' in _mods) %}{{ navlink('/me/field', 'me-field', 'pin', 'Field attendance') }}{% endif %}
     {% if needs_face_enrolment and ('biometric_kiosk' in _mods) %}{{ navlink('/me/face', 'me-face', 'scan', 'Register face') }}{% endif %}
-    {% if 'loans_expenses' in _mods %}{{ navlink('/me/loans', 'me-loans', 'coins', 'Loans & Advances') }}{% endif %}
+    {% if 'loans_expenses' in _mods %}{{ navlink('/me/loans', 'me-loans', 'coins', 'Loans & advances') }}{% endif %}
     {% if 'performance_docs' in _mods %}{{ navlink('/me/assets', 'me-assets', 'laptop', 'Assets') }}{% endif %}
     {% if 'loans_expenses' in _mods %}{{ navlink('/me/expenses', 'me-expenses', 'receipt', 'Expenses') }}{% endif %}
     {% if 'payroll' in _mods %}{{ navlink('/me/exit', 'me-exit', 'user-x', 'Resignation') }}{% endif %}
@@ -61,14 +61,14 @@
     <div class="nav-section">Payroll</div>
     {% if 'payroll' in _mods and (_all_p or ('payroll.manage' in _perms)) %}
     {{ navlink('/payroll', 'payroll', 'wallet', 'Payroll') }}
-    {{ navlink('/payroll/retention', 'retention', 'shield', 'Retention Funds') }}
-    {{ navlink('/deductions', 'deductions', 'minus-circle', 'Deductions & Fines') }}
+    {{ navlink('/payroll/retention', 'retention', 'shield', 'Retention funds') }}
+    {{ navlink('/deductions', 'deductions', 'minus-circle', 'Deductions & fines') }}
     {% endif %}
     {% if 'payroll' in _mods and (_all_p or ('payslips.release' in _perms)) %}
-    {{ navlink('/payslips', 'payslips', 'file-text', 'All Payslips') }}
+    {{ navlink('/payslips', 'payslips', 'file-text', 'All payslips') }}
     {% endif %}
     {% if 'loans_expenses' in _mods and (_all_p or ('loans_expenses.manage' in _perms)) %}
-    {{ navlink('/loans', 'loans', 'coins', 'Loans & Advances') }}
+    {{ navlink('/loans', 'loans', 'coins', 'Loans & advances') }}
     {{ navlink('/expenses', 'expenses', 'receipt', 'Expense claims', _pending.get('expenses')) }}
     {% endif %}
     {% if 'payroll' in _mods and (_all_p or ('tax_exits.manage' in _perms)) %}
@@ -79,7 +79,7 @@
     <div class="nav-section">Records</div>
     {% if 'performance_docs' in _mods and (_all_p or ('letters_docs.manage' in _perms)) %}
     {{ navlink('/documents', 'documents', 'folder', 'Documents') }}
-    {{ navlink('/letters', 'letters', 'file-text', 'HR Letters') }}
+    {{ navlink('/letters', 'letters', 'file-text', 'HR letters') }}
     {% endif %}
     {% if 'performance_docs' in _mods and (_all_p or ('assets.manage' in _perms)) %}
     {{ navlink('/assets', 'assets', 'laptop', 'Assets') }}
@@ -108,7 +108,9 @@
 {%- endmacro %}
 
 {% macro flash() -%}
-  {% if ok_message %}<div class="alert alert-ok" role="status">{{ icon('check-circle') }}<div>{{ ok_message }}</div></div>{% endif %}
+  {% if ok_message %}<div class="alert alert-ok{{ ' has-undo' if undo_url }}" role="status">{{ icon('check-circle') }}<div>{{ ok_message }}</div>
+    {%- if undo_url and csrf_token %}<form method="post" action="{{ undo_url }}" class="alert-undo"><input type="hidden" name="_csrf" value="{{ csrf_token }}">{{ return_field(request) }}<button class="btn btn-sm" type="submit">Undo</button></form>{% endif -%}
+  </div>{% endif %}
   {% if err_message %}<div class="alert alert-err" role="alert">{{ icon('alert') }}<div>{{ err_message }}</div></div>{% endif %}
   {% if error %}<div class="alert alert-err" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
 {%- endmacro %}
@@ -118,6 +120,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="{{ brand.primary }}">
+  {% if form_feedback and form_feedback.page %}<meta name="hrms-page" content="{{ form_feedback.page }}">{% endif %}
   <meta name="description" content="{{ org_name }} HRMS — attendance, people and payroll.">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{% block title %}{{ org_name }} HRMS{% endblock %}</title>
@@ -129,13 +132,6 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="HRMS">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <noscript>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  </noscript>
   <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
   <script>
     /* Escape any value before it goes into innerHTML. Names, reasons and notes are typed by users. */
@@ -170,9 +166,9 @@
           <div class="bell-wrap">
             <button class="icon-btn" id="bellBtn" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="inboxPanel">{{ icon('bell') }}<em class="bell-badge hidden" id="bellBadge"></em></button>
             <div class="inbox-panel hidden" id="inboxPanel">
-              <div class="inbox-head" style="display:flex;align-items:center;justify-content:space-between;gap:.5rem">
+              <div class="inbox-head d-flex items-center justify-between gap-sm">
                 <strong>Notifications</strong>
-                <button type="button" class="btn btn-sm" id="inboxClearBtn" style="padding:2px 8px;font-size:.75rem">Clear all</button>
+                <button type="button" class="btn btn-sm py-2xs px-sm t-cap" id="inboxClearBtn">Clear all</button>
               </div>
               <div class="inbox-list" id="inboxList"></div>
               <div class="inbox-push" id="inboxPush"></div>
@@ -180,14 +176,14 @@
           </div>
         {% endif %}
         {% set _tmods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
-        {% if ('biometric_kiosk' in _tmods) and (not user.is_employee or remote_work_enabled) %}<a class="icon-btn" href="/kiosk" title="{{ 'Kiosk attendance scanner' if remote_work_enabled else 'Gate scanner' }}">{{ icon('scan') }}</a>{% endif %}
+        {% if ('biometric_kiosk' in _tmods) and (not user.is_employee or remote_work_enabled) %}<a class="icon-btn" href="/kiosk" aria-label="{{ 'Kiosk attendance scanner' if remote_work_enabled else 'Gate scanner' }}" title="{{ 'Kiosk attendance scanner' if remote_work_enabled else 'Gate scanner' }}">{{ icon('scan') }}</a>{% endif %}
         <span class="topbar-user">
           <span class="avatar">{{ user | initials }}</span>
           <span class="who"><strong>{{ user.display_name }}</strong><small>{{ user.role | upper }}{% if user.device_label %} · {{ user.device_label }}{% endif %}</small></span>
         </span>
-        <form method="post" action="/logout" style="display:inline">
+        <form class="d-inline" method="post" action="/logout">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <button class="icon-btn" type="submit" title="Sign out">{{ icon('logout') }}</button>
+          <button class="icon-btn" type="submit" title="Sign out" aria-label="Sign out">{{ icon('logout') }}</button>
         </form>
       {% endif %}
     </div>
@@ -248,15 +244,14 @@
       {% set _bmods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
       {% set _bperms = user_permissions or ['*'] %}
       {% set _ball = (user.role in ('hr','admin')) or ('*' in _bperms) %}
+      {# ui-ux.md 9.1: Board, Approvals, Attendance, People, More. Payroll lives under More on phones. #}
       {{ navlink('/dashboard', 'dashboard', 'dashboard', 'Board') }}
-      {% if _ball or ('employees.view' in _bperms) or ('employees.manage' in _bperms) %}
-      {{ navlink('/employees', 'employees', 'users', 'People') }}
-      {% endif %}
+      {{ navlink('/approvals', 'approvals', 'check-circle', 'Approvals', _pending.values() | sum) }}
       {% if 'attendance' in _bmods and (_ball or ('attendance.view' in _bperms) or ('attendance.manage' in _bperms)) %}
       {{ navlink('/attendance', 'attendance', 'calendar', 'Attendance') }}
       {% endif %}
-      {% if 'payroll' in _bmods and (_ball or ('payroll.manage' in _bperms)) %}
-      {{ navlink('/payroll', 'payroll', 'wallet', 'Payroll') }}
+      {% if _ball or ('employees.view' in _bperms) or ('employees.manage' in _bperms) %}
+      {{ navlink('/employees', 'employees', 'users', 'People') }}
       {% endif %}
     {% endif %}
     <a href="#menu" data-open-drawer>{{ icon('menu') }}<span>More</span></a>
@@ -272,11 +267,11 @@
   <!-- Ask HR Floating Drawer -->
   <div id="askHrDrawer" class="ask-hr-drawer no-print" role="dialog" aria-modal="true" aria-labelledby="askHrTitle">
     <div class="ask-hr-head">
-      <div style="display:flex;align-items:center;gap:7px">
-        <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--primary)"></span>
+      <div class="d-flex items-center gap-sm">
+        <span class="d-iblock r-full bg-primary w-dot h-dot"></span>
         <strong id="askHrTitle">{{ org_name }} HR Assistant</strong>
       </div>
-      <button type="button" class="btn btn-sm btn-ghost" id="closeAskHrBtn" aria-label="Close assistant">✕</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="closeAskHrBtn" aria-label="Close assistant">{{ icon('x') }}</button>
     </div>
     <div class="ask-hr-messages" id="askHrMessages" aria-live="polite">
       <div class="ask-hr-msg bot">Hello {{ user.display_name.split(' ')[0] if user.display_name else 'there' }}! {% if user.is_hr %}Ask me about today's attendance, approvals, payroll, holidays, or type an employee's name.{% else %}Ask me about your attendance, leave, payslips, holidays or office timing.{% endif %}</div>
@@ -289,7 +284,7 @@
       {% endif %}
     </div>
     <form class="ask-hr-input-bar" id="askHrForm">
-      <input type="text" id="askHrInput" placeholder="Ask a question..." autocomplete="off" maxlength="500" aria-label="Your question">
+      <input type="text" id="askHrInput" placeholder="Ask a question…" autocomplete="off" maxlength="500" aria-label="Your question">
       <button type="submit" class="btn btn-sm btn-primary">Send</button>
     </form>
   </div>
@@ -363,7 +358,7 @@
         sendBtn.disabled = true;
         input.value = "";
         addMessage("user", question);
-        var reply = addMessage("bot", "Thinking...");
+        var reply = addMessage("bot", "Thinking…");
         fetch("/api/ai-hr/query", {
           method: "POST",
           credentials: "same-origin",
@@ -380,7 +375,7 @@
           showChips(data.suggestions);
         })
         .catch(function () {
-          reply.textContent = "I could not get an answer right now. Please try again in a moment.";
+          reply.textContent = "No answer came back. Ask again in a moment.";
         })
         .finally(function () {
           busy = false;
@@ -422,8 +417,8 @@
     </div>
     <div class="cmd-list" id="cmdPaletteList" role="listbox"></div>
     <div class="cmd-foot">
-      <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-      <span><kbd>↵</kbd> Open</span>
+      <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Navigate</span>
+      <span><kbd>&crarr;</kbd> Open</span>
       <span><kbd>Esc</kbd> Close</span>
     </div>
   </dialog>
@@ -431,6 +426,7 @@
 
 <script src="/static/js/pwa.js?v={{ asset_version }}" defer></script>
 <script src="/static/js/app.js?v={{ asset_version }}" defer></script>
+<script src="/static/js/inplace.js?v={{ asset_version }}" defer></script>
 <script src="/static/js/tables.js?v={{ asset_version }}" defer></script>
 {% if user and (user.is_hr or user.is_employee) %}
   <div class="inbox-toast hidden no-print" id="inboxToast" role="status"></div>

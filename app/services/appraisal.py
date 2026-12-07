@@ -85,15 +85,15 @@ def create_cycle(storage: Storage, *, name: str, period_start: str, period_end: 
                  actor: str | None = None) -> dict[str, Any]:
     name = (name or "").strip()
     if not name:
-        raise ValidationError("Give the cycle a name, e.g. 'FY 2026-27 annual review'.")
+        raise ValidationError("Give the cycle a name, e.g. 'FY 2026-27 annual review'.", field="name")
     try:
         start, end = orgtime.parse_date(period_start), orgtime.parse_date(period_end)
     except ValueError as exc:
-        raise ValidationError("Enter the review period dates.") from exc
+        raise ValidationError("Enter the review period dates.", field="period_start") from exc
     if end < start:
-        raise ValidationError("The review period ends before it starts.")
+        raise ValidationError("The review period ends before it starts.", field="period_end")
     if not parse_goals(goals_template):
-        raise ValidationError("Add at least one goal (one per line).")
+        raise ValidationError("Add at least one goal (one per line).", field="goals")
     cursor = storage.execute(
         "INSERT INTO appraisal_cycles (name, period_start, period_end, self_due, goals_template, created_by, "
         "created_at) VALUES (?,?,?,?,?,?,?)",

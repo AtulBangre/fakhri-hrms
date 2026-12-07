@@ -9,7 +9,7 @@
   </div>
   <div class="page-actions">
     <form class="inline-form" method="get" action="/tax">
-      <select name="fy" aria-label="Financial year" onchange="this.form.submit()">
+      <select name="fy" aria-label="Financial year" data-autosubmit>
         {% for item in fys %}<option value="{{ item }}" {{ 'selected' if item == fy }}>FY {{ item }}</option>{% endfor %}
       </select>
     </form>
@@ -57,7 +57,7 @@
               <td class="actions-cell"><a class="btn btn-sm" href="/tax/employee/{{ row.employee.id }}?fy={{ fy }}">Open</a></td>
             </tr>
           {% else %}
-            <tr><td colspan="8" class="empty-state">No active employees.</td></tr>
+            <tr><td colspan="8" class="empty-state">Tax deducted from each employee&rsquo;s pay is listed here. <a href="/employees/new">Add an employee</a> to start.</td></tr>
           {% endfor %}
           </tbody>
         </table>
@@ -89,7 +89,7 @@
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="5" class="empty-state">Nothing waiting.</td></tr>
+            <tr><td colspan="5" class="empty-state">Investment proofs staff declare from their portal wait here for you to verify. Nothing is waiting.</td></tr>
           {% endfor %}
           </tbody>
         </table>

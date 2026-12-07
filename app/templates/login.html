@@ -9,11 +9,6 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/img/icon-192.png?v={{ asset_version }}">
   <link rel="apple-touch-icon" href="/static/img/icon-192.png?v={{ asset_version }}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600;700&display=swap"
-    rel="stylesheet">
   <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
 </head>
 
@@ -39,19 +34,19 @@
           </div>
           <div class="field">
             <label for="password">Password</label>
-            <div style="position:relative;display:flex;align-items:center">
-              <input id="password" name="password" type="password" required autocomplete="current-password"
-                placeholder="••••••••" style="padding-right:2.6rem;width:100%">
-              <button type="button" id="toggle-password" aria-label="Show or hide password" title="Show/Hide password"
-                style="position:absolute;right:0;top:0;bottom:0;min-width:44px;background:none;border:none;cursor:pointer;padding:0;color:var(--muted);display:inline-flex;align-items:center;justify-content:center">
+            <div class="relative d-flex items-center">
+              <input class="pr-3xl w-full" id="password" name="password" type="password" required autocomplete="current-password"
+                placeholder="••••••••">
+              <button class="bg-none b-0 pointer p-0 muted d-iflex items-center justify-center" type="button" id="toggle-password" aria-label="Show or hide password" title="Show/Hide password"
+                style="position: absolute; top: 0; right: 0; bottom: 0; min-width: 44px">
                 <svg id="eye-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"
                   fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                   <circle cx="12" cy="12" r="3"></circle>
                 </svg>
-                <svg id="eye-off-icon" style="display:none" xmlns="http://www.w3.org/2000/svg" width="18" height="18"
+                <svg id="eye-off-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18"
                   viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                  stroke-linejoin="round">
+                  stroke-linejoin="round" style="display: none">
                   <path
                     d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24">
                   </path>
@@ -65,9 +60,9 @@
         </form>
 
         <!-- Face Login Scanner View -->
-        <div id="faceLoginView" hidden class="face-login-view" style="display:none;">
-          <div class="center mb-2" style="width:100%">
-            <h2 style="font-size:1.15rem;margin:0 0 .25rem 0">Face Sign-in</h2>
+        <div id="faceLoginView" hidden class="face-login-view" style="display: none">
+          <div class="center mb-2 w-full">
+            <h2 class="t-h2 mt-0 mr-0 mb-xs ml-0">Face sign-in</h2>
             <p class="small muted mb-0">Look directly into the camera to sign in</p>
           </div>
           <div class="face-scanner-box">
@@ -75,8 +70,8 @@
             <div class="face-oval-guide" id="faceOvalGuide"></div>
           </div>
           <div id="faceLoginStatus" class="face-status-text" role="status">Position your face in the oval</div>
-          <div class="mt-2" style="width:100%;display:flex;flex-direction:column;gap:.5rem">
-            <button class="btn btn-primary btn-block btn-lg" type="button" id="triggerFaceScanBtn">Scan Face</button>
+          <div class="mt-2 w-full d-flex col gap-sm">
+            <button class="btn btn-primary btn-block btn-lg" type="button" id="triggerFaceScanBtn">Scan face</button>
             <button class="btn btn-ghost btn-block" type="button" id="closeFaceScanBtn">Cancel and use password</button>
           </div>
         </div>
@@ -96,7 +91,7 @@
                 <path d="M15 9h.01"></path>
                 <path d="M10 13a4 4 0 0 0 4 0"></path>
               </svg>
-              Sign in with Face
+              Sign in with face
             </button>
           </div>
 
@@ -107,7 +102,7 @@
         </div>
 
         {% if 'omnichannel_apk' in (enabled_modules or ['omnichannel_apk']) %}
-        <div data-android-apk-cta class="apk-cta-card" style="display:none">
+        <div data-android-apk-cta class="apk-cta-card" style="display: none">
           <div class="apk-cta-row">
             <span class="apk-cta-icon" aria-hidden="true">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85-.29-.15-.65-.06-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67c-.19-.29-.55-.38-.84-.22-.3.16-.42.54-.26.85l1.84 3.18C3.58 11.03 1.72 13.79 1.5 17h21c-.22-3.21-2.08-5.97-4.9-7.52zM7 14.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
@@ -121,7 +116,7 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>Download APK</span>
               </a>
-              <button type="button" class="btn btn-sm apk-cta-dismiss" data-apk-dismiss aria-label="Hide">✕</button>
+              <button type="button" class="btn btn-sm apk-cta-dismiss" data-apk-dismiss aria-label="Hide">{{ icon('x') }}</button>
             </div>
           </div>
         </div>
@@ -156,7 +151,7 @@
       </div> -->
 
         {% if demo_hint %}
-        <div class="alert alert-info mt-2" style="margin-bottom:0">
+        <div class="alert alert-info mt-2 mb-0">
           <div class="small">First run: the generated HR and kiosk passwords are in
             <span class="mono">data/initial_credentials.txt</span> on the server (they are also printed in the
             server log once). Sign in as <span class="mono">hr</span> and change them in Settings.

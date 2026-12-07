@@ -20,8 +20,10 @@ from app.services import payroll as payroll_service
 
 
 def test_flash_url_preserves_query_before_fragment():
-    assert flash_url("/settings#whatsapp", ok="Saved") == "/settings?ok=Saved#whatsapp"
-    assert flash_url("/employees/5?tab=docs#documents", err="Oops") == "/employees/5?tab=docs&err=Oops#documents"
+    # Messages no longer travel in the URL (signed one-time cookie); other params still merge.
+    assert flash_url("/settings#whatsapp", ok="Saved") == "/settings#whatsapp"
+    assert flash_url("/employees/5?tab=docs#documents", err="Oops", period="2026-01") == \
+        "/employees/5?tab=docs&period=2026-01#documents"
     assert flash_url("/settings#whatsapp") == "/settings#whatsapp"
 
 

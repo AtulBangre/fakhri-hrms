@@ -51,7 +51,7 @@
               <td data-label="Radius" class="num">{{ row.radius_m }} m</td>
               <td data-label="Active"><span class="chip {{ 'chip-ok' if row.active else 'chip-muted' }}">{{ 'yes' if row.active else 'off' }}</span></td>
               <td class="actions-cell">
-                <div style="display:flex;gap:.3rem;justify-content:flex-end">
+                <div class="d-flex gap-xs justify-end">
                   <form method="post" action="/locations/{{ row.id }}/toggle">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                     <button class="btn btn-sm" type="submit">{{ 'Disable' if row.active else 'Enable' }}</button>
@@ -87,7 +87,7 @@
               <td data-label="Result"><span class="chip {{ 'chip-ok' if row.inside else 'chip-danger' }}">{{ 'inside' if row.inside else 'outside' }}</span></td>
             </tr>
           {% else %}
-            <tr><td colspan="6" class="empty-state">No field checks today.</td></tr>
+            <tr><td colspan="6" class="empty-state">Attendance staff mark from a site appears here as it happens. No one has checked in from the field today.</td></tr>
           {% endfor %}
           </tbody>
         </table>

@@ -39,7 +39,7 @@
     <div class="stat"><div class="label">Self reviews in</div><div class="value">{{ progress.self_done }}</div><div class="foot">{{ progress.total - progress.self_done }} pending</div></div>
     <div class="stat accent"><div class="label">Completed</div><div class="value">{{ progress.completed }}</div><div class="foot">{{ progress.total - progress.completed }} to review</div></div>
     <div class="stat"><div class="label">Rating spread</div>
-      <div class="value" style="font-size:1rem;display:flex;gap:.55rem">{% for score, n in distribution.items() %}<span title="{{ labels[score] }}"><span class="muted small">{{ score }}★</span> {{ n }}</span>{% endfor %}</div>
+      <div class="value t-body d-flex gap-sm">{% for score, n in distribution.items() %}<span title="{{ labels[score] }}"><span class="muted small">{{ score }}{{ icon('star') }}</span> {{ n }}</span>{% endfor %}</div>
       <div class="foot">final ratings</div></div>
   </div>
 
@@ -60,7 +60,7 @@
             <td class="actions-cell"><a class="btn btn-sm {{ 'btn-primary' if row.status == 'manager_review' }}" href="/appraisals/{{ row.id }}">{{ 'Review' if row.status != 'completed' else 'View' }}</a></td>
           </tr>
         {% else %}
-          <tr><td colspan="7" class="empty-state">No employees in this cycle.</td></tr>
+          <tr><td colspan="7" class="empty-state">One review per active employee appears here once the cycle starts. Use <strong>Launch cycle</strong> above.</td></tr>
         {% endfor %}
         </tbody>
       </table>

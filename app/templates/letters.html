@@ -4,34 +4,34 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>HR Letters &amp; Certificates</h1>
+    <h1>HR letters &amp; certificates</h1>
     <div class="sub">1-Click branded official letters (Offer, Appointment, Increment, Relieving) with PDF letterhead</div>
   </div>
   <div class="actions">
-    <a class="btn" href="/letters/templates">{{ icon('settings') }} Manage Templates</a>
-    <a class="btn btn-primary" href="/letters/generate">{{ icon('file-edit') }} Generate Letter</a>
+    <a class="btn" href="/letters/templates">{{ icon('settings') }} Manage templates</a>
+    <a class="btn btn-primary" href="/letters/generate">{{ icon('file-edit') }} Generate letter</a>
   </div>
 </div>
 
 <div class="card mb-3">
   <div class="card-head">
-    <h2>Generate Official Letter</h2>
+    <h2>Generate official letter</h2>
     <span class="spacer"></span>
     <span class="small muted">Select letter type to auto-fill employee details</span>
   </div>
   <div class="card-body">
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem;">
+    <div class="d-grid gap-lg grid-fit-md">
       {% for t in templates %}
-        <div style="border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; background: var(--bg-card); display: flex; flex-direction: column; justify-content: space-between;">
+        <div class="bordered r-sm p-lg d-flex col justify-between">
           <div>
-            <div style="font-weight: 600; font-size: 1rem; color: var(--brand-maroon); margin-bottom: 0.25rem;">
+            <div class="w-600 t-body mb-xs c-primary">
               {{ t.title }}
             </div>
-            <div class="small muted" style="margin-bottom: 0.75rem;">
+            <div class="small muted mb-md">
               {{ t.subject or 'Official letterhead document' }}
             </div>
           </div>
-          <a class="btn btn-sm btn-primary" href="/letters/generate?slug={{ t.slug }}" style="align-self: flex-start;">
+          <a class="btn btn-sm btn-primary self-start" href="/letters/generate?slug={{ t.slug }}">
             {{ icon('file-edit') }} Generate
           </a>
         </div>
@@ -42,11 +42,11 @@
 
 <div class="card flush">
   <div class="card-head">
-    <h2>Generated Letters History</h2>
+    <h2>Generated letters history</h2>
     <span class="spacer"></span>
-    <form method="get" action="/letters" style="display: flex; gap: 0.5rem; align-items: center;">
-      <select name="employee_id" onchange="this.form.submit()" style="font-size: 0.85rem; padding: 0.25rem 0.5rem;">
-        <option value="">All Employees</option>
+    <form class="d-flex gap-sm items-center" method="get" action="/letters">
+      <select class="t-cap py-xs px-sm" name="employee_id" data-autosubmit>
+        <option value="">All employees</option>
         {% for emp in employees %}
           <option value="{{ emp.id }}" {{ 'selected' if selected_employee_id == emp.id }}>
             {{ emp.name }} ({{ emp.code }})
@@ -71,10 +71,10 @@
         <thead>
           <tr>
             <th>Employee</th>
-            <th>Document Type</th>
-            <th>Generated On</th>
-            <th>Created By</th>
-            <th style="text-align: right;">Action</th>
+            <th>Document type</th>
+            <th>Generated on</th>
+            <th>Created by</th>
+            <th class="right">Action</th>
           </tr>
         </thead>
         <tbody>
@@ -83,18 +83,18 @@
               <td data-label="Employee">
                 <strong>{{ row.employee_name }}</strong>
                 {% if not row.employee_id or row.employee_code == 'PROSPECT' %}
-                  <span class="chip chip-warning small" style="margin-left: 0.35rem; font-size: 0.72rem; padding: 0.15rem 0.4rem;">Candidate</span>
+                  <span class="chip chip-warning small ml-xs t-cap py-2xs px-sm">Candidate</span>
                 {% else %}
-                  <span class="mono muted small" style="margin-left: 0.25rem;">{{ row.employee_code }}</span>
+                  <span class="mono muted small ml-xs">{{ row.employee_code }}</span>
                 {% endif %}
               </td>
-              <td data-label="Document Type">
+              <td data-label="Document type">
                 <span class="chip chip-primary">{{ row.title }}</span>
               </td>
-              <td data-label="Generated On" class="small muted">{{ row.created_at[:10] }}</td>
-              <td data-label="Created By" class="small">{{ row.created_by }}</td>
-              <td data-label="Action" style="text-align: right;">
-                <div style="display: inline-flex; gap: 0.4rem; justify-content: flex-end;">
+              <td data-label="Generated on" class="small muted">{{ row.created_at[:10] }}</td>
+              <td data-label="Created by" class="small">{{ row.created_by }}</td>
+              <td class="right" data-label="Action">
+                <div class="d-iflex gap-sm justify-end">
                   <a class="btn btn-sm" href="/letters/{{ row.id }}/pdf" title="Download Official PDF">
                     {{ icon('download') }} PDF
                   </a>

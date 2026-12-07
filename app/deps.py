@@ -19,6 +19,7 @@ from .config import BRAND, Settings
 from .db import Storage
 from .face import FaceService
 from .icons import icon
+from .navigation import back_query, back_to, return_field, safe_return
 from .services import orgtime
 
 logger = logging.getLogger("hrms.web")
@@ -120,18 +121,47 @@ def initials(value: Any) -> str:
     return "".join(part[0].upper() for part in parts[:2]) or "?"
 
 
+#: Attendance marks (ui-ux.md 5.2): one colour per state, always shown with its letter or label.
+#: Accepts an attendance status or a monthly-register cell class (which also tells paid from unpaid leave).
+_MARKS = {
+    orgtime.STATUS_PRESENT: "mark-p",
+    orgtime.STATUS_ABSENT: "mark-a",
+    orgtime.STATUS_HALF_DAY: "mark-h",
+    orgtime.STATUS_LEAVE: "mark-l",
+    orgtime.STATUS_WEEK_OFF: "mark-off",
+    orgtime.STATUS_HOLIDAY: "mark-off",
+    "half_paid": "mark-h",
+    "half_unpaid": "mark-h",
+    "leave_paid": "mark-l",
+    "leave_unpaid": "mark-u",
+    "unpaid_leave": "mark-u",
+}
+
+
+def status_mark(status: str | None) -> str:
+    """``present`` → ``mark-p``; pending, future and not-employed days get ``mark-none``."""
+    return _MARKS.get(str(status or ""), "mark-none")
+
+
+#: The letter shown inside a mark (ui-ux.md 5.2). Colour is never the only signal.
+_LETTERS = {
+    "mark-p": "P", "mark-a": "A", "mark-h": "H", "mark-l": "L", "mark-u": "U", "mark-off": "–",
+}
+
+
+def status_letter(status: str | None) -> str:
+    """``present`` → ``P``; ``half_day`` → ``H``; unpaid leave → ``U``; off days → ``–``; not marked → ``·``."""
+    if status in (orgtime.STATUS_NOT_EMPLOYED, "not_employed"):
+        return ""
+    return _LETTERS.get(status_mark(status), "·")
+
+
 def status_chip(status: str | None) -> str:
-    """CSS class for an attendance status."""
-    return {
-        orgtime.STATUS_PRESENT: "chip chip-ok",
-        orgtime.STATUS_HALF_DAY: "chip chip-warn",
-        orgtime.STATUS_LEAVE: "chip chip-info",
-        orgtime.STATUS_ABSENT: "chip chip-danger",
-        orgtime.STATUS_WEEK_OFF: "chip chip-muted",
-        orgtime.STATUS_HOLIDAY: "chip chip-muted",
-        orgtime.STATUS_PENDING: "chip chip-ghost",
-        orgtime.STATUS_NOT_EMPLOYED: "chip chip-ghost",
-    }.get(status or "", "chip")
+    """CSS class for an attendance status chip, coloured by its mark."""
+    if status in (orgtime.STATUS_PENDING, orgtime.STATUS_NOT_EMPLOYED):
+        return "chip chip-ghost"
+    mark = status_mark(status)
+    return "chip" if mark == "mark-none" else f"chip {mark}"
 
 
 #: What each leave request status means, in words people use.
@@ -193,6 +223,8 @@ templates.env.filters.update(
         "nice_date": nice_date,
         "initials": initials,
         "chip": status_chip,
+        "status_mark": status_mark,
+        "status_letter": status_letter,
         "clock": orgtime.format_clock,
         "duration": orgtime.format_minutes,
     }
@@ -230,6 +262,27 @@ templates.env.globals.update(
 )
 
 
+templates.env.globals["return_field"] = return_field
+templates.env.globals["safe_return"] = safe_return
+templates.env.globals["back_query"] = back_query
+templates.env.globals["back_to"] = back_to
+
+from .forms import form_errors as _form_errors  # noqa: E402
+
+templates.env.globals["form_errors"] = _form_errors
+
+
+def _consume_flash(request: Request, settings: Settings) -> dict[str, str]:
+    """Read this request's one-time message and mark it for clearing (see app.navigation)."""
+    from .navigation import FLASH_COOKIE, flash_scope, read_flash
+
+    cookie = request.cookies.get(FLASH_COOKIE)
+    if not cookie:
+        return {}
+    request.state.flash_consumed = True
+    return read_flash(settings.secret_key, flash_scope(request), cookie)
+
+
 # ------------------------------------------------------------------ paging
 def paginate(total: int, page: int | None, per_page: int) -> dict[str, int]:
     """Clamp ``page`` into range and return what a list query and the pager need."""
@@ -244,21 +297,33 @@ def paginate(total: int, page: int | None, per_page: int) -> dict[str, int]:
 
 # ------------------------------------------------------------------ rendering
 def flash_url(path: str, *, ok: str | None = None, err: str | None = None, **params: Any) -> str:
-    query = {k: v for k, v in params.items() if v not in (None, "")}
-    if ok:
-        query["ok"] = ok
-    if err:
-        query["err"] = err
-    if not query:
-        return path
-    base, sep_hash, fragment = path.partition("#")
-    separator = "&" if "?" in base else "?"
-    url = f"{base}{separator}{urlencode(query)}"
-    return f"{url}#{fragment}" if sep_hash else url
+    """``path`` with ``params`` merged into its query. Messages are *not* put in the URL
+    any more (see :mod:`app.navigation`); ``ok``/``err`` are accepted and ignored here."""
+    from .navigation import with_params
+
+    return with_params(path, **params) if params else path
 
 
-def redirect(path: str, **kwargs: Any) -> RedirectResponse:
-    return RedirectResponse(flash_url(path, **kwargs), status_code=303)
+def redirect(path: str, *, ok: str | None = None, err: str | None = None, undo: str | None = None,
+             **params: Any) -> RedirectResponse:
+    """See-other redirect that keeps ``params`` in the query and shows ``ok``/``err`` once.
+
+    The message rides in an internal header; the request middleware turns it into a
+    signed one-time cookie, so it never appears in the address bar or browser history.
+    """
+    from .navigation import FLASH_HEADER, encode_pending
+
+    response = RedirectResponse(flash_url(path, **params), status_code=303)
+    if ok or err:
+        response.headers[FLASH_HEADER] = encode_pending(ok, err, undo if ok else None)
+    return response
+
+
+def return_target(return_to: str | None, default: str) -> str:
+    """Where to go after an action: the form's ``return_to`` if it is a path on this site."""
+    from .navigation import safe_return
+
+    return safe_return(return_to, default)
 
 
 def _pending_counts(storage: Storage) -> dict[str, int]:
@@ -266,7 +331,7 @@ def _pending_counts(storage: Storage) -> dict[str, int]:
     row = storage.query_one(
         """
         SELECT
-          (SELECT COUNT(*) FROM leave_requests WHERE status = 'pending') AS leave,
+          (SELECT COUNT(*) FROM leave_requests WHERE status IN ('pending', 'pending_manager')) AS leave,
           (SELECT COUNT(*) FROM attendance_regularizations WHERE status = 'pending') AS regularizations,
           (SELECT COUNT(*) FROM profile_change_requests WHERE status = 'pending') AS profile,
           (SELECT COUNT(*) FROM expense_claims WHERE status = 'pending') AS expenses,
@@ -320,6 +385,8 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
     )
     user_rbac = get_user_rbac(storage, user.id) if user and user.is_hr else {"permissions": ["*"], "dept_scope": []}
 
+    flash = _consume_flash(request, settings)
+
     tenant_expiry_banner = None
     show_billing = bool(getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"))
     if show_billing and user and user.is_hr:
@@ -359,8 +426,9 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
         "support_mode": bool(getattr(user, "support_mode", False)),
         "tenant_expiry_banner": tenant_expiry_banner,
         "show_billing": show_billing,
-        "ok_message": request.query_params.get("ok"),
-        "err_message": request.query_params.get("err"),
+        "ok_message": flash.get("ok") or request.query_params.get("ok"),
+        "err_message": flash.get("err") or request.query_params.get("err"),
+        "undo_url": flash.get("undo") if flash.get("ok") else None,
         "today": orgtime.today(settings),
         "csrf_token": user.csrf if user else "",
         "nav_items": [],
@@ -369,6 +437,7 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
         "remote_work_enabled": remote_work_enabled,
         "needs_face_enrolment": needs_face_enrolment,
         "is_manager": is_manager,
+        "form_feedback": getattr(request.state, "form_feedback", None),
     }
     context.update(extra)
     return context

@@ -14,6 +14,7 @@ from app.services import employees as employees_service
 from app.services import orgtime, payroll, tax
 from tests.conftest import KIOSK_PASSWORD, KIOSK_USERNAME
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 PDF_BYTES = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 
@@ -52,7 +53,7 @@ def test_week_off_checkboxes_save_from_settings(hr_client: TestClient, storage: 
     )
     assert response.status_code == 303
     assert storage.get_setting("week_off_days") == "5,6"
-    page = hr_client.get("/settings").text
+    page = hr_client.get("/settings/attendance").text
     assert "Saturday + Sunday" in page
 
 
@@ -109,7 +110,7 @@ def test_hr_confirms_tds_and_prints_form16(hr_client: TestClient, storage: Stora
     fy = "2025-26"
     # Form 16 refuses until TDS is confirmed
     refused = hr_client.get(f"/tax/employee/{employee_id}/form16?fy={fy}", follow_redirects=False)
-    assert refused.status_code == 303 and "err=" in refused.headers["location"]
+    assert refused.status_code == 303 and "err" in flash_of(refused)
 
     token = csrf_of(hr_client, "/tax")
     hr_client.post(f"/tax/employee/{employee_id}/confirm",
@@ -137,7 +138,7 @@ def test_tds_schedule_import(hr_client: TestClient, storage: Storage, staff):
         data={"_csrf": token, "fy": "2025-26", "step": "apply", "csv_text": f"code,annual_tds\n{code},18000\n"},
         follow_redirects=False,
     )
-    assert "applied" in response.headers["location"]
+    assert "applied" in flash_of(response).get("ok", "")
     assert tax.get_profile(storage, staff[1]["id"], "2025-26")["confirmed_tds"] == 18_000
 
 
@@ -156,7 +157,7 @@ def test_employee_declares_with_proof_and_hr_verifies(
         files={"proof": ("ppf.pdf", PDF_BYTES, "application/pdf")},
         follow_redirects=False,
     )
-    assert "ok=" in response.headers["location"], response.headers["location"]
+    assert "ok" in flash_of(response), response.headers["location"]
     rows = tax.list_declarations(storage, employee_id, fy)
     assert len(rows) == 1 and rows[0]["proof_name"]
 
@@ -170,7 +171,7 @@ def test_employee_declares_with_proof_and_hr_verifies(
     tax.verify_declaration(storage, rows[0]["id"], verified=True, actor="hr")
     blocked = ess_client.post(f"/me/tax/declarations/{rows[0]['id']}/delete",
                               data={"_csrf": token}, follow_redirects=False)
-    assert "err=" in blocked.headers["location"]
+    assert "err" in flash_of(blocked)
     assert len(tax.list_declarations(storage, employee_id, fy)) == 1
 
 

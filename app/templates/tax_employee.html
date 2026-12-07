@@ -8,7 +8,7 @@
     <div class="sub">{{ employee.code }}{% if employee.pan %} · PAN <span class="mono">{{ employee.pan }}</span>{% else %} · <span class="chip chip-warn">PAN missing</span>{% endif %}</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/tax?fy={{ fy }}">← TDS register</a>
+    <a class="btn" href="/tax?fy={{ fy }}">{{ icon('chevron-left') }} TDS register</a>
     <a class="btn" href="/employees/{{ employee.id }}">Employee</a>
     {% if profile.confirmed_tds is not none %}
       <a class="btn btn-primary" href="/tax/employee/{{ employee.id }}/form16?fy={{ fy }}">Form 16</a>
@@ -59,18 +59,18 @@
                 {% endif %}
                 <form class="inline-form" method="post" action="/tax/declarations/{{ row.id }}/delete" data-confirm="Delete this declaration?">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button class="btn btn-sm btn-ghost" type="submit">✕</button>
+                  <button class="btn btn-sm btn-danger" type="submit" title="Delete declaration" aria-label="Delete declaration">{{ icon('x') }}</button>
                 </form>
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="5" class="empty-state">No declarations for FY {{ fy }}.</td></tr>
+            <tr><td colspan="5" class="empty-state">Investments this employee declares from their portal (80C, rent, insurance) appear here for you to verify. None for FY {{ fy }}.</td></tr>
           {% endfor %}
           </tbody>
         </table>
       </div>
       <div class="card-body">
-        <details class="disclosure" style="margin:0">
+        <details class="disclosure m-0">
           <summary>Add a declaration on the employee's behalf</summary>
           <form method="post" action="/tax/employee/{{ employee.id }}/declarations" enctype="multipart/form-data" class="mt-2">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="fy" value="{{ fy }}">

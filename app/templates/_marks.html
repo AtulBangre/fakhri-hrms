@@ -1,0 +1,28 @@
+{# Register strips (ui-ux.md 5.2, 9.1, 9.2): one square per person or per day, letter inside.
+   Import with: {% from "_marks.html" import team_strip, month_strip %} #}
+
+{% macro team_strip(rows, label="Today's register") -%}
+  <ul class="mark-strip" aria-label="{{ label }}">
+    {% for row in rows %}
+      {% set st = row.effective_status %}
+      {% set tip = row.name ~ ' · ' ~ STATUS_LABELS.get(st, st) ~ ((' · in ' ~ row.check_in_label) if row.check_in_label and row.check_in_label != '—' else '') ~ (' · late' if row.is_late else '') %}
+      <li><a class="mark-cell {{ st | status_mark }}{{ ' is-late' if row.is_late }}" href="/employees/{{ row.employee_id }}?tab=attendance"
+             title="{{ tip }}" aria-label="{{ tip }}">{{ st | status_letter }}</a></li>
+    {% endfor %}
+  </ul>
+{%- endmacro %}
+
+{% macro month_strip(days, label="This month") -%}
+  {# days: employee_month_days() items — day (a date), cls (register class), status_label, is_today, is_future #}
+  <ol class="mark-strip is-month" aria-label="{{ label }}">
+    {% for d in days %}
+      {% set n = d.day if d.day is number else d.day.day %}
+      {% set st = d.cls or d.status %}
+      {% set tip = '' if d.is_future and st not in ('week_off', 'holiday') else (d.status_label or STATUS_LABELS.get(d.status, 'Not marked')) %}
+      <li class="mark-day{{ ' is-today' if d.is_today }}{{ ' is-future' if d.is_future }}">
+        <span class="mark-daynum">{{ n }}</span>
+        <span class="mark-cell {{ st | status_mark }}"{% if tip %} title="{{ n }}: {{ tip }}"{% endif %} aria-label="{{ n }}: {{ tip or 'upcoming' }}">{{ '' if d.is_future and st not in ('week_off', 'holiday') else (st | status_letter) }}</span>
+      </li>
+    {% endfor %}
+  </ol>
+{%- endmacro %}

@@ -17,6 +17,7 @@ from app.services import employees as employees_service
 from app.services import leave as leave_service, payroll
 from tests.conftest import HR_PASSWORD, HR_USERNAME
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 
 # ------------------------------------------------------------------- helpers
@@ -272,7 +273,7 @@ def test_bulk_payslip_email_attaches_a_pdf(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     assert wait_until(lambda: storage.scalar(
         "SELECT COUNT(*) FROM notifications WHERE category='payslip' AND status='sent'") == 1)
@@ -293,7 +294,7 @@ def test_payslip_email_refuses_a_draft_run(hr_client: TestClient, storage, setti
     response = hr_client.post(
         "/payroll/email", data={"_csrf": token, "period": "2026-02"}, follow_redirects=False
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert storage.query("SELECT * FROM notifications WHERE category='payslip'") == []
 
 
@@ -320,7 +321,7 @@ def test_employee_can_download_only_their_own_payslip_pdf(
 
     blocked = ess_client.get(f"/me/payslips/{other['id']}.pdf", follow_redirects=False)
     assert blocked.status_code == 303
-    assert "err=" in blocked.headers["location"]
+    assert "err" in flash_of(blocked)
 
 
 # ------------------------------------------------------------ noticeboard
@@ -489,7 +490,7 @@ def test_employee_requests_a_change_and_hr_approves_it(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     pending = account_service.pending_changes(storage, employee_id=employee_id)
     assert {row["field"] for row in pending} == {"phone", "bank_name", "account_number", "ifsc"}
@@ -588,7 +589,7 @@ def test_dispatch_button_from_the_ui(hr_client: TestClient, storage, settings):
     token = csrf_of(hr_client, "/notifications")
     response = hr_client.post("/notifications/dispatch", data={"_csrf": token}, follow_redirects=False)
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
     # the woken worker may also run its scheduled alerts, so check this message, not a total
     assert wait_until(lambda: storage.scalar(
         "SELECT status FROM notifications WHERE recipient = 'y@example.com'", default="") == "sent")

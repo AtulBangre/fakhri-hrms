@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Form, Request
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..forms import failed, keep_form, parse_amount
 from ..services import deductions as deductions_service
 from ..services import employees as employees_service
 from ..services import orgtime
@@ -90,18 +91,28 @@ def add(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     employee_id: int = Form(...),
     period: str = Form(...),
     category: str = Form(...),
-    amount: float = Form(...),
-    reason: str = Form(...),
+    amount: str = Form(""),
+    reason: str = Form(""),
     work_date: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "deduction-new", error, page=f"/deductions?period={period}", field=field)
+        return failed(list_page(request, user=user, storage=storage, settings=settings, period=period, category=None, department=None, status="active", q=None))
+
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     try:
+        amount = parse_amount(amount, "amount")
+        if not reason.strip():
+            raise employees_service.ValidationError("Give a reason the employee will see on the payslip.", field="reason")
         deductions_service.add_deduction(
             storage,
             employee_id=employee_id,
@@ -113,8 +124,8 @@ def add(
             actor=user.username,
         )
     except employees_service.ValidationError as exc:
-        return redirect(f"/deductions?period={period}", err=str(exc))
-    return redirect(f"/deductions?period={period}", ok=f"Deduction of ₹{numfmt.group(amount, 2)} added successfully.")
+        return refused(exc)
+    return redirect(f"/deductions?period={period}", ok=f"Deduction of ₹{numfmt.group(amount, 2)} added.")
 
 
 @router.post("/{deduction_id}/edit")

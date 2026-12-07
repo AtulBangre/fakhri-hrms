@@ -20,7 +20,7 @@
     return fetch(url, { method: "POST", credentials: "same-origin", headers: headers, body: JSON.stringify(body || {}) })
       .then(function (response) {
         return response.json().then(function (data) {
-          if (!response.ok) throw new Error(data.detail || "Please try again.");
+          if (!response.ok) throw new Error(data.detail || "Fingerprint sign-in did not finish. Try again or use your password.");
           return data;
         });
       });
@@ -29,7 +29,7 @@
   function friendly(error) {
     if (error && error.name === "NotAllowedError") return "Cancelled, or this device has no saved sign-in here.";
     if (error && error.name === "InvalidStateError") return "This device is already added.";
-    return (error && error.message) || "Please try again.";
+    return (error && error.message) || "Fingerprint sign-in did not finish. Try again or use your password.";
   }
 
   /* ------------------------------------------------------------ login page */

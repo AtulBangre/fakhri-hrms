@@ -134,16 +134,16 @@ def unstamp_attendance(storage: Storage, leave: dict[str, Any]) -> int:
 def _chargeable_days(storage: Storage, start: date, end: date, half_day: bool) -> float:
     if half_day:
         if start != end:
-            raise employees_service.ValidationError("A half day applies to a single date.")
+            raise employees_service.ValidationError("A half day applies to a single date.", field="half_day")
         kind = orgtime.day_kind(storage, start)
         if kind != "working":
             label = "a weekly off" if kind == orgtime.STATUS_WEEK_OFF else "a holiday"
-            raise employees_service.ValidationError(f"{orgtime.human_date(start)} is {label} — no leave is needed.")
+            raise employees_service.ValidationError(f"{orgtime.human_date(start)} is {label} — no leave is needed.", field="from_date")
         return 0.5
     chargeable = orgtime.working_days(storage, start, end)
     if chargeable == 0:
         raise employees_service.ValidationError(
-            "That range contains no working days (weekly offs / holidays only)."
+            "That range contains no working days (weekly offs / holidays only).", field="from_date"
         )
     return chargeable
 
@@ -173,16 +173,16 @@ def apply_leave(
     """
     employee = employees_service.require_employee(storage, employee_id)
     if not leave_type:
-        raise employees_service.ValidationError("Choose a leave type: paid, sick, casual or unpaid.")
+        raise employees_service.ValidationError("Choose a leave type: paid, sick, casual or unpaid.", field="leave_type")
     if leave_type not in orgtime.ALL_LEAVE_TYPES:
-        raise employees_service.ValidationError(f"Unknown leave type '{leave_type}'.")
+        raise employees_service.ValidationError(f"Unknown leave type '{leave_type}'.", field="leave_type")
     if status not in ("approved", "pending"):
         raise employees_service.ValidationError("Leave can only be created as approved or pending.")
 
     start = orgtime.parse_date(from_date)
     end = orgtime.parse_date(to_date or from_date)
     if end < start:
-        raise employees_service.ValidationError("Leave end date cannot be before the start date.")
+        raise employees_service.ValidationError("Leave end date cannot be before the start date.", field="to_date")
 
     charged = _chargeable_days(storage, start, end, half_day)
     days = float(days) if days is not None else charged

@@ -37,11 +37,11 @@ def create_loan(
     if not (math.isfinite(principal_amount) and math.isfinite(monthly_emi)):
         raise employees_service.ValidationError("Enter the amounts as plain numbers.")
     if principal_amount <= 0:
-        raise employees_service.ValidationError("Principal amount must be greater than zero.")
+        raise employees_service.ValidationError("Principal amount must be greater than zero.", field="principal_amount")
     if loan_type == "salary_advance":
         monthly_emi = principal_amount
     elif monthly_emi <= 0:
-        raise employees_service.ValidationError("Monthly EMI must be greater than zero.")
+        raise employees_service.ValidationError("Monthly EMI must be greater than zero.", field="monthly_emi")
     if monthly_emi > principal_amount:
         monthly_emi = principal_amount
 
@@ -84,11 +84,11 @@ def apply_loan(
     if not (math.isfinite(principal_amount) and math.isfinite(monthly_emi)):
         raise employees_service.ValidationError("Enter the amounts as plain numbers.")
     if principal_amount <= 0:
-        raise employees_service.ValidationError("Requested amount must be greater than zero.")
+        raise employees_service.ValidationError("Requested amount must be greater than zero.", field="principal_amount")
     if loan_type == "salary_advance":
         monthly_emi = principal_amount
     elif monthly_emi <= 0:
-        raise employees_service.ValidationError("Preferred monthly EMI must be greater than zero.")
+        raise employees_service.ValidationError("Preferred monthly EMI must be greater than zero.", field="monthly_emi")
     if monthly_emi > principal_amount:
         monthly_emi = principal_amount
 

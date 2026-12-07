@@ -27,6 +27,7 @@ from app.services import leave as leave_service
 from app.services import orgtime, payroll
 from tests.conftest import HR_PASSWORD, HR_USERNAME
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 # ------------------------------------------------------------------ migration
 OLD_SCHEMA = """
@@ -327,7 +328,7 @@ def test_employee_cannot_open_someone_elses_payslip(
 
     response = ess_client.get(f"/me/payslips/{other['id']}", follow_redirects=False)
     assert response.status_code == 303
-    assert response.headers["location"].startswith("/me/payslips?err=")
+    assert (response.headers["location"].startswith("/me/payslips") and "err" in flash_of(response))
 
     page = ess_client.get(f"/me/payslips/{other['id']}")
     assert "Salary slip" not in page.text
@@ -363,7 +364,7 @@ def test_portal_leave_request_is_pending_and_touches_no_attendance(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     leaves = leave_service.list_leave(storage, employee_id=ess_credentials["employee"]["id"])
     assert len(leaves) == 1
@@ -405,7 +406,7 @@ def test_hr_sees_the_pending_request_and_approves_it(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     leave = leave_service.list_leave(storage, employee_id=employee_id)[0]
     assert leave["status"] == "approved"
@@ -477,7 +478,7 @@ def test_employee_cannot_withdraw_someone_elses_request(
         f"/me/leave/{other_id}/cancel", data={"_csrf": token}, follow_redirects=False
     )
     assert response.status_code == 303
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert storage.query_one("SELECT status FROM leave_requests WHERE id = ?", (other_id,))["status"] == "approved"
 
 
@@ -492,7 +493,7 @@ def test_approved_leave_cannot_be_withdrawn_by_the_employee(ess_client: TestClie
     response = ess_client.post(
         f"/me/leave/{leave_id}/cancel", data={"_csrf": token}, follow_redirects=False
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert storage.query_one("SELECT status FROM leave_requests WHERE id = ?", (leave_id,))["status"] == "approved"
 
 
@@ -504,7 +505,9 @@ def test_ess_leave_over_a_week_off_is_refused(ess_client: TestClient, ess_creden
         data={"_csrf": token, "leave_type": "paid", "from_date": "2026-01-04", "to_date": "2026-01-04"},
         follow_redirects=False,
     )
-    assert "err=" in response.headers["location"]
+    assert response.status_code == 422
+    assert 'id="form-errors-leave-apply"' in response.text and "no working days" in response.text
+    assert '<a href="#from_date" data-field="from_date">' in response.text
 
 
 # ------------------------------------------------------------- HR side screens
@@ -550,7 +553,7 @@ def test_hr_portal_password_must_be_long_enough(hr_client: TestClient, storage, 
         data={"_csrf": token, "password": "short"},
         follow_redirects=False,
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert auth.get_user_for_employee(storage, staff[2]["id"]) is None
 
 

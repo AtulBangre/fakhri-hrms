@@ -4,20 +4,20 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>Loans &amp; Advances</h1>
+    <h1>Loans &amp; advances</h1>
     <div class="sub">Track your company loan ledgers, payroll EMI recoveries, or apply for financial assistance.</div>
   </div>
   <div class="page-actions">
-    <button class="btn btn-primary" type="button" onclick="document.getElementById('loan-apply-dialog').showModal()">
-      + Apply for Loan / Advance
+    <button class="btn btn-primary" type="button" data-open-dialog="loan-apply-dialog">
+      + Apply for loan / advance
     </button>
   </div>
 </div>
 
 <div class="grid grid-3 mb-3">
   <div class="stat">
-    <div class="label">Active Loan Balance</div>
-    <div class="value" style="color:var(--primary)">{{ (active_loan.remaining_balance if active_loan else 0) | money }}</div>
+    <div class="label">Active loan balance</div>
+    <div class="value c-primary">{{ (active_loan.remaining_balance if active_loan else 0) | money }}</div>
     <div class="foot">
       {% if active_loan %}
         {{ active_loan.principal_amount | money }} principal disbursed
@@ -27,7 +27,7 @@
     </div>
   </div>
   <div class="stat">
-    <div class="label">Monthly EMI Recovery</div>
+    <div class="label">Monthly EMI recovery</div>
     <div class="value">{{ (active_loan.monthly_emi if active_loan else 0) | money }}</div>
     <div class="foot">
       {% if active_loan %}
@@ -38,8 +38,8 @@
     </div>
   </div>
   <div class="stat">
-    <div class="label">Total Repaid So Far</div>
-    <div class="value" style="color:#16A34A">{{ (active_loan.total_repaid if active_loan else 0) | money }}</div>
+    <div class="label">Total repaid so far</div>
+    <div class="value c-ok">{{ (active_loan.total_repaid if active_loan else 0) | money }}</div>
     <div class="foot">
       {% if active_loan %}
         {{ active_loan.repaid_pct }}% of loan cleared
@@ -54,7 +54,7 @@
 <div class="card mb-3">
   <div class="card-head">
     <div>
-      <h2>Active Loan (#{{ active_loan.id }})</h2>
+      <h2>Active loan (#{{ active_loan.id }})</h2>
       <div class="small muted">{{ active_loan.type_label or 'Salary Advance' }} · Disbursed on {{ active_loan.disbursed_on | nice_date }}</div>
     </div>
     <span class="spacer"></span>
@@ -62,16 +62,16 @@
   </div>
   <div class="card-body">
     {% if active_loan.reason %}
-      <div class="mb-3" style="background:var(--subtle);padding:0.75rem 1rem;border-radius:var(--radius);font-size:0.88rem">
+      <div class="mb-3 bg-subtle py-md px-lg r-sm t-cap">
         <strong>Reason / Note:</strong> {{ active_loan.reason }}
       </div>
     {% endif %}
 
-    <div class="progress mb-3" style="height:8px;background:var(--border);border-radius:4px;overflow:hidden">
-      <div class="progress-fill" style="height:100%;background:var(--primary);border-radius:4px" data-pct="{{ active_loan.repaid_pct }}"></div>
+    <div class="progress mb-3 bg-rule r-sm ov-hidden h-dot">
+      <div class="progress-fill bg-primary r-sm h-full" data-pct="{{ active_loan.repaid_pct }}"></div>
     </div>
 
-    <div class="section-title mb-2" style="font-size:0.95rem;font-weight:700">Monthly EMI Repayment History</div>
+    <div class="section-title mb-2 t-body w-700">Monthly EMI Repayment History</div>
     {% if active_loan.repayments %}
       <div class="table-wrap">
         <table class="data stack">
@@ -79,8 +79,8 @@
             <tr>
               <th>Date</th>
               <th>Period</th>
-              <th>Reference / Note</th>
-              <th class="num">EMI Amount</th>
+              <th>Reference / note</th>
+              <th class="num">EMI amount</th>
             </tr>
           </thead>
           <tbody>
@@ -89,14 +89,14 @@
                 <td data-label="Date">{{ rep.repaid_at | nice_date }}</td>
                 <td data-label="Period"><strong>{{ rep.period or 'Payroll' }}</strong></td>
                 <td data-label="Note" class="muted">{{ rep.note or 'Monthly payroll EMI recovery' }}</td>
-                <td data-label="EMI Amount" class="num" style="font-weight:700;color:#16A34A">{{ rep.amount | money }}</td>
+                <td data-label="EMI amount" class="num w-700 c-ok">{{ rep.amount | money }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
     {% else %}
-      <div class="empty-state" style="padding:1.5rem">
+      <div class="empty-state p-2xl">
         No repayments recorded yet. The first EMI will be automatically recovered in the upcoming payroll run.
       </div>
     {% endif %}
@@ -106,7 +106,7 @@
 
 <div class="card flush">
   <div class="card-head">
-    <h2>All Applications &amp; Loans History</h2>
+    <h2>All applications &amp; loans history</h2>
   </div>
   <div class="table-wrap">
     <table class="data stack">
@@ -114,7 +114,7 @@
         <tr>
           <th>Loan ID</th>
           <th>Type</th>
-          <th>Requested / Disbursed</th>
+          <th>Requested / disbursed</th>
           <th class="num">Principal</th>
           <th class="num">Monthly EMI</th>
           <th class="num">Balance</th>
@@ -128,9 +128,9 @@
             <td data-label="Loan ID"><strong>#{{ l.id }}</strong></td>
             <td data-label="Type">{{ l.type_label }}</td>
             <td data-label="Date">{{ l.disbursed_on | nice_date }}</td>
-            <td data-label="Principal" class="num" style="font-weight:600">{{ l.principal_amount | money }}</td>
+            <td data-label="Principal" class="num w-600">{{ l.principal_amount | money }}</td>
             <td data-label="Monthly EMI" class="num">{{ l.monthly_emi | money }}</td>
-            <td data-label="Balance" class="num" style="font-weight:700">{{ l.remaining_balance | money }}</td>
+            <td data-label="Balance" class="num w-700">{{ l.remaining_balance | money }}</td>
             <td data-label="Status">
               {% if l.status == 'active' %}
                 <span class="chip chip-ok">Active</span>
@@ -154,43 +154,44 @@
   </div>
 </div>
 
-<dialog id="loan-apply-dialog" class="modal-dialog" style="max-width:500px;width:95%;border:none;border-radius:var(--radius-lg);padding:0;box-shadow:0 25px 35px -5px rgba(0,0,0,0.3);background:var(--card)">
-  <div class="card" style="margin:0;border:none">
-    <div class="card-head" style="background:var(--subtle);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem">
-      <h2 style="margin:0;font-size:1.1rem;font-weight:700">Apply for Loan / Advance</h2>
-      <button type="button" class="icon-btn" onclick="document.getElementById('loan-apply-dialog').close()" aria-label="Close">✕</button>
+<dialog id="loan-apply-dialog" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
+  <div class="card m-0 b-0">
+    <div class="card-head bg-subtle bb d-flex items-center justify-between py-lg px-xl">
+      <h2 class="m-0 t-h2 w-700">Apply for loan / advance</h2>
+      <button type="button" class="icon-btn" data-close-dialog="loan-apply-dialog" aria-label="Close">{{ icon('x') }}</button>
     </div>
-    <form method="post" action="/me/loans/apply" id="loan-apply-form" data-autosave="1" style="padding:1.25rem">
+    <form class="p-xl" method="post" action="/me/loans/apply" id="loan-apply-form" data-autosave="1">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {{ form_errors(request, 'loan-request') }}
       <div class="field mb-3">
-        <label for="l-type">Assistance Type</label>
-        <select id="l-type" name="loan_type" onchange="updateLoanTypeFields()">
+        <label for="l-type">Assistance type</label>
+        <select id="l-type" name="loan_type" data-onchange="updateLoanTypeFields">
           {% for val, lbl in loan_types.items() %}
             <option value="{{ val }}">{{ lbl }}</option>
           {% endfor %}
         </select>
       </div>
-      <div id="advance-recovery-note" class="alert alert-info mb-3" style="font-size:0.83rem;padding:0.6rem 0.85rem">
-        💡 <strong>Salary Advance</strong> is deducted in full from your next monthly salary (no monthly EMI instalments needed).
+      <div id="advance-recovery-note" class="alert alert-info mb-3 t-cap py-sm px-md">
+        {{ icon('info') }} <strong>Salary Advance</strong> is deducted in full from your next monthly salary (no monthly EMI instalments needed).
       </div>
       <div class="form-row cols-2 mb-3">
         <div class="field">
-          <label for="l-principal">Requested Amount (₹) *</label>
-          <input id="l-principal" name="principal_amount" type="number" step="any" min="100" required placeholder="e.g. 10000" oninput="syncSalaryAdvanceEmi()">
+          <label for="l-principal">Requested amount (₹) *</label>
+          <input id="l-principal" name="principal_amount" type="number" step="any" min="100" required placeholder="e.g. 10000" data-oninput="syncSalaryAdvanceEmi">
         </div>
-        <div class="field" id="wrap-l-emi" style="display:none">
-          <label for="l-emi">Preferred Monthly EMI (₹) *</label>
+        <div class="field" id="wrap-l-emi" style="display: none">
+          <label for="l-emi">Preferred monthly EMI (₹) *</label>
           <input id="l-emi" name="monthly_emi" type="number" step="any" min="100" placeholder="e.g. 5000">
           <div class="hint">Will be deducted monthly from payroll</div>
         </div>
       </div>
       <div class="field mb-3">
-        <label for="l-reason">Purpose / Reason</label>
-        <textarea id="l-reason" name="reason" rows="3" placeholder="Medical expenses, urgent travel, education fee..."></textarea>
+        <label for="l-reason">Purpose / reason</label>
+        <textarea id="l-reason" name="reason" rows="3" placeholder="Medical expenses, urgent travel, education fee…"></textarea>
       </div>
-      <div style="display:flex;gap:0.75rem;justify-content:flex-end">
-        <button class="btn" type="button" onclick="document.getElementById('loan-apply-dialog').close()">Cancel</button>
-        <button class="btn btn-primary" type="submit">Submit Application</button>
+      <div class="d-flex gap-md justify-end">
+        <button class="btn" type="button" data-close-dialog="loan-apply-dialog">Cancel</button>
+        <button class="btn btn-primary" type="submit">Submit application</button>
       </div>
     </form>
   </div>

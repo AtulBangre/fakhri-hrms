@@ -2,7 +2,7 @@
    `doc` comes from app/pdf.py (payslip_document / fnf_document) — the very same dict the PDF
    is drawn from, so on-screen, printed and downloaded copies match line for line. #}
 <div class="doc-wrap">
-  <article class="doc" style="--doc-brand: {{ doc.brand }}" aria-label="{{ doc.title }}">
+  <article class="doc" aria-label="{{ doc.title }}" style="--doc-brand: {{ doc.brand }}">
     <header class="doc-bar">
       <div class="doc-bar-row">
         {% if doc.show_logo and doc.logo_url %}

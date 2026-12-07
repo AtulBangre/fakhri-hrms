@@ -713,7 +713,10 @@ def test_payroll_adjustment_individual_notes(client: TestClient, hr_client: Test
 
     # Verify dialog structure in page HTML
     page_resp = hr_client.get(f"/payroll?period={period}")
-    assert f'id="adj-modal-{slip["id"]}"' in page_resp.text
+    # ui-ux.md P6: one shared dialog; each row's Adjust button carries its own slip
+    assert page_resp.text.count('<dialog class="modal-dialog modal-lg" id="adj-dialog"') == 1
+    import re as _re
+    assert _re.search(r"data-adjust='\{[^']*\"id\": %d," % slip["id"], page_resp.text)
     assert "Quarterly KPI Excellence Bonus" in page_resp.text
     assert "Salary Advance EM1 recovery" in page_resp.text
 

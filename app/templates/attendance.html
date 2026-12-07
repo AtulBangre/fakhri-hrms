@@ -2,7 +2,8 @@
 {% block title %}Attendance · {{ day_label }} · {{ org_name }} HRMS{% endblock %}
 
 {% macro row_actions(row) -%}
-  {% if kind == 'working' and row.effective_status not in ('present', 'week_off', 'holiday') %}
+  {# A day that has not come yet cannot be marked present (only planned leave, via Leave). #}
+  {% if kind == 'working' and not is_future and row.effective_status not in ('present', 'week_off', 'holiday') %}
     <form method="post" action="/attendance/mark">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="employee_id" value="{{ row.employee_id }}">
@@ -33,11 +34,11 @@
     <h1>Daily board</h1>
     <div class="sub">{{ day_label }}
       {% if kind == 'holiday' %}· Holiday{% elif kind == 'week_off' %}· Weekly off{% endif %}
-      · 🏢 {{ counts.office_present }} Office · 🏠 {{ counts.wfh_present }}/{{ counts.total_wfh }} WFH · {{ counts.absent }} absent · {{ counts.pending }} not marked</div>
+      · {{ icon('building') }} {{ counts.office_present }} Office · {{ icon('home') }} {{ counts.wfh_present }}/{{ counts.total_wfh }} WFH · {{ counts.absent }} absent · {{ counts.pending }} not marked</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/attendance?day={{ previous_day }}">← Previous</a>
-    <a class="btn" href="/attendance?day={{ next_day }}">Next →</a>
+    <a class="btn" href="/attendance?day={{ previous_day }}">{{ icon('chevron-left') }} Previous</a>
+    <a class="btn" href="/attendance?day={{ next_day }}">Next {{ icon('chevron-right') }}</a>
     <a class="btn btn-primary" href="/attendance/register">Monthly register</a>
   </div>
 </div>
@@ -50,17 +51,17 @@
         <input id="day" name="day" type="date" value="{{ day_iso }}">
       </div>
       <div class="field">
-        <label for="work_mode">Work Mode</label>
+        <label for="work_mode">Work mode</label>
         <select id="work_mode" name="work_mode">
-          <option value="">All Work Modes</option>
-          <option value="office" {{ 'selected' if filters.work_mode == 'office' }}>🏢 Office / On-Site</option>
-          <option value="remote" {{ 'selected' if filters.work_mode in ('remote', 'wfh') }}>🏠 Work From Home (WFH)</option>
+          <option value="">All work modes</option>
+          <option value="office" {{ 'selected' if filters.work_mode == 'office' }}>Office / on-site</option>
+          <option value="remote" {{ 'selected' if filters.work_mode in ('remote', 'wfh') }}>Work from home (WFH)</option>
         </select>
       </div>
       <div class="field">
         <label for="department">Department</label>
         <select id="department" name="department">
-          <option value="">All Departments</option>
+          <option value="">All departments</option>
           {% for dept in departments %}
             <option value="{{ dept }}" {{ 'selected' if filters.department == dept }}>{{ dept }}</option>
           {% endfor %}
@@ -69,13 +70,13 @@
       <div class="field">
         <label for="status_filter">Status</label>
         <select id="status_filter" name="status_filter">
-          <option value="">All Statuses</option>
+          <option value="">All statuses</option>
           <option value="present" {{ 'selected' if filters.status_filter == 'present' }}>Present</option>
-          <option value="half_day" {{ 'selected' if filters.status_filter == 'half_day' }}>Half Day</option>
+          <option value="half_day" {{ 'selected' if filters.status_filter == 'half_day' }}>Half day</option>
           <option value="leave" {{ 'selected' if filters.status_filter == 'leave' }}>Leave</option>
           <option value="absent" {{ 'selected' if filters.status_filter == 'absent' }}>Absent</option>
-          <option value="pending" {{ 'selected' if filters.status_filter == 'pending' }}>Unmarked / Pending</option>
-          <option value="late" {{ 'selected' if filters.status_filter == 'late' }}>Late Only</option>
+          <option value="pending" {{ 'selected' if filters.status_filter == 'pending' }}>Unmarked / pending</option>
+          <option value="late" {{ 'selected' if filters.status_filter == 'late' }}>Late only</option>
         </select>
       </div>
       <div class="field">
@@ -97,18 +98,18 @@
   <div class="stat {{ 'danger' if counts.absent else '' }}"><div class="label">Absent</div><div class="value">{{ counts.absent }}</div><div class="foot">{{ counts.pending }} still unmarked</div></div>
 </div>
 
-<div class="card mb-3" style="padding:0.75rem 1rem;background:var(--card-bg, #fff);">
-  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;">
-    <div style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap;font-size:0.875rem;">
-      <span style="font-weight:600;color:var(--text-muted, #666);">Hybrid Punch Breakdown:</span>
-      <span class="chip chip-ok" style="font-size:0.8rem;padding:0.25rem 0.65rem;">
-        🏢 Office / On-Site: <strong>{{ counts.office_present }}</strong>
+<div class="card mb-3 py-md px-lg bg-paper">
+  <div class="d-flex wrap items-center justify-between gap-md">
+    <div class="d-flex items-center gap-lg wrap t-cap">
+      <span class="w-600 muted">Hybrid Punch Breakdown:</span>
+      <span class="chip chip-ok t-cap py-xs px-sm">
+        {{ icon('building') }} Office / On-Site: <strong>{{ counts.office_present }}</strong>
       </span>
-      <span class="chip chip-ok" style="font-size:0.8rem;padding:0.25rem 0.65rem;background:#eef2ff;color:#4338ca;border-color:#c7d2fe;">
-        🏠 Work From Home (WFH): <strong>{{ counts.wfh_present }} / {{ counts.total_wfh }} active</strong>
+      <span class="chip chip-ok t-cap py-xs px-sm bg-info-soft c-info bc-info-soft">
+        {{ icon('home') }} Work From Home (WFH): <strong>{{ counts.wfh_present }} / {{ counts.total_wfh }} active</strong>
       </span>
-      <span class="chip chip-warn" style="font-size:0.8rem;padding:0.25rem 0.65rem;">
-        ⏰ Late Arrivals: <strong>{{ counts.late }}</strong>
+      <span class="chip chip-warn t-cap py-xs px-sm">
+        {{ icon('clock-edit') }} Late Arrivals: <strong>{{ counts.late }}</strong>
       </span>
     </div>
     <div class="small muted">{{ rows | length }} employees shown</div>
@@ -160,8 +161,8 @@
         </div>
         <div class="field"><label for="note">Note</label><input id="note" name="note" type="text" placeholder="e.g. forgot to scan at the gate"></div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:0.75rem;">
-        <label class="checkline small"><input type="checkbox" name="early_leave" value="1"> <strong>Approved Early Leave / Short Leave</strong> (Full day Present, no fine, no leave deduction)</label>
+      <div class="d-flex col gap-sm mb-md">
+        <label class="checkline small"><input type="checkbox" name="early_leave" value="1"> <strong>Approved early leave / short leave</strong> (Full day present, no fine, no leave deduction)</label>
         <label class="checkline small"><input type="checkbox" name="allow_negative" value="1"> Allow leave beyond the employee's balance</label>
         <label class="checkline small"><input type="checkbox" name="release_leave" value="1"> If this day is on approved leave, give it back to the balance</label>
       </div>
@@ -181,7 +182,7 @@
       </thead>
       <tbody>
       {% for row in rows %}
-        <tr>
+        <tr id="emp-{{ row.employee_id }}" data-anchor-row>
           <td data-label="Employee" class="m-fill">
             <div class="person">
               {% if row.photo_filename %}
@@ -191,7 +192,7 @@
               {% endif %}
               <div class="who">
                 <a href="/employees/{{ row.employee_id }}"><strong>{{ row.name }}</strong></a>
-                <span class="sub">{{ row.code }}{% if row.department %} · {{ row.department }}{% endif %}{% if row.remote_work_enabled %}<span class="chip chip-ok" style="font-size:0.68rem;padding:0.12rem 0.45rem;margin-left:0.35rem;background:#eef2ff;color:#4338ca;border-color:#c7d2fe;font-weight:600;">🏠 WFH</span>{% endif %}</span>
+                <span class="sub">{{ row.code }}{% if row.department %} · {{ row.department }}{% endif %}{% if row.remote_work_enabled %}<span class="chip chip-ok t-cap py-2xs px-sm ml-xs bg-info-soft c-info bc-info-soft w-600">{{ icon('home') }} WFH</span>{% endif %}</span>
               </div>
             </div>
           </td>
@@ -203,7 +204,7 @@
             <div class="punch">
               <span>{{ row.check_in_label }}</span>
               {% if row.punch_in_photo %}
-                <a class="m-hide" href="/attendance/photos/{{ row.punch_in_photo }}" target="_blank" title="View punch-in photo">
+                <a class="m-hide" href="/attendance/photos/{{ row.punch_in_photo }}" target="_blank" title="View punch-in photo" aria-label="View punch-in photo">
                   <img src="/attendance/photos/{{ row.punch_in_photo }}" alt="In snapshot">
                 </a>
               {% endif %}
@@ -214,7 +215,7 @@
             <div class="punch">
               <span>{{ row.check_out_label }}</span>
               {% if row.punch_out_photo %}
-                <a class="m-hide" href="/attendance/photos/{{ row.punch_out_photo }}" target="_blank" title="View punch-out photo">
+                <a class="m-hide" href="/attendance/photos/{{ row.punch_out_photo }}" target="_blank" title="View punch-out photo" aria-label="View punch-out photo">
                   <img src="/attendance/photos/{{ row.punch_out_photo }}" alt="Out snapshot">
                 </a>
               {% endif %}
@@ -224,7 +225,7 @@
           <td data-label="Late" class="m-hide">{% if row.late_minutes %}<span class="chip chip-warn">{{ row.late_minutes }}m{% if row.late_fine %} · ₹{{ row.late_fine | plain }}{% endif %}</span>{% else %}—{% endif %}</td>
           <td data-label="Source" class="m-hide">
             {% if row.is_remote_punch %}
-              <span class="chip chip-ok" style="font-size:0.75rem;background:#eef2ff;color:#4338ca;border-color:#c7d2fe;font-weight:600;">🏠 Remote (Self)</span>
+              <span class="chip chip-ok t-cap bg-info-soft c-info bc-info-soft w-600">{{ icon('home') }} Remote (Self)</span>
             {% elif row.source_label %}
               <span class="chip chip-muted">{{ row.source_label }}</span>
             {% else %}
@@ -242,11 +243,11 @@
             <div class="m-detail-grid">
               <div><span class="k">Worked</span>{{ row.worked_label }}</div>
               <div><span class="k">Late</span>{% if row.late_minutes %}{{ row.late_minutes }}m{% if row.late_fine %} · ₹{{ row.late_fine | plain }}{% endif %}{% else %}—{% endif %}</div>
-              <div class="wide"><span class="k">Source</span>{% if row.is_remote_punch %}🏠 Remote (Self){% else %}{{ row.source_label or '—' }}{% endif %}{% if row.user_note %} · {{ row.user_note }}{% endif %}</div>
+              <div class="wide"><span class="k">Source</span>{% if row.is_remote_punch %}{{ icon('home') }} Remote (Self){% else %}{{ row.source_label or '—' }}{% endif %}{% if row.user_note %} · {{ row.user_note }}{% endif %}</div>
               {% if row.punch_in_photo or row.punch_out_photo %}
                 <div class="wide"><span class="k">Photos</span>
                   {% if row.punch_in_photo %}<a href="/attendance/photos/{{ row.punch_in_photo }}" target="_blank">In photo</a>{% endif %}
-                  {% if row.punch_out_photo %}<a href="/attendance/photos/{{ row.punch_out_photo }}" target="_blank" style="margin-left:.6rem">Out photo</a>{% endif %}
+                  {% if row.punch_out_photo %}<a class="ml-sm" href="/attendance/photos/{{ row.punch_out_photo }}" target="_blank">Out photo</a>{% endif %}
                 </div>
               {% endif %}
             </div>

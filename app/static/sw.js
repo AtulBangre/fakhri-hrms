@@ -14,7 +14,7 @@
  * A stale attendance screen is worse than an error, so nothing carrying data is
  * ever served from cache.
  */
-const CACHE = "fakhri-hrms-v5";
+const CACHE = "fakhri-hrms-v6";
 const SHELL = [
   "/static/css/app.css",
   "/static/js/app.js",

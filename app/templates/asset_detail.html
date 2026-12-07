@@ -7,7 +7,7 @@
     <h1 class="mono">{{ asset.tag }}</h1>
     <div class="sub">{{ asset.name }} · {{ asset.category_label }}{% if asset.serial %} · {{ asset.serial }}{% endif %}</div>
   </div>
-  <div class="page-actions"><a class="btn" href="/assets">← All assets</a></div>
+  <div class="page-actions"><a class="btn" href="{{ back_to(request, '/assets') }}">{{ icon('chevron-left') }} All assets</a></div>
 </div>
 
 <div class="grid grid-sidebar">
@@ -27,7 +27,7 @@
             <td data-label="By" class="small muted">{{ row.assigned_by or '—' }}</td>
           </tr>
         {% else %}
-          <tr><td colspan="5" class="empty-state">Never assigned.</td></tr>
+          <tr><td colspan="5" class="empty-state">Who has held this item, and when, appears here. It has never been assigned.</td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -55,6 +55,7 @@
         {% if asset.holder %}
           <form method="post" action="/assets/{{ asset.id }}/return">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
             <div class="field"><label for="cn">Condition on return</label>
               <input id="cn" name="condition_note" type="text" placeholder="screen scratch, charger missing…"></div>
             <button class="btn btn-primary btn-block" type="submit">Mark returned</button>
@@ -62,6 +63,7 @@
         {% else %}
           <form method="post" action="/assets/{{ asset.id }}/assign">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
             <div class="field"><label for="emp">Assign to</label>
               <select id="emp" name="employee_id" required>
                 {% for person in employees %}<option value="{{ person.id }}">{{ person.name }} ({{ person.code }})</option>{% endfor %}

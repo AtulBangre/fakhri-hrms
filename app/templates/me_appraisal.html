@@ -22,9 +22,9 @@
     </div>
 
     {% if item.status == 'completed' %}
-      <div class="card-body" style="display:flex;gap:1.5rem;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border)">
+      <div class="card-body d-flex gap-2xl items-center wrap bb">
         <div><div class="small muted">Final rating</div><div class="rating-big">{{ item.final_rating }}</div><div class="small">{{ rating_label(item.final_rating) }}</div></div>
-        {% if item.manager_comment %}<div style="flex:1;min-width:220px" class="small"><div class="muted">Feedback</div>{{ item.manager_comment }}</div>{% endif %}
+        {% if item.manager_comment %}<div class="small flex-1 minw-md"><div class="muted">Feedback</div>{{ item.manager_comment }}</div>{% endif %}
       </div>
     {% endif %}
 
@@ -52,7 +52,7 @@
           </tbody>
         </table>
       </div>
-      <div class="card-body" style="border-top:1px solid var(--border)">
+      <div class="card-body bt">
         <div class="field"><label>Summary of your year</label>
           <textarea name="comment" rows="3" {{ 'readonly' if not editable }} placeholder="Key achievements, challenges, what you want to learn next">{{ item.self_comment or '' }}</textarea></div>
         {% if editable %}

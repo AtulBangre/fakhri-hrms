@@ -19,6 +19,7 @@ from app.services import employees as employees_service
 from app.services import leave as leave_service
 from tests.conftest import HR_PASSWORD, HR_USERNAME, KIOSK_PASSWORD, KIOSK_USERNAME, FakeFaceService
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 
 
@@ -222,7 +223,7 @@ def test_face_enrolment_stores_a_template(hr_client: TestClient, storage, staff,
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     employee = employees_service.get_employee(storage, staff[0]["id"])
     # templates are keyed by the stable row id, not the editable code (EMP-01)
@@ -238,7 +239,7 @@ def test_face_enrolment_handles_empty_upload(hr_client: TestClient, staff, fake_
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
 
 def test_face_enrolment_reports_service_outage(hr_client: TestClient, staff):
@@ -257,7 +258,7 @@ def test_face_enrolment_reports_service_outage(hr_client: TestClient, staff):
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "offline" in response.headers["location"].lower()
+    assert "offline" in flash_of(response).get("err", "").lower()
 
 
 def test_salary_update_is_recorded_in_history(hr_client: TestClient, storage, staff):
@@ -338,7 +339,7 @@ def test_360_employee_profile_and_documents(hr_client: TestClient, storage, staf
     assert "Overview &amp; Bio" in html or "Overview" in html
     assert "Attendance" in html
     assert "Leave &amp; Balance" in html or "Leave" in html
-    assert "Salary &amp; Deductions" in html
+    assert "Salary &amp; deductions" in html
     assert "Documents &amp; KYC" in html
 
     # Verify statutory and bank details appear on profile
@@ -479,7 +480,7 @@ def test_apply_and_cancel_leave_from_the_ui(hr_client: TestClient, storage, staf
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     row = attendance_service.get_row(storage, staff[0]["id"], target_date)
     assert row["status"] == "leave"
@@ -489,7 +490,7 @@ def test_apply_and_cancel_leave_from_the_ui(hr_client: TestClient, storage, staf
         f"/leave/{leave_id}/cancel", data={"_csrf": token, "period": period}, follow_redirects=False
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
     assert attendance_service.get_row(storage, staff[0]["id"], target_date) is None
 
 
@@ -512,14 +513,14 @@ def test_cancel_past_approved_leave_is_rejected(hr_client: TestClient, storage, 
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
 
     leave_id = leave_service.list_leave(storage)[0]["id"]
     response = hr_client.post(
         f"/leave/{leave_id}/cancel", data={"_csrf": token, "period": "2026-01"}, follow_redirects=False
     )
     assert response.status_code == 303
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert attendance_service.get_row(storage, staff[0]["id"], date(2026, 1, 5))["status"] == "leave"
 
 
@@ -559,7 +560,7 @@ def test_leave_over_a_week_off_is_rejected_with_a_message(hr_client: TestClient,
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
 
 # ------------------------------------------------------------------- payroll
@@ -610,7 +611,7 @@ def test_generate_finalise_and_pay_a_run(hr_client: TestClient, storage, staff):
         data={"_csrf": token, "bonus": "100", "period": "2026-01"},
         follow_redirects=False,
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
 
 def test_payslip_page_is_printable(hr_client: TestClient, storage, staff):
@@ -854,11 +855,11 @@ def test_hr_can_use_the_kiosk_too(client: TestClient, storage, staff, fake_face,
 
 # ------------------------------------------------------------------ settings
 def test_settings_page_shows_face_health(hr_client: TestClient, fake_face, storage):
-    page = hr_client.get("/settings")
+    page = hr_client.get("/settings/kiosk")
     assert page.status_code == 200
     assert "Face service" in page.text
     assert "connected" in page.text
-    assert "Shift start" in page.text
+    assert "Shift start" in hr_client.get("/settings/attendance").text
 
 
 def test_update_a_setting(hr_client: TestClient, storage):
@@ -875,7 +876,7 @@ def test_unknown_setting_is_rejected(hr_client: TestClient):
     response = hr_client.post(
         "/settings/value", data={"_csrf": token, "key": "not_a_setting", "value": "x"}, follow_redirects=False
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
 
 def test_create_and_disable_a_kiosk_login(hr_client: TestClient, storage):
@@ -903,7 +904,7 @@ def test_create_and_disable_a_kiosk_login(hr_client: TestClient, storage):
         data={"_csrf": token, "username": "short", "password": "123", "role": "kiosk"},
         follow_redirects=False,
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
     # duplicate is refused
     response = hr_client.post(
@@ -911,7 +912,7 @@ def test_create_and_disable_a_kiosk_login(hr_client: TestClient, storage):
         data={"_csrf": token, "username": "gate2", "password": "backgate123", "role": "kiosk"},
         follow_redirects=False,
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
 
 def test_password_reset_through_settings(hr_client: TestClient, storage):
@@ -944,7 +945,7 @@ def test_add_and_remove_a_holiday(hr_client: TestClient, storage):
         data={"_csrf": token, "day": "2026-01-26", "name": "Again", "return_to": "/attendance"},
         follow_redirects=False,
     )
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
 
     response = hr_client.post(
         "/attendance/holidays/delete",
@@ -965,9 +966,13 @@ def test_audit_log_records_actions(hr_client: TestClient, storage):
 
 # ------------------------------------------------------- asset delivery / cache
 def test_html_is_never_cached(client: TestClient):
-    """A cached shell would pair new markup with old CSS — the exact bug we hit."""
+    """A cached shell would pair new markup with old CSS — the exact bug we hit.
+
+    ``private, no-cache`` makes the browser check with the server before every reuse
+    (only Back/Forward restore the page as it was left); it is never served stale.
+    """
     response = client.get("/login")
-    assert response.headers.get("cache-control") == "no-store"
+    assert response.headers.get("cache-control") == "private, no-cache"
     kiosk = client.get("/kiosk", follow_redirects=False)
     if kiosk.status_code == 200:
         assert kiosk.headers.get("cache-control") == "no-store"
@@ -1002,7 +1007,7 @@ def test_service_worker_is_network_first_for_assets(client: TestClient):
     assert worker.status_code == 200
     text = worker.text
     # a bumped cache name is what purges the stale copy on existing devices
-    assert 'const CACHE = "fakhri-hrms-v5"' in text
+    assert 'const CACHE = "fakhri-hrms-v6"' in text
     assert "network first, cache as the offline fallback" in text
     # and it must not go back to serving assets from cache first
     assert "caches.match(request).then((cached) => {\n        if (cached) return cached;" not in text

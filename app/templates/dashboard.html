@@ -1,221 +1,93 @@
 {% extends "base.html" %}
+{% from "_marks.html" import team_strip %}
 {% block title %}Dashboard · {{ org_name }} HRMS{% endblock %}
 
 {% block content %}
+{# ui-ux.md 9.1: what needs you, then today, then payroll, then everything else. Phones keep this order. #}
 <div class="page-head">
   <div class="titles">
-    <h1>Good day, {{ user.display_name.split(' ')[0] }}</h1>
-    <div class="sub">{{ board.day_label }}
-      {% if board.kind == 'holiday' %}· Holiday{% elif board.kind == 'week_off' %}· Weekly off{% endif %}
-      · {{ payroll_overview.label }} payroll: {{ payroll_overview.run.status if payroll_overview.run else 'not generated' }}
-    </div>
-    <div class="sub mt-1">
-      <span title="Face recognition service"><span class="live-dot {{ 'on' if face_ok else 'off' }}"></span> Face service {{ 'online' if face_ok else 'offline' }}</span>
-      {% for k in kiosks %}
-        · <span title="Last check-in {{ k.seen_at[:19].replace('T', ' ') }} UTC"><span class="live-dot {{ 'on' if k.online else 'off' }}"></span>{{ k.device }}
-          {{ 'online' if k.online else ('offline · last seen ' ~ ((k.age_seconds // 60) ~ ' min' if k.age_seconds < 3600 else (k.age_seconds // 3600) ~ ' h') ~ ' ago') }}</span>
-      {% else %}
-        · <span class="muted">no gate kiosk has signed in yet</span>
-      {% endfor %}
-    </div>
+    <h1>{{ greeting }}, {{ user.display_name.split(' ')[0] }}</h1>
+    <div class="sub">{{ today_label }}{% if board.kind == 'holiday' %} · holiday{% elif board.kind == 'week_off' %} · weekly off{% endif %}</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/attendance">Daily board</a>
-    <a class="btn" href="/leave">Approve leaves</a>
-    <a class="btn" href="/attendance/regularizations">Regularize</a>
-    <a class="btn" href="/payroll">Run payroll</a>
-    <a class="btn" href="/kiosk">Open scanner</a>
+    <a class="btn" href="/kiosk">{{ icon('scan') }} Open scanner</a>
     <a class="btn btn-primary" href="/employees/new">Add employee</a>
   </div>
 </div>
 
 {% if hr_email_missing %}
   <div class="alert alert-warn">{{ icon('mail') }}<div>No HR login has an email address, so leave, correction, profile and
-    resignation alerts are not being sent. Add one under <a href="/settings">Settings → Logins → Manage</a>.</div></div>
+    resignation alerts are not being sent. Add one under <a href="/settings/logins">Settings › Logins</a>.</div></div>
 {% endif %}
-
-<div class="grid {{ 'grid-2' if celebrations else '' }} mb-3" style="align-items:stretch;gap:1rem;">
-  {% if celebrations %}
-    <div class="card flush mb-0 celebrate-card" style="display:flex;flex-direction:column;">
-      <div class="card-head" style="padding:0.75rem 1.15rem;">
-        <h2 style="display:flex;align-items:center;gap:.4rem;font-size:1.05rem;">{{ icon('gift') }} Coming up</h2>
-        <span class="spacer"></span>
-        <a href="/celebrations" class="small muted" style="text-decoration:underline">View all celebrations →</a>
-      </div>
-      <div class="list" style="flex-grow:1;">
-        {% for item in celebrations %}
-          <a class="list-row celebrate-row {{ 'is-today' if item.in_days == 0 }}" href="/employees/{{ item.employee.id }}" style="padding:0.65rem 1.15rem;">
-            {% if item.employee.photo_filename %}
-              <img class="avatar" src="/employees/{{ item.employee.id }}/avatar" alt="" style="object-fit:cover;width:38px;height:38px;">
-            {% else %}
-              <span class="avatar" style="width:38px;height:38px;font-size:0.95rem;">{{ item.employee.name | initials }}</span>
-            {% endif %}
-            <span class="grow">
-              <strong>{{ item.employee.name }}</strong>
-              <span style="font-size:0.8rem;">{{ item.label }}{% if item.kind == 'work' %} · {{ item.years }} year{{ '' if item.years == 1 else 's' }}{% endif %} · {{ item.date.strftime('%d %b') }}</span>
-            </span>
-            <span class="chip {{ 'chip-primary' if item.in_days == 0 else ('chip-warn' if item.in_days == 1 else 'chip-info') }}" style="font-size:0.75rem;padding:2px 8px;">{{ item.when_label }}</span>
-          </a>
-        {% endfor %}
-      </div>
-    </div>
-  {% endif %}
-
-  <!-- Compact Employee of the Month Card (Leader Spotlight) -->
-  <div class="card mb-0" id="recognitionCard" style="border-top:3.5px solid #d97706;display:flex;flex-direction:column;justify-content:space-between;">
-    <div class="card-head" style="padding:0.75rem 1.15rem;display:flex;align-items:center;flex-wrap:wrap;gap:0.4rem;">
-      <div style="display:flex;align-items:center;gap:0.4rem;">
-        <span style="font-size:1.25rem;line-height:1;">🏆</span>
-        <h2 style="margin:0;font-size:1.05rem;display:flex;align-items:center;gap:0.4rem;">
-          <span id="recogCardTitle">{{ 'Employee of the Month' if not recognition.is_live else 'Live Contenders' }}</span>
-          <span id="recogStatusChip" class="chip {{ 'chip-info' if recognition.is_live else 'chip-success' }}" style="font-size:0.7rem;padding:1px 6px;">
-            {{ 'Live' if recognition.is_live else 'Final' }}
-          </span>
-        </h2>
-      </div>
-      <span class="spacer"></span>
-      <!-- Month Switcher -->
-      <div style="display:flex;align-items:center;gap:0.25rem;">
-        <button type="button" class="btn btn-sm btn-outline" id="recogPrevBtn" onclick="shiftRecognitionMonth(-1)" title="Previous month" style="padding:0.15rem 0.45rem;font-size:0.75rem;">
-          ◀
-        </button>
-        <select id="recogPeriodSelect" class="form-select form-select-sm" style="font-weight:600;padding:0.2rem 0.5rem;border-radius:6px;font-size:0.8rem;" onchange="loadRecognitionPeriod(this.value)">
-          {% for p in recognition.available_periods %}
-            <option value="{{ p.period }}" {{ 'selected' if p.period == recognition.period }}>{{ p.label }}</option>
-          {% endfor %}
-        </select>
-        <button type="button" class="btn btn-sm btn-outline" id="recogNextBtn" onclick="shiftRecognitionMonth(1)" title="Next month" style="padding:0.15rem 0.45rem;font-size:0.75rem;">
-          ▶
-        </button>
-      </div>
-    </div>
-
-    <div class="card-body" id="recogCardBody" style="padding:0.85rem 1.15rem;flex-grow:1;display:flex;flex-direction:column;justify-content:center;">
-      {% if recognition.top3 %}
-        {% set leader = recognition.top3[0] %}
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
-          <div style="display:flex;align-items:center;gap:0.75rem;min-width:0;overflow:hidden;">
-            {% if leader.employee.photo_filename %}
-              <img class="avatar" src="/employees/{{ leader.employee.id }}/avatar" alt="" style="width:46px;height:46px;border-radius:50%;object-fit:cover;border:2.5px solid #f59e0b;flex-shrink:0;">
-            {% else %}
-              <span class="avatar" style="width:46px;height:46px;font-size:1.1rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:2.5px solid #f59e0b;background:var(--bg-hover);flex-shrink:0;">{{ leader.employee.name | initials }}</span>
-            {% endif %}
-            <div style="min-width:0;overflow:hidden;">
-              <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
-                <a href="/employees/{{ leader.employee.id }}" style="font-size:1.02rem;font-weight:700;color:inherit;text-decoration:none;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;">
-                  {{ leader.employee.name }}
-                </a>
-                <span class="chip" style="font-size:0.7rem;font-weight:700;padding:1px 6px;color:#b45309;background:rgba(251,191,36,0.25);">
-                  👑 #1 Leader
-                </span>
-              </div>
-              <div class="small muted" style="white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:0.8rem;">
-                {{ leader.employee.code }} · {{ leader.employee.designation }} · {{ leader.employee.department }}
-              </div>
-              <div class="small" style="margin-top:2px;color:var(--text);font-weight:500;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:0.78rem;">
-                ✓ {{ leader.reasons[0] if leader.reasons else 'Top attendance & punctuality record' }}
-              </div>
-            </div>
-          </div>
-
-          <div style="text-align:right;flex-shrink:0;">
-            <div style="font-size:0.95rem;font-weight:800;color:#92400e;background:#fef3c7;padding:3px 9px;border-radius:999px;border:1px solid #fde68a;display:inline-flex;align-items:center;gap:3px;box-shadow:0 1px 2px rgba(0,0,0,0.05);" title="Composite HRMS Performance Score">
-              <span>⭐ {{ leader.score }}</span><span style="font-size:0.72rem;font-weight:600;color:#b45309;">/100</span>
-            </div>
-            <div style="margin-top:5px;">
-              <button type="button" class="btn btn-sm btn-primary" style="font-size:0.75rem;padding:3px 9px;" onclick="openTop3Modal()">
-                View Top 3 🏆
-              </button>
-            </div>
-          </div>
-        </div>
-      {% else %}
-        <div class="small muted text-center" style="padding:1rem 0;">No attendance records for this month yet.</div>
-      {% endif %}
-    </div>
-  </div>
-</div>
 
 {% include "_announcements.html" %}
 
-<div class="grid grid-4 mb-3">
-  <div class="stat accent">
-    <div class="label">Present today</div>
-    <div class="value">{{ board.counts.present }}<span class="small" style="opacity:.75">/{{ board.counts.total }}</span></div>
-    <div class="foot">{{ board.counts.attendance_percent }}% attendance · {{ board.counts.late }} late</div>
-  </div>
-  <div class="stat {{ 'danger' if board.counts.absent else 'ok' }}">
-    <div class="label">Absent</div>
-    <div class="value">{{ board.counts.absent }}</div>
-    <div class="foot">{{ board.counts.not_marked }} not marked yet</div>
-  </div>
-  <div class="stat">
-    <div class="label">On leave</div>
-    <div class="value">{{ board.counts.leave }}</div>
-    <div class="foot">{{ board.counts.half_day }} half day</div>
-  </div>
-  <div class="stat">
-    <div class="label">Monthly payroll</div>
-    <div class="value">{{ payroll_overview.estimated_cost | money }}</div>
-    <div class="foot">
-      {% if payroll_overview.run %}
-        {{ payroll_overview.slips }} payslips · net {{ payroll_overview.run.total_net | money }}
-      {% else %}not generated for {{ payroll_overview.label }}{% endif %}
-    </div>
-  </div>
-</div>
+<section class="waiting-line" aria-labelledby="waitingTitle">
+  <h2 id="waitingTitle">Waiting for you</h2>
+  {% if waiting %}
+    <p class="waiting-links">
+      {% for item in waiting %}<a href="{{ item.href }}"><strong>{{ item.count }}</strong> {{ item.label }}</a>{% if not loop.last %}<span class="sep" aria-hidden="true">·</span>{% endif %}{% endfor %}
+      {{ icon('chevron-right') }}
+    </p>
+  {% else %}
+    <p class="waiting-links is-clear">{{ icon('check-circle') }} Nothing is waiting for you.</p>
+  {% endif %}
+</section>
 
-<!-- View Top 3 Modal Dialog -->
-<div id="top3ModalOverlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(15,23,42,0.65);backdrop-filter:blur(4px);z-index:9998;align-items:center;justify-content:center;padding:1.25rem;">
-  <div style="background:var(--card-bg, #fff);border-radius:16px;max-width:1040px;width:100%;box-shadow:0 24px 50px -12px rgba(15,23,42,0.35);overflow:hidden;border:1px solid var(--border-color, #e2e8f0);max-height:92vh;display:flex;flex-direction:column;">
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:1.15rem 1.5rem;border-bottom:1px solid var(--border-color, #e2e8f0);background:var(--bg-hover, #f8fafc);">
-      <div style="display:flex;align-items:center;gap:0.75rem;">
-        <span style="font-size:1.6rem;line-height:1;">🏆</span>
-        <div>
-          <h3 id="top3ModalTitle" style="margin:0;font-size:1.2rem;font-weight:700;display:flex;align-items:center;gap:8px;">Top 3 Performers & Contenders</h3>
-          <span id="top3ModalSub" class="small muted" style="font-size:0.8rem;">Evaluated across Attendance, Punctuality, Shift Hours & Leave Discipline</span>
-        </div>
-      </div>
-      <button type="button" onclick="closeTop3Modal()" aria-label="Close" style="background:var(--bg, #f1f5f9);border:1px solid var(--border-color, #e2e8f0);width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:1.1rem;line-height:1;cursor:pointer;color:var(--muted);transition:all 0.15s;">✕</button>
-    </div>
-
-    <div style="padding:1.5rem;overflow-y:auto;flex-grow:1;" id="top3ModalCards">
-      <!-- Injected via JavaScript from currentRecognitionData.top3 -->
-    </div>
-
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;padding:0.9rem 1.5rem;background:var(--bg-hover, #f8fafc);border-top:1px solid var(--border-color, #e2e8f0);">
-      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:0.75rem;color:var(--muted);">
-        <strong style="color:var(--ink);">Scoring Criteria:</strong>
-        <span class="chip" style="font-size:0.7rem;padding:2px 7px;background:#e0f2fe;color:#0369a1;border:none;">Attendance 35p</span>
-        <span class="chip" style="font-size:0.7rem;padding:2px 7px;background:#fef3c7;color:#92400e;border:none;">Punctuality 25p</span>
-        <span class="chip" style="font-size:0.7rem;padding:2px 7px;background:#f0fdf4;color:#166534;border:none;">Hours 20p</span>
-        <span class="chip" style="font-size:0.7rem;padding:2px 7px;background:#f3e8ff;color:#6b21a8;border:none;">Leaves 15p</span>
-        <span class="chip" style="font-size:0.7rem;padding:2px 7px;background:#f1f5f9;color:#475569;border:none;">Kiosk 5p</span>
-      </div>
-      <button type="button" class="btn btn-sm btn-outline" onclick="closeTop3Modal()" style="font-weight:600;padding:4px 14px;">Close</button>
-    </div>
+<section class="card mb-3 today-card" aria-labelledby="todayTitle">
+  <div class="card-head">
+    <h2 id="todayTitle">Today</h2>
+    {% if board.kind == 'holiday' %}<span class="chip mark-off">Holiday</span>{% elif board.kind == 'week_off' %}<span class="chip mark-off">Weekly off</span>{% endif %}
+    <span class="spacer"></span>
+    <a class="btn btn-sm" href="/attendance">Daily board</a>
+    <a class="btn btn-sm" href="/attendance/register">Monthly register</a>
   </div>
-</div>
-
-<!-- Scorecard Breakdown Modal -->
-<div id="scorecardModalOverlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(15,23,42,0.7);backdrop-filter:blur(4px);z-index:9999;align-items:center;justify-content:center;padding:1.25rem;">
-  <div style="background:var(--card-bg, #fff);border-radius:16px;max-width:560px;width:100%;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 50px -12px rgba(15,23,42,0.4);overflow:hidden;border:1px solid var(--border-color, #e2e8f0);">
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:1.15rem 1.4rem;border-bottom:1px solid var(--border-color, #e2e8f0);background:var(--bg-hover, #f8fafc);flex-shrink:0;">
-      <div>
-        <h3 id="scModalName" style="margin:0;font-size:1.15rem;font-weight:700;">Employee Scorecard</h3>
-        <span id="scModalSub" class="small muted" style="font-size:0.8rem;">HRMS Multi-dimensional Performance Audit</span>
-      </div>
-      <button type="button" onclick="closeScorecardModal()" aria-label="Close" style="background:var(--bg, #f1f5f9);border:1px solid var(--border-color, #e2e8f0);width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:1.1rem;line-height:1;cursor:pointer;color:var(--muted);transition:all 0.15s;">✕</button>
-    </div>
-    <div style="padding:1.25rem;overflow-y:auto;flex:1;" id="scModalContent">
-      <!-- Injected via JavaScript -->
-    </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:0.85rem 1.4rem;background:var(--bg-hover, #f8fafc);border-top:1px solid var(--border-color, #e2e8f0);">
-      <span class="small muted">Total possible score: 100 points</span>
-      <button type="button" class="btn btn-sm btn-primary" onclick="closeScorecardModal()" style="padding:4px 14px;">Done</button>
-    </div>
+  <div class="card-body">
+    <dl class="today-figures">
+      <div><dt>Present today</dt><dd>{{ board.counts.present }}<span class="of">/{{ board.counts.total }}</span></dd></div>
+      <div><dt>Late</dt><dd>{{ board.counts.late }}</dd></div>
+      <div><dt>On leave</dt><dd>{{ board.counts.leave }}</dd></div>
+      <div><dt>Half day</dt><dd>{{ board.counts.half_day }}</dd></div>
+      <div class="{{ 'is-alert' if board.counts.absent }}"><dt>Absent</dt><dd>{{ board.counts.absent }}</dd></div>
+      <div><dt>Not marked yet</dt><dd>{{ board.counts.not_marked }}</dd></div>
+    </dl>
+    {% set strip_rows = board.rows[:150] %}
+    {% if strip_rows %}
+      {{ team_strip(strip_rows) }}
+      <p class="t-cap muted mt-sm mb-0">
+        One square per person: P present · A absent · H half day · L leave · – off · · not marked yet. A bar under the letter means late.
+        {% if board.rows | length > 150 %}<a href="/attendance">See all {{ board.rows | length }} on the daily board</a>{% endif %}
+      </p>
+    {% else %}
+      <p class="muted mb-0">No active employees yet. <a href="/employees/new">Add the first one</a>.</p>
+    {% endif %}
   </div>
-</div>
+  <div class="card-foot t-cap muted health-line">
+    <span title="Face recognition service"><span class="live-dot {{ 'on' if face_ok else 'off' }}"></span> Face service {{ 'online' if face_ok else 'offline' }}</span>
+    {% for k in kiosks %}
+      <span title="Last check-in {{ k.seen_at[:19].replace('T', ' ') }} UTC"><span class="live-dot {{ 'on' if k.online else 'off' }}"></span>{{ k.device }}
+        {{ 'online' if k.online else ('offline · last seen ' ~ ((k.age_seconds // 60) ~ ' min' if k.age_seconds < 3600 else (k.age_seconds // 3600) ~ ' h') ~ ' ago') }}</span>
+    {% else %}
+      <span>No gate kiosk has signed in yet</span>
+    {% endfor %}
+  </div>
+</section>
+
+{% set run = payroll_overview.run %}
+<section class="card mb-3 payroll-line" aria-label="{{ payroll_overview.label }} payroll">
+  <div class="payroll-line-body">
+    {{ icon('wallet') }}
+    <strong>{{ payroll_overview.label }} payroll</strong>
+    {% if run %}
+      <span class="chip {{ 'chip-ok' if run.status == 'paid' else ('chip-info' if run.status == 'finalized' else 'chip-warn') }}">{{ run.status | capitalize }}</span>
+      <span class="muted">{{ payroll_overview.slips }} payslip{{ '' if payroll_overview.slips == 1 else 's' }} · net {{ run.total_net | money }}</span>
+    {% else %}
+      <span class="chip chip-ghost">Not generated</span>
+      <span class="muted">About {{ payroll_overview.estimated_cost | money }} a month for active staff</span>
+    {% endif %}
+  </div>
+  <a class="btn btn-sm {{ '' if run else 'btn-primary' }}" href="/payroll?period={{ payroll_overview.period }}">{{ 'Open run' if run else 'Run payroll' }}</a>
+</section>
 
 <div class="grid grid-sidebar">
   <div>
@@ -235,16 +107,16 @@
             </div>
           {% endfor %}
         </div>
-        <div class="small muted mt-1">People present or on half day. Grey = weekly off / holiday.</div>
+        <div class="small muted mt-1">People present or on half day. Grey bars are weekly offs and holidays.</div>
       </div>
     </div>
 
     <div class="card flush mb-3" id="liveScansCard">
       <div class="card-head">
-        <h2><span class="live-dot on" style="margin-right:6px"></span>Live Biometric Gate Feed</h2>
+        <h2><span class="live-dot on mr-sm"></span>Live gate scans</h2>
         <span class="spacer"></span>
-        <span class="badge-count" id="liveScanCount" style="background:var(--success-soft);color:var(--success);font-weight:600;font-size:0.75rem">LIVE</span>
-        <a class="btn btn-sm" href="/attendance" style="margin-left:8px">Full Board</a>
+        <span class="badge-count bg-ok-soft c-ok w-600 t-cap" id="liveScanCount">Live</span>
+        <a class="btn btn-sm ml-sm" href="/attendance">Full board</a>
       </div>
       <div class="table-wrap">
         <table class="data stack">
@@ -256,7 +128,7 @@
                 <a href="/employees/{{ row.employee_id }}"><strong>{{ row.name }}</strong></a>
                 <span class="sub">{{ row.code }}{% if row.device_label %} · {{ row.device_label }}{% endif %}</span>
               </td>
-              <td data-label="In"><span class="badge-count" style="font-size:0.75rem">{{ row.check_in_label }}</span></td>
+              <td data-label="In"><span class="badge-count t-cap">{{ row.check_in_label }}</span></td>
               <td data-label="Out">{{ row.check_out_label }}</td>
               <td data-label="Status"><span class="{{ row.status | chip }}">{{ STATUS_LABELS.get(row.status, row.status) }}</span></td>
             </tr>
@@ -267,54 +139,66 @@
         </table>
       </div>
     </div>
-
-    <div class="card flush">
-      <div class="card-head"><h2>Recent leave</h2><span class="spacer"></span><a class="btn btn-sm" href="/leave">All leave</a></div>
-      <div class="table-wrap">
-        <table class="data stack">
-          <thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th class="num">Days</th></tr></thead>
-          <tbody>
-          {% for item in recent_leave %}
-            <tr>
-              <td data-label="Employee"><a href="/employees/{{ item.employee_id }}"><strong>{{ item.employee_name }}</strong></a><span class="sub">{{ item.employee_code }}</span></td>
-              <td data-label="Type"><span class="chip {{ 'chip-info' if item.is_paid else 'chip-warn' }}">{{ item.type_label }}</span></td>
-              <td data-label="Dates">{{ item.from_label }}{% if item.to_date != item.from_date %} → {{ item.to_label }}{% endif %}</td>
-              <td data-label="Days" class="num">{{ item.days | number }}</td>
-            </tr>
-          {% else %}
-            <tr><td colspan="4" class="empty-state">No leave recorded yet.</td></tr>
-          {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
   </div>
 
   <div>
-    {% set np = nav_pending or {} %}
-    {% set queue = [
-      ('Leave requests', '/leave', np.get('leave', 0)),
-      ('Attendance corrections', '/attendance/regularizations', np.get('regularizations', 0)),
-      ('Expense claims', '/expenses', np.get('expenses', 0)),
-      ('Profile changes', '/profile-requests', np.get('profile', 0)),
-      ('Resignations', '/exits', np.get('exits', 0)),
-      ('Appraisals to review', '/appraisals', np.get('appraisals', 0)),
-      ('Documents to verify', '/documents', np.get('documents', 0)),
-    ] %}
-    {% set waiting = queue | selectattr(2) | list %}
-    <div class="card mb-3">
-      <div class="card-head"><h3>Needs your attention</h3><span class="spacer"></span>
-        {% if waiting %}<span class="chip chip-primary">{{ waiting | sum(attribute=2) }}</span>{% endif %}</div>
-      <div class="list">
-        {% for label, href, n in waiting %}
-          <a class="list-row" href="{{ href }}" style="color:inherit;text-decoration:none">
-            <div class="grow"><strong>{{ label }}</strong></div><span class="badge-count">{{ n }}</span>{{ icon('chevron-right') }}</a>
-        {% else %}
-          <div class="list-row small muted">{{ icon('check-circle') }} Nothing waiting for approval.</div>
+  {% if celebrations %}
+    <div class="card flush mb-3 celebrate-card">
+      <div class="card-head py-md px-lg">
+        <h2 class="d-flex items-center gap-sm t-body">{{ icon('gift') }} Coming up</h2>
+        <span class="spacer"></span>
+        <a href="/celebrations" class="small muted underline">View all celebrations {{ icon('chevron-right') }}</a>
+      </div>
+      <div class="list grow">
+        {% for item in celebrations %}
+          <a class="list-row celebrate-row {{ 'is-today' if item.in_days == 0 }} py-sm px-lg" href="/employees/{{ item.employee.id }}">
+            {% if item.employee.photo_filename %}
+              <img class="avatar cover w-36 h-36" src="/employees/{{ item.employee.id }}/avatar" alt="">
+            {% else %}
+              <span class="avatar t-body w-36 h-36">{{ item.employee.name | initials }}</span>
+            {% endif %}
+            <span class="grow">
+              <strong>{{ item.employee.name }}</strong>
+              <span class="t-cap">{{ item.label }}{% if item.kind == 'work' %} · {{ item.years }} year{{ '' if item.years == 1 else 's' }}{% endif %} · {{ item.date.strftime('%d %b') }}</span>
+            </span>
+            <span class="chip {{ 'chip-primary' if item.in_days == 0 else ('chip-warn' if item.in_days == 1 else 'chip-info') }} t-cap py-2xs px-sm">{{ item.when_label }}</span>
+          </a>
         {% endfor %}
       </div>
     </div>
+  {% endif %}
 
+  <!-- Employee of the month: a plain ranked list (ui-ux.md D5) -->
+  <div class="card mb-3" id="recognitionCard">
+    <div class="card-head">
+      <h2 id="recogCardTitle">{{ 'Live contenders' if recognition.is_live else 'Employee of the month' }}</h2>
+      <span id="recogStatusChip" class="chip {{ 'chip-info' if recognition.is_live else 'chip-ok' }}">{{ 'Live' if recognition.is_live else 'Final' }}</span>
+      <span class="spacer"></span>
+      <div class="d-flex items-center gap-xs">
+        <button type="button" class="btn btn-sm btn-ghost" data-recog-shift="-1" aria-label="Previous month">{{ icon('chevron-left') }}</button>
+        <select id="recogPeriodSelect" class="select-sm" aria-label="Month">
+          {% for p in recognition.available_periods %}
+            <option value="{{ p.period }}" {{ 'selected' if p.period == recognition.period }}>{{ p.label }}</option>
+          {% endfor %}
+        </select>
+        <button type="button" class="btn btn-sm btn-ghost" data-recog-shift="1" aria-label="Next month">{{ icon('chevron-right') }}</button>
+      </div>
+    </div>
+    <ol class="rank-list" id="recogList" aria-live="polite">
+      {% for cand in recognition.top3 %}
+        <li class="rank-row">
+          <span class="rank-no">{{ cand.rank }}</span>
+          <div class="flex-1 min-w-0">
+            <a class="w-600 ink rank-name" href="/employees/{{ cand.employee.id }}">{{ cand.employee.name }}</a>
+            <div class="t-cap muted ellipsis"><span class="rank-score"><strong>{{ cand.score }}</strong>/100</span> · {{ cand.employee.code }} · {{ cand.employee.department or 'General' }}{% if cand.reasons %} · {{ cand.reasons[0] }}{% endif %}</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-scorecard="{{ loop.index0 }}">Scorecard</button>
+        </li>
+      {% else %}
+        <li class="rank-empty muted">No attendance records for this month yet.</li>
+      {% endfor %}
+    </ol>
+  </div>
     <div class="card mb-3">
       <div class="card-head"><h3>Headcount</h3><span class="spacer"></span><a class="btn btn-sm" href="/employees">Employees</a></div>
       <div class="card-body">
@@ -348,6 +232,21 @@
   </div>
 </div>
 
+<dialog id="scorecard-dialog" class="modal-dialog modal-md" aria-labelledby="scModalName">
+  <div class="modal-head">
+    <div>
+      <h3 id="scModalName">Scorecard</h3>
+      <div id="scModalSub" class="t-cap muted"></div>
+    </div>
+    <button type="button" class="icon-btn" data-close-dialog aria-label="Close">{{ icon('x') }}</button>
+  </div>
+  <div class="modal-body" id="scModalContent"></div>
+  <div class="modal-foot">
+    <span class="t-cap muted mr-auto">Out of 100: attendance 35, punctuality 25, hours 20, leave 15, gate scans 5</span>
+    <button type="button" class="btn btn-primary" data-close-dialog>Done</button>
+  </div>
+</dialog>
+
 <script>
   (function() {
     // Live Biometric Poller: updates the gate scans table every 10s seamlessly
@@ -362,11 +261,11 @@
           var html = "";
           var esc = window.escapeHtml;
           data.recent.forEach(function(row) {
-            var chipClass = "chip " + (row.status === "present" ? "chip-ok" : (row.status === "half_day" ? "chip-warn" : (row.status === "leave" ? "chip-info" : "chip-danger")));
+            var chipClass = "chip " + ({ present: "mark-p", half_day: "mark-h", leave: "mark-l", week_off: "mark-off", holiday: "mark-off" }[row.status] || "mark-a");
             var device = row.device_label ? " · " + row.device_label : "";
             html += "<tr>" +
               "<td data-label='Employee'><a href='/employees/" + encodeURIComponent(row.employee_id) + "'><strong>" + esc(row.name) + "</strong></a><span class='sub'>" + esc(row.code) + esc(device) + "</span></td>" +
-              "<td data-label='In'><span class='badge-count' style='font-size:0.75rem'>" + esc(row.check_in_label || "—") + "</span></td>" +
+              "<td data-label='In'><span class='badge-count t-cap'>" + esc(row.check_in_label || "—") + "</span></td>" +
               "<td data-label='Out'>" + esc(row.check_out_label || "—") + "</td>" +
               "<td data-label='Status'><span class='" + chipClass + "'>" + esc(row.status_label || row.status) + "</span></td>" +
               "</tr>";
@@ -380,277 +279,98 @@
   })();
 
   // -------------------------------------------------------------
-  // Employee of the Month & Recognition Switcher & Modals
+  // Employee of the month: switch months, open a scorecard
   // -------------------------------------------------------------
-  var currentRecognitionData = {{ recognition | tojson }};
-
-  function shiftRecognitionMonth(delta) {
+  (function () {
+    var data = {{ recognition | tojson }};
+    var list = document.getElementById("recogList");
     var select = document.getElementById("recogPeriodSelect");
-    if (!select) return;
-    var newIdx = select.selectedIndex - delta;
-    if (newIdx >= 0 && newIdx < select.options.length) {
-      select.selectedIndex = newIdx;
-      loadRecognitionPeriod(select.value);
-    }
-  }
-
-  function loadRecognitionPeriod(period) {
-    var body = document.getElementById("recogCardBody");
-    var select = document.getElementById("recogPeriodSelect");
-    if (!body || !period) return;
-
-    body.style.opacity = "0.5";
-    body.style.pointerEvents = "none";
-
-    fetch("/api/dashboard/recognition?period=" + encodeURIComponent(period))
-      .then(function(res) { return res.json(); })
-      .then(function(data) {
-        body.style.opacity = "1";
-        body.style.pointerEvents = "auto";
-        if (!data) return;
-
-        currentRecognitionData = data;
-
-        // update header texts
-        var title = document.getElementById("recogCardTitle");
-        if (title) title.textContent = data.is_live ? "Live Contenders" : "Employee of the Month";
-
-        var chip = document.getElementById("recogStatusChip");
-        if (chip) {
-          chip.className = "chip " + (data.is_live ? "chip-info" : "chip-success");
-          chip.textContent = data.is_live ? "Live" : "Final";
-        }
-
-        if (select && select.value !== data.period) {
-          select.value = data.period;
-        }
-
-        // render compact leader spotlight
-        if (!data.top3 || data.top3.length === 0) {
-          body.innerHTML = '<div class="small muted text-center" style="padding:1rem 0;">No attendance records for ' + (data.label || period) + ' yet.</div>';
-          return;
-        }
-
-        var esc = window.escapeHtml;
-        var leader = data.top3[0];
-        var avatarHtml = leader.employee.photo_filename
-          ? '<img class="avatar" src="/employees/' + leader.employee.id + '/avatar" alt="" style="width:46px;height:46px;border-radius:50%;object-fit:cover;border:2.5px solid #f59e0b;flex-shrink:0;">'
-          : '<span class="avatar" style="width:46px;height:46px;font-size:1.1rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:2.5px solid #f59e0b;background:var(--bg-hover);flex-shrink:0;">' + esc(leader.employee.name ? leader.employee.name.charAt(0) : 'E') + '</span>';
-
-        var highlightReason = (leader.reasons && leader.reasons.length > 0) ? leader.reasons[0] : 'Top attendance & punctuality record';
-
-        body.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">' +
-          '<div style="display:flex;align-items:center;gap:0.75rem;min-width:0;overflow:hidden;">' +
-            avatarHtml +
-            '<div style="min-width:0;overflow:hidden;">' +
-              '<div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">' +
-                '<a href="/employees/' + leader.employee.id + '" style="font-size:1.02rem;font-weight:700;color:inherit;text-decoration:none;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;">' +
-                  esc(leader.employee.name) +
-                '</a>' +
-                '<span class="chip" style="font-size:0.7rem;font-weight:700;padding:1px 6px;color:#b45309;background:rgba(251,191,36,0.25);">' +
-                  '👑 #1 Leader' +
-                '</span>' +
-              '</div>' +
-              '<div class="small muted" style="white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:0.8rem;">' +
-                esc(leader.employee.code) + ' · ' + esc(leader.employee.designation) + ' · ' + esc(leader.employee.department) +
-              '</div>' +
-              '<div class="small" style="margin-top:2px;color:var(--text);font-weight:500;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:0.78rem;">' +
-                '✓ ' + esc(highlightReason) +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div style="text-align:right;flex-shrink:0;">' +
-            '<div style="font-size:0.95rem;font-weight:800;color:#92400e;background:#fef3c7;padding:3px 9px;border-radius:999px;border:1px solid #fde68a;display:inline-flex;align-items:center;gap:3px;box-shadow:0 1px 2px rgba(0,0,0,0.05);" title="Composite HRMS Performance Score">' +
-              '<span>⭐ ' + esc(leader.score) + '</span><span style="font-size:0.72rem;font-weight:600;color:#b45309;">/100</span>' +
-            '</div>' +
-            '<div style="margin-top:5px;">' +
-              '<button type="button" class="btn btn-sm btn-primary" style="font-size:0.75rem;padding:3px 9px;" onclick="openTop3Modal()">' +
-                'View Top 3 🏆' +
-              '</button>' +
-            '</div>' +
-          '</div>' +
-        '</div>';
-
-        // If top 3 modal is open, re-render it too
-        var top3Overlay = document.getElementById("top3ModalOverlay");
-        if (top3Overlay && top3Overlay.style.display === "flex") {
-          renderTop3ModalContent();
-        }
-      })
-      .catch(function(err) {
-        body.style.opacity = "1";
-        body.style.pointerEvents = "auto";
-      });
-  }
-
-  function openTop3Modal() {
-    var overlay = document.getElementById("top3ModalOverlay");
-    if (!overlay) return;
-    renderTop3ModalContent();
-    overlay.style.display = "flex";
-  }
-
-  function closeTop3Modal() {
-    var overlay = document.getElementById("top3ModalOverlay");
-    if (overlay) overlay.style.display = "none";
-  }
-
-  function renderTop3ModalContent() {
-    var title = document.getElementById("top3ModalTitle");
-    var sub = document.getElementById("top3ModalSub");
-    var container = document.getElementById("top3ModalCards");
-    if (!container || !currentRecognitionData) return;
-
-    var data = currentRecognitionData;
-    var rawLabel = (data.label || data.period || '').replace(/\s*\((Live)\)\s*$/i, '').trim();
-    if (title) {
-      title.innerHTML = '<span>🏆 ' + (data.is_live ? 'Live Contenders Race' : 'Top Performers') + ' · ' + window.escapeHtml(rawLabel) + '</span>' +
-        (data.is_live ? '<span class="chip" style="font-size:0.68rem;background:#fee2e2;color:#991b1b;font-weight:700;padding:2px 7px;border-radius:4px;border:1px solid #fecaca;">LIVE RACE</span>' : '<span class="chip" style="font-size:0.68rem;background:#ecfdf5;color:#065f46;font-weight:700;padding:2px 7px;border-radius:4px;border:1px solid #a7f3d0;">FINAL</span>');
-    }
-    if (sub) {
-      sub.textContent = "Top 3 employees evaluated across Attendance, Punctuality, Shift Hours & Leave Discipline";
-    }
-
-    if (!data.top3 || data.top3.length === 0) {
-      container.innerHTML = '<div class="empty-state" style="padding:2.5rem;text-align:center;color:var(--muted);">No attendance records available for this month.</div>';
-      return;
-    }
-
+    var dialog = document.getElementById("scorecard-dialog");
     var esc = window.escapeHtml;
-    var html = '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(290px, 1fr));gap:1.25rem;">';
-    data.top3.forEach(function(cand, candIndex) {
-      var isR1 = (cand.rank === 1);
-      var isR2 = (cand.rank === 2);
-      var borderCol = isR1 ? '#f59e0b' : (isR2 ? '#94a3b8' : '#ea580c');
-      var cardBg = isR1 ? 'linear-gradient(180deg, #fffef7 0%, #ffffff 100%)' : (isR2 ? 'linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)' : 'linear-gradient(180deg, #fffaf5 0%, #ffffff 100%)');
-      var shadow = isR1 ? '0 6px 18px rgba(245, 158, 11, 0.14)' : (isR2 ? '0 3px 12px rgba(100, 116, 139, 0.08)' : '0 3px 12px rgba(234, 88, 12, 0.08)');
-      var tagColor = isR1 ? '#b45309' : (isR2 ? '#334155' : '#c2410c');
-      var tagBg = isR1 ? '#fef3c7' : (isR2 ? '#e2e8f0' : '#ffedd5');
-      var tagBorder = isR1 ? '#fde68a' : (isR2 ? '#cbd5e1' : '#fed7aa');
-      var rankBadge = isR1 ? '👑 Rank #1 · Leading Contender' : (isR2 ? '🥈 Rank #2 · 2nd Place' : '🥉 Rank #3 · 3rd Place');
+    if (!list || !select) return;
 
-      var avatarHtml = cand.employee.photo_filename
-        ? '<img class="avatar" src="/employees/' + cand.employee.id + '/avatar" alt="" style="width:52px;height:52px;border-radius:50%;object-fit:cover;border:2.5px solid ' + borderCol + ';flex-shrink:0;">'
-        : '<span class="avatar" style="width:52px;height:52px;font-size:1.2rem;font-weight:700;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:2.5px solid ' + borderCol + ';background:var(--bg-hover,#f1f5f9);color:var(--ink);flex-shrink:0;">' + esc(cand.employee.name ? cand.employee.name.charAt(0) : 'E') + '</span>';
-
-      var reasonsListHtml = '';
-      (cand.reasons || []).forEach(function(r) {
-        reasonsListHtml += '<div style="display:flex;align-items:flex-start;gap:7px;margin-bottom:6px;font-size:0.82rem;line-height:1.35;color:var(--text, #334155);">' +
-          '<span style="color:#16a34a;font-weight:800;font-size:0.85rem;line-height:1.2;flex-shrink:0;">✓</span>' +
-          '<span>' + esc(r) + '</span>' +
-        '</div>';
-      });
-
-      html += '<div style="display:flex;flex-direction:column;border-radius:12px;padding:1.25rem;border:1.5px solid ' + borderCol + ';background:' + cardBg + ';box-shadow:' + shadow + ';position:relative;">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.9rem;">' +
-          '<span style="font-size:0.75rem;font-weight:700;color:' + tagColor + ';background:' + tagBg + ';border:1px solid ' + tagBorder + ';padding:3px 8px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;">' + rankBadge + '</span>' +
-          '<div style="font-size:0.92rem;font-weight:800;color:#92400e;background:#fef3c7;padding:3px 9px;border-radius:999px;border:1px solid #fde68a;display:inline-flex;align-items:center;gap:3px;box-shadow:0 1px 2px rgba(0,0,0,0.05);" title="Composite HRMS Performance Score">' +
-            '<span>⭐ ' + esc(cand.score) + '</span><span style="font-size:0.72rem;font-weight:600;color:#b45309;">/100</span>' +
-          '</div>' +
-        '</div>' +
-        '<div style="display:flex;align-items:center;gap:0.85rem;margin-bottom:1rem;">' +
-          avatarHtml +
-          '<div style="overflow:hidden;flex-grow:1;">' +
-            '<a href="/employees/' + cand.employee.id + '" style="font-size:1.05rem;font-weight:700;color:var(--ink, #0f172a);text-decoration:none;display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;" title="' + esc(cand.employee.name) + '">' + esc(cand.employee.name) + '</a>' +
-            '<div style="font-size:0.82rem;color:var(--text, #334155);font-weight:500;margin-top:2px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;" title="' + esc(cand.employee.designation) + '">' + esc(cand.employee.designation || 'Staff') + '</div>' +
-            '<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;">' +
-              '<span style="font-size:0.7rem;background:var(--bg-hover,#f1f5f9);padding:1px 6px;border-radius:4px;color:var(--muted);font-weight:600;">' + esc(cand.employee.code) + '</span>' +
-              '<span style="font-size:0.7rem;background:var(--bg-hover,#f1f5f9);padding:1px 6px;border-radius:4px;color:var(--muted);">' + esc(cand.employee.department || 'General') + '</span>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-        '<div style="flex-grow:1;border-top:1px dashed var(--border-color, #e2e8f0);padding-top:0.85rem;margin-bottom:0.85rem;">' +
-          '<div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);margin-bottom:0.5rem;">Key Performance Highlights</div>' +
-          reasonsListHtml +
-        '</div>' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding-top:0.75rem;border-top:1px solid rgba(0,0,0,0.06);margin-top:auto;">' +
-          '<span style="font-size:0.75rem;font-weight:700;padding:2px 7px;border-radius:4px;' + (isR1 ? 'background:#fef2f2;color:#991b1b;' : 'background:var(--bg-hover,#f1f5f9);color:var(--muted);') + '">' + esc(cand.chance_label || cand.badge_title) + '</span>' +
-          '<button type="button" class="btn btn-sm" style="font-size:0.75rem;padding:3px 9px;border-radius:6px;background:var(--bg-hover,#f8fafc);border:1px solid var(--border-color,#cbd5e1);color:var(--ink);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:3px;" onclick="showScorecardModal(currentRecognitionData.top3[' + candIndex + '])">Scorecard 🔍</button>' +
-        '</div>' +
-      '</div>';
-    });
-    html += '</div>';
-    container.innerHTML = html;
-  }
-
-  function showScorecardModal(cand) {
-    var overlay = document.getElementById("scorecardModalOverlay");
-    var title = document.getElementById("scModalName");
-    var sub = document.getElementById("scModalSub");
-    var content = document.getElementById("scModalContent");
-    if (!overlay || !cand) return;
-
-    if (title) title.textContent = cand.employee.name + " (" + cand.employee.code + ") — Scorecard";
-    if (sub) sub.textContent = cand.employee.designation + " · " + cand.employee.department + " · Rank #" + cand.rank;
-
-    var b = cand.breakdown || {};
-    var s = cand.stats || {};
-
-    var dims = [
-      ["1. Attendance Reliability", b.attendance, 35, s.present_days + " present / " + s.working_days + " working days"],
-      ["2. Punctuality & Early Arrivals", b.punctuality, 25, s.late_days + " late day(s), " + s.late_minutes + " min late"],
-      ["3. Shift Hours & Diligence", b.hours, 20, s.total_hours + " hours logged total"],
-      ["4. Leave Discipline & Zero LOP", b.discipline, 15, s.absent_days + " unexcused absences"],
-      ["5. Biometric Authenticity", b.kiosk, 5, "Face scans verified at kiosk"]
-    ];
-    var listHtml = '<div class="sc-list">';
-    dims.forEach(function(d) {
-      var val = Number(d[1] || 0), maxV = Number(d[2] || 1);
-      var pct = Math.max(0, Math.min(100, Math.round((val / maxV) * 100)));
-      var full = val >= maxV;
-      listHtml += '<div class="sc-item">' +
-        '<div class="sc-item-head">' +
-          '<div><div class="sc-title">' + d[0] + '</div><div class="sc-meta">' + window.escapeHtml(d[3]) + '</div></div>' +
-          '<span class="sc-score' + (full ? ' is-full' : '') + '">' + val + ' <small>/ ' + maxV + '</small></span>' +
-        '</div>' +
-        '<div class="sc-bar"><div class="sc-bar-fill' + (full ? ' is-full' : '') + '" style="width:' + pct + '%"></div></div>' +
-      '</div>';
-    });
-    var pen = Number(b.penalties || 0);
-    listHtml += '<div class="sc-item">' +
-      '<div class="sc-item-head">' +
-        '<div><div class="sc-title">6. Regularisation Deductions</div><div class="sc-meta">' + s.regularizations + ' missed punch regularisations</div></div>' +
-        '<span class="sc-score' + (pen > 0 ? ' is-neg' : '') + '">' + (pen > 0 ? '-' + pen : '0') + '</span>' +
-      '</div>' +
-    '</div>';
-    listHtml += '<div class="sc-total">' +
-      '<div><div class="sc-total-label">Total Composite Performance Index</div><div class="sc-total-badge">' + window.escapeHtml(cand.chance_label || cand.badge_title || '') + '</div></div>' +
-      '<div class="sc-total-score">⭐ ' + cand.score + ' <small style="font-weight:700;color:#92400e;">/ 100</small></div>' +
-    '</div></div>';
-
-    if (content) content.innerHTML = listHtml;
-    overlay.style.display = "flex";
-  }
-
-  function closeScorecardModal() {
-    var overlay = document.getElementById("scorecardModalOverlay");
-    if (overlay) overlay.style.display = "none";
-  }
-
-  // close modals on escape or background click
-  document.addEventListener("keydown", function(e) {
-    if (e.key === "Escape") {
-      var scModal = document.getElementById("scorecardModalOverlay");
-      if (scModal && scModal.style.display === "flex") {
-        closeScorecardModal();
-      } else {
-        closeTop3Modal();
+    function render() {
+      var title = document.getElementById("recogCardTitle");
+      var chip = document.getElementById("recogStatusChip");
+      if (title) title.textContent = data.is_live ? "Live contenders" : "Employee of the month";
+      if (chip) {
+        chip.className = "chip " + (data.is_live ? "chip-info" : "chip-ok");
+        chip.textContent = data.is_live ? "Live" : "Final";
       }
+      if (!data.top3 || !data.top3.length) {
+        list.innerHTML = '<li class="rank-empty muted">No attendance records for ' + esc(data.label || "this month") + ' yet.</li>';
+        return;
+      }
+      list.innerHTML = data.top3.map(function (cand, i) {
+        var e = cand.employee || {};
+        var reason = cand.reasons && cand.reasons.length ? " · " + esc(cand.reasons[0]) : "";
+        return '<li class="rank-row">' +
+          '<span class="rank-no">' + esc(cand.rank) + '</span>' +
+          '<div class="flex-1 min-w-0"><a class="w-600 ink rank-name" href="/employees/' + encodeURIComponent(e.id) + '">' + esc(e.name) + '</a>' +
+          '<div class="t-cap muted ellipsis"><span class="rank-score"><strong>' + esc(cand.score) + '</strong>/100</span> · ' + esc(e.code) + ' · ' + esc(e.department || "General") + reason + '</div></div>' +
+          '<button type="button" class="btn btn-sm" data-scorecard="' + i + '">Scorecard</button>' +
+        '</li>';
+      }).join("");
     }
-  });
 
-  var top3ModalOverlay = document.getElementById("top3ModalOverlay");
-  if (top3ModalOverlay) {
-    top3ModalOverlay.addEventListener("click", function(e) {
-      if (e.target === top3ModalOverlay) closeTop3Modal();
-    });
-  }
+    function load(period) {
+      list.classList.add("is-loading");
+      fetch("/api/dashboard/recognition?period=" + encodeURIComponent(period), { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (fresh) {
+          if (!fresh) return;
+          data = fresh;
+          if (select.value !== data.period) select.value = data.period;
+          render();
+        })
+        .catch(function () { /* keep the current month on a transient error */ })
+        .then(function () { list.classList.remove("is-loading"); });
+    }
 
-  var scModalOverlay = document.getElementById("scorecardModalOverlay");
-  if (scModalOverlay) {
-    scModalOverlay.addEventListener("click", function(e) {
-      if (e.target === scModalOverlay) closeScorecardModal();
+    function scorecard(cand) {
+      if (!dialog || !cand) return;
+      var b = cand.breakdown || {}, s = cand.stats || {}, e = cand.employee || {};
+      document.getElementById("scModalName").textContent = e.name + " (" + e.code + ")";
+      document.getElementById("scModalSub").textContent = (e.designation || "Staff") + " · " + (e.department || "General") + " · rank " + cand.rank;
+      var dims = [
+        ["Attendance", b.attendance, 35, s.present_days + " present of " + s.working_days + " working days"],
+        ["Punctuality", b.punctuality, 25, s.late_days + " late day(s), " + s.late_minutes + " min late"],
+        ["Shift hours", b.hours, 20, s.total_hours + " hours logged"],
+        ["Leave discipline", b.discipline, 15, s.absent_days + " unexcused absence(s)"],
+        ["Gate scans", b.kiosk, 5, "Face scans verified at the gate"]
+      ];
+      var html = '<div class="sc-list">' + dims.map(function (d) {
+        var val = Number(d[1] || 0), max = Number(d[2] || 1);
+        var pct = Math.max(0, Math.min(100, Math.round((val / max) * 100)));
+        var full = val >= max ? " is-full" : "";
+        return '<div class="sc-item"><div class="sc-item-head">' +
+          '<div><div class="sc-title">' + d[0] + '</div><div class="sc-meta">' + esc(d[3]) + '</div></div>' +
+          '<span class="sc-score' + full + '">' + val + ' <small>/ ' + max + '</small></span></div>' +
+          '<div class="sc-bar"><div class="sc-bar-fill' + full + '" style="width:' + pct + '%"></div></div></div>';
+      }).join("");
+      var pen = Number(b.penalties || 0);
+      html += '<div class="sc-item"><div class="sc-item-head">' +
+        '<div><div class="sc-title">Regularisation deductions</div><div class="sc-meta">' + esc(s.regularizations) + ' missed-punch correction(s)</div></div>' +
+        '<span class="sc-score' + (pen > 0 ? " is-neg" : "") + '">' + (pen > 0 ? "−" + pen : "0") + '</span></div></div>';
+      html += '<div class="sc-total"><div><div class="sc-total-label">Total score</div>' +
+        '<div class="sc-total-badge">' + esc(cand.chance_label || cand.badge_title || "") + '</div></div>' +
+        '<div class="sc-total-score">' + esc(cand.score) + ' <small>/ 100</small></div></div></div>';
+      document.getElementById("scModalContent").innerHTML = html;
+      dialog.showModal();
+    }
+
+    document.addEventListener("click", function (event) {
+      var shift = event.target.closest("[data-recog-shift]");
+      if (shift) {
+        // options run newest first, so "next month" is one step up the list
+        var idx = select.selectedIndex - Number(shift.getAttribute("data-recog-shift"));
+        if (idx >= 0 && idx < select.options.length) { select.selectedIndex = idx; load(select.value); }
+        return;
+      }
+      var card = event.target.closest("[data-scorecard]");
+      if (card) scorecard((data.top3 || [])[Number(card.getAttribute("data-scorecard"))]);
     });
-  }
+    select.addEventListener("change", function () { load(select.value); });
+  })();
 </script>
 {% endblock %}

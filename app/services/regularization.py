@@ -35,7 +35,7 @@ def _clock(value: str | None, label: str) -> str | None:
         return None
     parsed = orgtime.parse_clock(value)
     if parsed is None:
-        raise ValidationError(f"'{value}' is not a valid {label} time.")
+        raise ValidationError(f"'{value}' is not a valid {label} time.", field=label.replace("-", "_"))
     return parsed.strftime("%H:%M:%S")
 
 
@@ -60,30 +60,30 @@ def submit(
     try:
         day = orgtime.parse_date(work_date)
     except ValueError as exc:
-        raise ValidationError("Pick the date to correct.") from exc
+        raise ValidationError("Pick the date to correct.", field="work_date") from exc
     today = orgtime.today(settings)
     if day > today:
-        raise ValidationError("You can only correct today or a past day.")
+        raise ValidationError("You can only correct today or a past day.", field="work_date")
     if day < today - timedelta(days=MAX_AGE_DAYS):
-        raise ValidationError(f"Corrections older than {MAX_AGE_DAYS} days must be raised with HR directly.")
+        raise ValidationError(f"Corrections older than {MAX_AGE_DAYS} days must be raised with HR directly.", field="work_date")
     if requested_status not in REQUESTABLE_STATUSES:
-        raise ValidationError("Request either a full day (present) or a half day.")
+        raise ValidationError("Request either a full day (present) or a half day.", field="requested_status")
     reason = (reason or "").strip()
     if len(reason) < 5:
-        raise ValidationError("Tell HR what happened (at least a few words).")
+        raise ValidationError("Tell HR what happened (at least a few words).", field="reason")
     check_in, check_out = _clock(check_in, "check-in"), _clock(check_out, "check-out")
     if not check_in:
-        raise ValidationError("Enter the time you actually arrived.")
+        raise ValidationError("Enter the time you actually arrived.", field="check_in")
     if check_out and check_out <= check_in:
-        raise ValidationError("Check-out must be after check-in.")
+        raise ValidationError("Check-out must be after check-in.", field="check_out")
     locked = _payroll_locked(storage, day.isoformat())
     if locked:
-        raise ValidationError(f"Payroll for {orgtime.month_label(day.isoformat()[:7])} is already {locked}. Please speak to HR.")
+        raise ValidationError(f"Payroll for {orgtime.month_label(day.isoformat()[:7])} is already {locked}. Ask HR to correct this day.")
     if storage.query_one(
         "SELECT id FROM attendance_regularizations WHERE employee_id = ? AND work_date = ? AND status = 'pending'",
         (employee_id, day.isoformat()),
     ):
-        raise ValidationError("You already have a pending request for that day — withdraw it first to change it.")
+        raise ValidationError("You already have a pending request for that day — withdraw it first to change it.", field="work_date")
 
     current = attendance_service.get_row(storage, employee_id, day)
     cursor = storage.execute(

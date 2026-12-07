@@ -4,41 +4,41 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>Deductions & Fines</h1>
+    <h1>Deductions & fines</h1>
     <div class="sub">{{ period_label }} · Month-wise penalty, fine and salary deduction ledger</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/deductions?period={{ previous_period }}">← Previous</a>
-    <a class="btn" href="/deductions?period={{ next_period }}">Next →</a>
-    <form method="post" action="/deductions/sync-fines" style="display:inline-block;">
+    <a class="btn" href="/deductions?period={{ previous_period }}">{{ icon('chevron-left') }} Previous</a>
+    <a class="btn" href="/deductions?period={{ next_period }}">Next {{ icon('chevron-right') }}</a>
+    <form class="d-iblock" method="post" action="/deductions/sync-fines">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="period" value="{{ period }}">
       <button class="btn" type="submit" title="Import non-zero late arrival fines from attendance into this ledger">
-        {{ icon('refresh') }} Sync Attendance Fines
+        {{ icon('refresh') }} Sync attendance fines
       </button>
     </form>
-    <button class="btn btn-primary" id="openAddModalBtn" type="button">+ Add Deduction</button>
+    <button class="btn btn-primary" id="openAddModalBtn" type="button">+ Add deduction</button>
   </div>
 </div>
 
 <div class="grid grid-4 mb-3">
   <div class="stat ok">
-    <div class="label">Total Active Deductions</div>
+    <div class="label">Total active deductions</div>
     <div class="value">₹{{ stats.total_active | plain }}</div>
     <div class="foot">will be deducted in {{ period }} payroll</div>
   </div>
   <div class="stat warn">
-    <div class="label">Late Arrival Fines</div>
+    <div class="label">Late arrival fines</div>
     <div class="value">₹{{ stats.late_fines | plain }}</div>
     <div class="foot">from biometric/gate punches</div>
   </div>
   <div class="stat">
-    <div class="label">Damages & Penalties</div>
+    <div class="label">Damages & penalties</div>
     <div class="value">₹{{ stats.damages_penalties | plain }}</div>
     <div class="foot">assets, equipment & disciplinary</div>
   </div>
   <div class="stat">
-    <div class="label">Impacted Employees</div>
+    <div class="label">Impacted employees</div>
     <div class="value">{{ stats.impacted_employees }}</div>
     <div class="foot">employees with active deductions</div>
   </div>
@@ -54,7 +54,7 @@
       <div class="field">
         <label for="category">Category</label>
         <select id="category" name="category">
-          <option value="">All Categories</option>
+          <option value="">All categories</option>
           {% for cat in categories %}
             <option value="{{ cat }}" {{ 'selected' if filters.category == cat }}>{{ category_labels[cat] }}</option>
           {% endfor %}
@@ -63,7 +63,7 @@
       <div class="field">
         <label for="department">Department</label>
         <select id="department" name="department">
-          <option value="">All Departments</option>
+          <option value="">All departments</option>
           {% for dept in departments %}
             <option value="{{ dept }}" {{ 'selected' if filters.department == dept }}>{{ dept }}</option>
           {% endfor %}
@@ -72,8 +72,8 @@
       <div class="field">
         <label for="status">Status</label>
         <select id="status" name="status">
-          <option value="active" {{ 'selected' if filters.status == 'active' }}>Active Only</option>
-          <option value="waived" {{ 'selected' if filters.status == 'waived' }}>Waived Only</option>
+          <option value="active" {{ 'selected' if filters.status == 'active' }}>Active only</option>
+          <option value="waived" {{ 'selected' if filters.status == 'waived' }}>Waived only</option>
           <option value="all" {{ 'selected' if filters.status == 'all' }}>All</option>
         </select>
       </div>
@@ -83,7 +83,7 @@
       </div>
       <button class="btn btn-primary" type="submit">Filter</button>
       <a class="btn" href="/deductions?period={{ period }}">Reset</a>
-      <a class="btn" href="/deductions">This Month</a>
+      <a class="btn" href="/deductions">This month</a>
     </form>
   </div>
 </div>
@@ -102,9 +102,9 @@
           <th>Category</th>
           <th class="num">Amount (₹)</th>
           <th>Reason</th>
-          <th class="m-hide">Date / Ref</th>
+          <th class="m-hide">Date / ref</th>
           <th>Status</th>
-          <th class="m-hide">Added By</th>
+          <th class="m-hide">Added by</th>
           <th></th>
         </tr>
       </thead>
@@ -122,7 +122,7 @@
               {{ item.category_label }}
             </span>
           </td>
-          <td data-label="Amount" class="num" style="font-weight:700;color:{{ 'var(--danger)' if item.status == 'active' else 'var(--muted)' }};">
+          <td data-label="Amount" class="num w-600 {{ 'c-danger' if item.status == 'active' else 'muted' }}">
             ₹{{ item.amount | plain }}
           </td>
           <td data-label="Reason">
@@ -136,7 +136,7 @@
               {{ 'Active' if item.status == 'active' else 'Waived' }}
             </span>
           </td>
-          <td data-label="Added By" class="m-hide small muted">
+          <td data-label="Added by" class="m-hide small muted">
             {{ item.created_by or 'System' }}
           </td>
           <td class="actions-cell">
@@ -162,7 +162,7 @@
               <form method="post" action="/deductions/{{ item.id }}/delete" data-confirm="Permanently delete this deduction?">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <input type="hidden" name="period" value="{{ period }}">
-                <button class="btn btn-sm btn-ghost" type="submit" title="Delete">✕</button>
+                <button class="btn btn-sm btn-danger" type="submit" title="Delete deduction" aria-label="Delete deduction">{{ icon('x') }}</button>
               </form>
             </div>
           </td>
@@ -172,7 +172,7 @@
           <td colspan="8" class="empty-state">
             No deductions or fines recorded for {{ period_label }}.
             <div class="mt-2">
-              <button class="btn btn-primary" onclick="document.getElementById('openAddModalBtn').click()">+ Add First Deduction</button>
+              <button class="btn btn-primary" data-click="openAddModalBtn">+ Add first deduction</button>
             </div>
           </td>
         </tr>
@@ -186,18 +186,19 @@
 <div id="addModal" class="modal-overlay">
   <div class="modal-box" role="dialog" aria-modal="true">
     <div class="modal-head">
-      <h3>Add Monthly Deduction / Penalty</h3>
-      <button type="button" class="btn btn-sm btn-ghost close-modal-btn">✕</button>
+      <h3>Add monthly deduction / penalty</h3>
+      <button type="button" class="btn btn-sm btn-ghost close-modal-btn" aria-label="Close">{{ icon('x') }}</button>
     </div>
-    <form method="post" action="/deductions/add">
+    <form method="post" action="/deductions/add" data-autosave="1">
       <div class="modal-body">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {{ form_errors(request, 'deduction-new') }}
         <input type="hidden" name="period" value="{{ period }}">
 
         <div class="field">
           <label for="addEmployee">Employee</label>
           <select id="addEmployee" name="employee_id" required>
-            <option value="">Select Employee...</option>
+            <option value="">Select employee…</option>
             {% for emp in employees %}
               <option value="{{ emp.id }}">{{ emp.name }} ({{ emp.code }}){% if emp.department %} · {{ emp.department }}{% endif %}</option>
             {% endfor %}
@@ -220,18 +221,18 @@
         </div>
 
         <div class="field">
-          <label for="addWorkDate">Incident / Applicable Date (Optional)</label>
+          <label for="addWorkDate">Incident / applicable date (optional)</label>
           <input id="addWorkDate" name="work_date" type="date">
         </div>
 
         <div class="field">
-          <label for="addReason">Reason & Justification</label>
+          <label for="addReason">Reason & justification</label>
           <textarea id="addReason" name="reason" rows="2" placeholder="e.g. Broken laptop adapter replacement, penalty for late submission" required></textarea>
         </div>
       </div>
       <div class="modal-foot">
         <button type="button" class="btn close-modal-btn">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Deduction</button>
+        <button type="submit" class="btn btn-primary">Save deduction</button>
       </div>
     </form>
   </div>
@@ -241,8 +242,8 @@
 <div id="editModal" class="modal-overlay">
   <div class="modal-box" role="dialog" aria-modal="true">
     <div class="modal-head">
-      <h3>Edit Deduction</h3>
-      <button type="button" class="btn btn-sm btn-ghost close-modal-btn">✕</button>
+      <h3>Edit deduction</h3>
+      <button type="button" class="btn btn-sm btn-ghost close-modal-btn" aria-label="Close">{{ icon('x') }}</button>
     </div>
     <form id="editForm" method="post" action="">
       <div class="modal-body">
@@ -285,8 +286,8 @@
 <div id="waiveModal" class="modal-overlay">
   <div class="modal-box" role="dialog" aria-modal="true">
     <div class="modal-head">
-      <h3>Waive Deduction</h3>
-      <button type="button" class="btn btn-sm btn-ghost close-modal-btn">✕</button>
+      <h3>Waive deduction</h3>
+      <button type="button" class="btn btn-sm btn-ghost close-modal-btn" aria-label="Close">{{ icon('x') }}</button>
     </div>
     <form id="waiveForm" method="post" action="">
       <div class="modal-body">
@@ -295,18 +296,18 @@
 
         <div class="kv mb-3">
           <div><span class="k">Employee</span><span class="v" id="waiveEmpDisplay">—</span></div>
-          <div><span class="k">Deduction Amount</span><span class="v" id="waiveAmountDisplay" style="color:var(--danger);font-weight:700;">—</span></div>
-          <div><span class="k">Original Reason</span><span class="v" id="waiveReasonDisplay">—</span></div>
+          <div><span class="k">Deduction amount</span><span class="v c-danger w-700" id="waiveAmountDisplay">—</span></div>
+          <div><span class="k">Original reason</span><span class="v" id="waiveReasonDisplay">—</span></div>
         </div>
 
         <div class="field">
-          <label for="waiveNote">Waiver Reason / Approval Note</label>
+          <label for="waiveNote">Waiver reason / approval note</label>
           <input id="waiveNote" name="reason" type="text" placeholder="e.g. Approved waiver by Director / first-time incident" required>
         </div>
       </div>
       <div class="modal-foot">
         <button type="button" class="btn close-modal-btn">Cancel</button>
-        <button type="submit" class="btn btn-danger">Confirm Waiver (₹0)</button>
+        <button type="submit" class="btn btn-danger">Confirm waiver (₹0)</button>
       </div>
     </form>
   </div>

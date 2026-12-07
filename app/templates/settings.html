@@ -1,20 +1,35 @@
 {% extends "base.html" %}
-{% block title %}Settings · {{ org_name }} HRMS{% endblock %}
+{% block title %}{{ section_label }} · Settings · {{ org_name }} HRMS{% endblock %}
 
 {% block content %}
-<div class="page-head">
-  <div class="titles">
-    <h1>Settings</h1>
-    <div class="sub">Organisation rules, logins, holidays and the face-service connection.</div>
-  </div>
-  <div class="page-actions"><a class="btn" href="/account/passkeys">Fingerprint sign-in</a></div>
-</div>
+{# ui-ux.md 9.3: a section list on the left, one section per address. On phones /settings is the list. #}
+<div class="settings-layout{{ ' is-index' if not explicit }}">
+  <nav class="settings-nav" aria-label="Settings sections">
+    <div class="settings-nav-head">
+      <h1>Settings</h1>
+      <a class="t-cap" href="/account/passkeys">Fingerprint sign-in</a>
+    </div>
+    <ul>
+      {% for slug, label, ico, hint in sections %}
+        <li><a href="/settings/{{ slug }}" class="{{ 'active' if slug == section and explicit }}{{ ' is-default' if slug == section and not explicit }}" {% if slug == section %}aria-current="page"{% endif %}>
+          {{ icon(ico) }}<span class="grow"><span class="settings-nav-label">{{ label }}</span><span class="settings-nav-hint">{{ hint }}</span></span>{{ icon('chevron-right', 'settings-nav-chev') }}
+        </a></li>
+      {% endfor %}
+    </ul>
+  </nav>
 
-<div class="grid grid-sidebar">
-  <div>
+  <div class="settings-main">
+    <div class="page-head">
+      <div class="titles">
+        <a class="back-link settings-back" href="/settings">{{ icon('chevron-left') }}<span>Settings</span></a>
+        <h2 class="settings-title">{{ section_label }}</h2>
+        <div class="sub">{{ section_hint }}</div>
+      </div>
+    </div>
+
     {% set cat_map = {
       'org_name': 'general', 'currency_symbol': 'general', 'company_notice_footer': 'general', 'notice_period_days': 'general', 'recognition_show_leaderboard': 'general',
-      'shift_start': 'shifts', 'shift_end': 'shifts', 'late_grace_minutes': 'shifts', 'half_day_min_minutes': 'shifts', 'standard_work_minutes': 'shifts', 'week_off_days': 'shifts', 'saturday_off_weeks': 'shifts', 'missing_punch_policy': 'shifts',
+      'shift_start': 'shifts', 'shift_end': 'shifts', 'late_grace_minutes': 'shifts', 'half_day_min_minutes': 'shifts', 'standard_work_minutes': 'shifts', 'week_off_days': 'shifts', 'saturday_off_weeks': 'shifts', 'missing_punch_policy': 'shifts', 'checkout_only_window_minutes': 'shifts',
       'late_policy_mode': 'late', 'late_slab_1_minutes': 'late', 'late_slab_1_penalty': 'late', 'late_slab_2_minutes': 'late', 'late_slab_2_penalty': 'late', 'auto_half_day_late_minutes': 'late', 'late_marks_per_half_lop': 'late',
       'pl_policy_mode': 'leaves', 'pl_accrual_per_month': 'leaves', 'pl_annual_quota': 'leaves', 'sl_annual_quota': 'leaves', 'cl_annual_quota': 'leaves', 'leave_carry_forward': 'leaves', 'leave_carry_forward_cycle': 'leaves', 'leave_max_carry_forward': 'leaves', 'annual_leave_types': 'leaves', 'pl_lop_threshold_days': 'leaves', 'on_leave_punch_policy': 'leaves',
       'payroll_basis_days': 'payroll', 'payroll_finalise_from_day': 'payroll', 'statutory_deductions_enabled': 'payroll', 'payroll_auto_send_whatsapp': 'payroll', 'payroll_auto_send_email': 'payroll',
@@ -22,27 +37,20 @@
       'hr_whatsapp_phone': 'whatsapp', 'notify_whatsapp_attendance': 'whatsapp', 'notify_whatsapp_reminders': 'whatsapp',
       'supabase_sync_enabled': 'supabase', 'supabase_db_url': 'supabase', 'supabase_sync_interval': 'supabase'
     } %}
-    <form class="card mb-3" method="post" action="/settings/values" id="settings-form">
+    {% set _rules = {'organisation': (['general'], 'Organisation rules'), 'attendance': (['shifts', 'late'], 'Attendance rules'), 'leave': (['leaves'], 'Leave rules'), 'payroll': (['payroll'], 'Payroll rules'), 'kiosk': (['kiosk'], 'Kiosk and self-punch rules'), 'messaging': (['whatsapp'], 'WhatsApp alerts'), 'integrations': (['supabase'], 'Cloud mirror settings')} %}
+    {% set rules_cats, rules_title = _rules.get(section, ([], '')) %}
+    {% if rules_cats %}
+      {% set ns = namespace(n=0) %}
+      {% for d in defs if cat_map.get(d[0], 'general') in rules_cats %}{% set ns.n = ns.n + 1 %}{% endfor %}
+      {% if ns.n %}
+    <form class="card mb-3" method="post" action="/settings/values" id="settings-form" data-anchor-section data-guard>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <div class="card-head"><h2>Attendance &amp; payroll rules</h2><span class="spacer"></span>
-        <span class="small muted">applies to new calculations immediately</span></div>
-      <div class="settings-nav-tabs" id="settingsNavTabs">
-        <button type="button" class="settings-tab-btn active" data-cat="all">All Settings</button>
-        <button type="button" class="settings-tab-btn" data-cat="general">🏢 Organisation</button>
-        <button type="button" class="settings-tab-btn" data-cat="shifts">⏰ Shifts</button>
-        <button type="button" class="settings-tab-btn" data-cat="late">⚠️ Late Policy</button>
-        <button type="button" class="settings-tab-btn" data-cat="leaves">🏖️ Leaves</button>
-        <button type="button" class="settings-tab-btn" data-cat="payroll">💰 Payroll</button>
-        {% set _smods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
-        {% if 'biometric_kiosk' in _smods %}<button type="button" class="settings-tab-btn" data-cat="kiosk">📱 Kiosk</button>{% endif %}
-        {% if 'omnichannel_apk' in _smods %}<button type="button" class="settings-tab-btn" data-cat="whatsapp">💬 WhatsApp</button>{% endif %}
-        {% if not saas_mode %}
-        <button type="button" class="settings-tab-btn" data-cat="supabase">☁️ Supabase</button>
-        {% endif %}
-      </div>
+      {{ return_field(request) }}
+      <div class="card-head"><h2>{{ rules_title }}</h2><span class="spacer"></span>
+        <span class="t-cap muted">Applies to new calculations straight away</span></div>
       <div class="card-body">
         <div class="form-row cols-2" id="settingsFieldsRow">
-          {% for key, default, label, kind, help_text in defs %}
+          {% for key, default, label, kind, help_text in defs if cat_map.get(key, 'general') in rules_cats %}
             <div class="field" id="field-{{ key }}" data-category="{{ cat_map.get(key, 'general') }}">
               <label for="s-{{ key }}">{{ label }}</label>
               {% if kind.startswith('select:') %}
@@ -64,10 +72,10 @@
                 </select>
               {% elif kind == 'weekdays' %}
                 {% set ticked = values.get(key, default).split(',') %}
-                <div id="s-{{ key }}" style="display:flex;flex-wrap:wrap;gap:.25rem .8rem;min-height:32px;align-items:center">
+                <div class="d-flex wrap items-center gap-xs minh-btn" id="s-{{ key }}">
                   <input type="hidden" name="{{ key }}__present" value="1">
                   {% for name in weekday_names %}
-                    <label class="checkline" style="font-weight:400;margin:0">
+                    <label class="checkline w-400 m-0">
                       <input type="checkbox" name="{{ key }}" value="{{ loop.index0 }}" {{ 'checked' if (loop.index0 | string) in ticked }}> {{ name[:3] }}
                     </label>
                   {% endfor %}
@@ -84,13 +92,113 @@
           {% endfor %}
         </div>
       </div>
-      <div class="card-foot sticky-save" style="display:flex;gap:.5rem;align-items:center">
+      <div class="card-foot sticky-save d-flex gap-sm items-center">
         <button class="btn btn-primary" type="submit">Save changes</button>
-        <span class="small muted">Week off: {{ week_off_label }}</span>
+        {% if section == 'attendance' %}<span class="t-cap muted">Weekly off: {{ week_off_label }}</span>{% endif %}
       </div>
     </form>
 
-    <div class="card flush mb-3">
+      {% endif %}
+    {% endif %}
+
+    {% if section == 'leave' %}
+    <div class="card mb-3" id="holidays" data-anchor-section>
+      <div class="card-head"><h3>Holidays</h3><span class="spacer"></span><span class="t-cap muted">{{ holidays | length }} this year · weekly off {{ week_off_label }}</span></div>
+      <div class="card-body">
+        <p class="mt-0">Holidays are kept with leave, where people look for them.</p>
+        <a class="btn" href="/leave?tab=holidays">Open holidays {{ icon('chevron-right') }}</a>
+      </div>
+    </div>
+    {% elif section == 'shifts' %}
+    <div class="card mb-3" id="shifts" data-anchor-section>
+      <div class="card-head"><h3>Work shifts</h3><span class="spacer"></span>
+        <span class="small muted">{{ shifts|length }} shift(s)</span></div>
+      <div class="card-body">
+        <form method="post" action="/settings/shifts" class="mb-3">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <div class="field"><label for="shift_name">Shift name</label>
+            <input id="shift_name" name="name" type="text" required placeholder="e.g. Night Shift / Morning Shift"></div>
+          <div class="form-row cols-2">
+            <div class="field"><label for="s_start">Start time</label><input id="s_start" name="start_time" type="time" required value="{{ values.get('shift_start', '09:30') }}"></div>
+            <div class="field"><label for="s_end">End time</label><input id="s_end" name="end_time" type="time" required value="{{ values.get('shift_end', '18:30') }}"></div>
+          </div>
+          <div class="form-row cols-2">
+            <div class="field"><label for="s_grace">Grace (mins)</label><input id="s_grace" name="grace_minutes" type="number" min="0" value="{{ values.get('late_grace_minutes', '15') }}"></div>
+            <div class="field"><label for="s_half">Half-day (mins)</label><input id="s_half" name="half_day_minutes" type="number" min="0" value="{{ values.get('half_day_min_minutes', '240') }}"></div>
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">+ Add shift</button>
+        </form>
+
+        <div class="kv">
+          {% for s in shifts %}
+            <div class="col items-start py-md px-0 bb" id="shift-{{ s.id }}" data-anchor-row>
+              <div class="d-flex w-full justify-between items-center gap-sm wrap">
+                <div>
+                  <strong>{{ s.name }}</strong>
+                  {% if s.is_default %}
+                    <span class="chip chip-primary ml-xs" title="Synced with Attendance &amp; payroll rules">Default</span>
+                  {% endif %}
+                </div>
+                <div class="d-flex gap-xs items-center">
+                  <button class="btn btn-sm btn-ghost" type="button" data-toggle-row="edit-shift-{{ s.id }}">Edit</button>
+                  {% if not s.is_default %}
+                    <form class="d-inline" method="post" action="/settings/shifts/{{ s.id }}/default">
+                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                      <button class="btn btn-sm btn-ghost" type="submit">Make default</button>
+                    </form>
+                    <form class="d-inline" method="post" action="/settings/shifts/{{ s.id }}/delete" data-confirm="Delete shift '{{ s.name }}'?">
+                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                      <button class="btn btn-sm btn-danger" type="submit" title="Delete shift" aria-label="Delete shift">{{ icon('x') }}</button>
+                    </form>
+                  {% endif %}
+                </div>
+              </div>
+              <div class="small muted mt-2xs">
+                {{ s.start_time }} – {{ s.end_time }} · Grace: {{ s.grace_minutes }}m · Half-day: {{ s.half_day_minutes }}m
+              </div>
+
+              <div id="edit-shift-{{ s.id }}" class="hidden mt-md p-md bg-ground bordered r-sm w-full">
+                <form method="post" action="/settings/shifts/{{ s.id }}/edit">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <div class="w-600 t-cap mb-sm ink">Edit Shift: {{ s.name }}</div>
+                  <div class="field mb-1">
+                    <label>Shift name</label>
+                    <input name="name" type="text" required value="{{ s.name }}">
+                  </div>
+                  <div class="form-row cols-2 mb-1">
+                    <div class="field">
+                      <label>Start time</label>
+                      <input name="start_time" type="time" required value="{{ s.start_time }}">
+                    </div>
+                    <div class="field">
+                      <label>End time</label>
+                      <input name="end_time" type="time" required value="{{ s.end_time }}">
+                    </div>
+                  </div>
+                  <div class="form-row cols-2 mb-1">
+                    <div class="field">
+                      <label>Grace (mins)</label>
+                      <input name="grace_minutes" type="number" min="0" value="{{ s.grace_minutes }}">
+                    </div>
+                    <div class="field">
+                      <label>Half-day (mins)</label>
+                      <input name="half_day_minutes" type="number" min="0" value="{{ s.half_day_minutes }}">
+                    </div>
+                  </div>
+                  <div class="d-flex gap-sm mt-sm">
+                    <button class="btn btn-primary btn-sm" type="submit">Save shift</button>
+                    <button class="btn btn-ghost btn-sm" type="button" data-toggle-row="edit-shift-{{ s.id }}">Cancel</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    {% elif section == 'logins' %}
+    <div class="card flush mb-3" id="logins" data-anchor-section>
       <div class="card-head"><h2>Logins</h2><span class="spacer"></span>
         <span class="small muted">HR = everything · kiosk = scanner only</span></div>
       <div class="table-wrap">
@@ -98,14 +206,14 @@
           <thead><tr><th>Username</th><th>Role</th><th>Device</th><th>Status</th><th>Last login</th><th></th></tr></thead>
           <tbody>
           {% for item in users %}
-            <tr>
+            <tr id="user-{{ item.id }}">
               <td data-label="Username"><strong>{{ item.username }}</strong><span class="sub">{{ item.display_name or '' }}{% if item.email %} · {{ item.email }}{% endif %}</span></td>
               <td data-label="Role"><span class="chip {{ 'chip-primary' if item.role == 'hr' else 'chip-info' }}">{{ item.role }}</span></td>
               <td data-label="Device">{{ item.device_label or '—' }}</td>
               <td data-label="Status"><span class="chip {{ 'chip-ok' if item.active else 'chip-muted' }}">{{ 'active' if item.active else 'disabled' }}</span></td>
               <td data-label="Last login">{{ item.last_login_at | nice_date('%d %b %Y') if item.last_login_at else 'never' }}</td>
               <td class="actions-cell">
-                <details class="disclosure" style="margin:0">
+                <details class="disclosure m-0" data-open-on-target>
                   <summary class="btn btn-sm">Manage</summary>
                   <div class="card-body">
                     <form method="post" action="/settings/users/{{ item.id }}/password" class="mb-2">
@@ -148,17 +256,7 @@
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><h2>Audit trail</h2><span class="spacer"></span><a class="btn btn-sm" href="/audit">Open full log</a></div>
-      <div class="card-body small muted">
-        Every login, employee change, salary revision, leave application, payroll action and kiosk scan is recorded
-        with the acting user and timestamp. Use it when a number is disputed.
-      </div>
-    </div>
-  </div>
-
-  <div>
-    <div class="card mb-3">
+    <div class="card mb-3" id="add-login" data-anchor-section>
       <div class="card-head"><h3>Add a login</h3></div>
       <div class="card-body">
         <form method="post" action="/settings/users">
@@ -171,8 +269,8 @@
             <select id="role" name="role">
               {% if 'biometric_kiosk' in (enabled_modules or ['biometric_kiosk']) %}<option value="kiosk">kiosk — scanner only</option>{% endif %}
               <option value="hr">hr — full access</option>
-              <option value="admin">admin — Company Admin</option>
-              <option value="staff">staff — Scoped HR / Dept Staff</option>
+              <option value="admin">admin — company admin</option>
+              <option value="staff">staff — scoped HR / dept staff</option>
             </select></div>
           <div class="field"><label for="display_name">Display name</label>
             <input id="display_name" name="display_name" type="text" placeholder="Back gate scanner"></div>
@@ -186,58 +284,59 @@
       </div>
     </div>
 
-    <div class="card mb-3" id="team">
-      <div class="card-head"><h3>Staff Permissions &amp; Login OTP</h3></div>
+    {% elif section == 'permissions' %}
+    <div class="card mb-3" id="team" data-anchor-section>
+      <div class="card-head"><h3>Staff permissions &amp; login OTP</h3></div>
       <div class="card-body">
-        <form id="staffRbacForm" onsubmit="return saveStaffRbac(event)">
+        <form id="staffRbacForm" data-onsubmit="saveStaffRbac" data-args='["$event"]'>
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <div class="field"><label for="rbacUser">Staff User</label>
-            <select id="rbacUser" name="user_id" required onchange="loadStaffRbac(this.value)">
+          <div class="field"><label for="rbacUser">Staff user</label>
+            <select id="rbacUser" name="user_id" required data-onchange="loadStaffRbac" data-args='["$value"]'>
               {% for u in users if u.role in ('hr', 'admin', 'staff') %}
               <option value="{{ u.id }}">{{ u.username }} ({{ u.role }})</option>
               {% endfor %}
             </select>
           </div>
-          <div class="field"><label for="rbacRole">Access Role</label>
+          <div class="field"><label for="rbacRole">Access role</label>
             <select id="rbacRole" name="role">
-              <option value="staff">Scoped Staff (Custom Permissions)</option>
-              <option value="admin">Company Admin (Full Access)</option>
-              <option value="hr">Legacy HR (Full Access)</option>
+              <option value="staff">Scoped staff (custom permissions)</option>
+              <option value="admin">Company admin (full access)</option>
+              <option value="hr">Legacy HR (full access)</option>
             </select>
           </div>
-          <div class="field"><label for="rbacDepts">Department Scope (Hold Ctrl/Cmd for multiple; empty = All)</label>
+          <div class="field"><label for="rbacDepts">Department scope (hold Ctrl/Cmd for multiple; empty = all)</label>
             <select id="rbacDepts" name="dept_scope" multiple size="3">
               {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
             </select>
           </div>
-          <div class="field"><label for="rbacOtpMode">Login OTP Security</label>
+          <div class="field"><label for="rbacOtpMode">Login OTP security</label>
             <select id="rbacOtpMode" name="login_otp_mode">
-              <option value="off">Off (Password / Passkey only)</option>
-              <option value="self">Self OTP (Sent to Staff Email/WhatsApp)</option>
-              <option value="approver">Approver OTP (Sent to Admin / Designated Approver)</option>
+              <option value="off">Off (password / passkey only)</option>
+              <option value="self">Self OTP (sent to staff email/WhatsApp)</option>
+              <option value="approver">Approver OTP (sent to admin / designated approver)</option>
             </select>
           </div>
-          <div class="field"><label for="rbacApprover">Designated OTP Approver</label>
+          <div class="field"><label for="rbacApprover">Designated OTP approver</label>
             <select id="rbacApprover" name="login_otp_approver_id">
-              <option value="">Auto (Active Company Admin)</option>
+              <option value="">Auto (active company admin)</option>
               {% for u in users if u.role in ('hr', 'admin', 'staff') and u.active %}
               <option value="{{ u.id }}">{{ u.display_name or u.username }}</option>
               {% endfor %}
             </select>
           </div>
-          <div class="field"><label>Granular Permissions (Filtered by Active SaaS Plan)</label>
-            <div style="display:grid;gap:6px;max-height:220px;overflow:auto;padding:8px;border:1px solid var(--border,#e8e5e3);border-radius:8px;">
+          <div class="field"><label>Granular permissions (filtered by active SaaS plan)</label>
+            <div class="d-grid gap-sm ov-auto p-sm bordered r-lg maxh-sm">
               {% for pkey, pgroup, plabel, pmod in permission_defs %}
                 {% if pmod in enabled_modules %}
-                <label style="display:flex;align-items:center;gap:8px;font-weight:400;margin:0;">
+                <label class="d-flex items-center gap-sm w-400 m-0">
                   <input type="checkbox" name="permissions" value="{{ pkey }}"> <span><strong>{{ pgroup }}:</strong> {{ plabel }}</span>
                 </label>
                 {% endif %}
               {% endfor %}
             </div>
           </div>
-          <button class="btn btn-primary btn-block" type="submit">Save Staff Permissions</button>
-          <div id="rbacStatus" class="hint" style="margin-top:8px;"></div>
+          <button class="btn btn-primary btn-block" type="submit">Save staff permissions</button>
+          <div id="rbacStatus" class="hint mt-sm"></div>
         </form>
         <script>
         const USERS_RBAC = {{ users_rbac | tojson }};
@@ -262,14 +361,14 @@
           const form = e.target;
           const uid = form.user_id.value;
           const st = document.getElementById('rbacStatus');
-          st.textContent = 'Saving...';
+          st.textContent = 'Saving…';
           st.style.color = '';
           try {
             const res = await fetch('/settings/users/' + uid + '/rbac', { method: 'POST', body: new FormData(form) });
             const payload = await res.json().catch(() => ({}));
             if (!res.ok) {
               st.textContent = payload.detail || 'Failed to update staff permissions.';
-              st.style.color = 'var(--danger, #b91c1c)';
+              st.style.color = 'var(--danger)';
               return false;
             }
             USERS_RBAC[String(uid)] = {
@@ -280,10 +379,10 @@
               login_otp_approver_id: payload.login_otp_approver_id || null,
             };
             st.textContent = 'Staff permissions & OTP security saved.';
-            st.style.color = 'var(--ok, #15803d)';
+            st.style.color = 'var(--success)';
           } catch (err) {
             st.textContent = 'Network error saving staff permissions.';
-            st.style.color = 'var(--danger, #b91c1c)';
+            st.style.color = 'var(--danger)';
           }
           return false;
         }
@@ -291,8 +390,9 @@
       </div>
     </div>
 
+    {% elif section == 'kiosk' %}
     {% if 'biometric_kiosk' in (enabled_modules or ['biometric_kiosk']) %}
-    <div class="card mb-3">
+    <div class="card mb-3" id="face" data-anchor-section>
       <div class="card-head"><h3>Face service</h3><span class="spacer"></span>
         <span class="chip {{ 'chip-ok' if health.ok else 'chip-danger' }}">{{ 'connected' if health.ok else 'offline' }}</span></div>
       <div class="card-body">
@@ -310,7 +410,7 @@
         </div>
 
         {% if not health.ok %}
-          <div class="alert alert-err mt-2" style="margin-bottom:0">
+          <div class="alert alert-err mt-2 mb-0">
             <div class="small">
               {% if saas_mode %}
                 <strong>Face recognition is currently offline.</strong><br>
@@ -324,7 +424,7 @@
             </div>
           </div>
         {% elif collection and collection.face_count is defined and collection.face_count != employee_stats.face_enrolled %}
-          <div class="alert alert-warn mt-2" style="margin-bottom:0">
+          <div class="alert alert-warn mt-2 mb-0">
             <div class="small">The face collection has {{ collection.face_count }} templates but HRMS tracks
               {{ employee_stats.face_enrolled }} enrolments. Someone was probably deleted from the Face API directly —
               re-enrol the affected people to be safe.</div>
@@ -332,13 +432,14 @@
         {% endif %}
 
         {% if not saas_mode and collection and collection.error %}
-          <div class="alert alert-warn mt-2" style="margin-bottom:0"><div class="small">{{ collection.error }}</div></div>
+          <div class="alert alert-warn mt-2 mb-0"><div class="small">{{ collection.error }}</div></div>
         {% endif %}
       </div>
     </div>
     {% endif %}
 
-    <div class="card mb-3">
+    {% elif section == 'messaging' %}
+    <div class="card mb-3" id="email" data-anchor-section>
       <div class="card-head"><h3>Email delivery</h3><span class="spacer"></span>
         <span class="chip {{ 'chip-ok' if settings.smtp_host else 'chip-muted' }}">{{ 'SMTP' if settings.smtp_host else 'console' }}</span></div>
       <div class="card-body">
@@ -353,7 +454,7 @@
         <form method="post" action="/notifications/test">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="channel" value="email">
-          <input type="hidden" name="return_to" value="/settings">
+          <input type="hidden" name="return_to" value="/settings/messaging#email">
           <div class="field"><label for="test-recipient">Send a test email to</label>
             <input id="test-recipient" name="recipient" type="email" required placeholder="you@company.com"></div>
           <button class="btn btn-block" type="submit">Send test email</button>
@@ -362,10 +463,10 @@
     </div>
 
     {% if 'omnichannel_apk' in (enabled_modules or ['omnichannel_apk']) %}
-    <div class="card mb-3" id="whatsapp">
+    <div class="card mb-3" id="whatsapp" data-anchor-section>
       <div class="card-head">
-        <h3 style="display:flex;align-items:center;gap:6px">
-          <span>📱 WhatsApp Linked Device</span>
+        <h3 class="d-flex items-center gap-sm">
+          <span>{{ icon('phone') }} WhatsApp linked device</span>
         </h3>
         <span class="spacer"></span>
         {% if whatsapp_info.status == 'WORKING' %}
@@ -383,162 +484,163 @@
 
         {% if whatsapp_info.status == 'WORKING' %}
           <!-- Connected Status Box -->
-          <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:12px;padding:1.15rem 1.25rem;margin-bottom:1.25rem">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;flex-wrap:wrap">
-              <div style="display:flex;align-items:center;gap:0.85rem">
-                <div style="width:44px;height:44px;border-radius:50%;background:#DCFCE7;display:flex;align-items:center;justify-content:center;font-size:1.4rem;flex-shrink:0">
-                  🟢
+          <div class="bg-ok-soft bordered bc-ok-soft r-lg py-lg px-xl mb-xl">
+            <div class="d-flex items-start justify-between gap-lg wrap">
+              <div class="d-flex items-center gap-md">
+                <div class="r-full bg-ok-soft d-flex items-center justify-center t-h1 shrink-0 w-44 h-44">
+                  {{ icon('check-circle') }}
                 </div>
                 <div>
-                  <div style="font-weight:700;color:#15803D;font-size:1.05rem;display:flex;align-items:center;gap:6px">
+                  <div class="w-700 c-ok t-body d-flex items-center gap-sm">
                     <span>WhatsApp Connected &amp; Active</span>
                   </div>
-                  <div class="small text-muted" style="margin-top:3px;line-height:1.4">
+                  <div class="small text-muted mt-xs lh-body">
                     {% set raw_id = whatsapp_info.me.id.split('@')[0] if whatsapp_info.me and whatsapp_info.me.id else '' %}
                     Number: <strong>+{{ raw_id }}</strong>
                     {% if whatsapp_info.me and whatsapp_info.me.pushName %}
                       &bull; Name: <strong>{{ whatsapp_info.me.pushName }}</strong>
                     {% endif %}
-                    &bull; Engine: <span class="badge" style="background:#E2E8F0;color:#334155;font-size:0.75rem;padding:2px 6px;border-radius:4px">NOWEB</span>
+                    &bull; Engine: <span class="badge bg-rule ink t-cap py-2xs px-sm r-sm">NOWEB</span>
                   </div>
                 </div>
               </div>
               <div>
                 <form method="post" action="/settings/whatsapp/logout" data-confirm="Are you sure you want to unlink WhatsApp? Notification delivery to employee WhatsApp will pause until a device is re-linked.">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button type="submit" class="btn btn-sm btn-ghost" style="color:var(--danger);border:1px solid rgba(239,68,68,0.3);background:#FEF2F2;cursor:pointer">
-                    🔴 Unlink / Disconnect
+                  <button type="submit" class="btn btn-sm btn-danger">
+                    Unlink / disconnect
                   </button>
                 </form>
               </div>
             </div>
 
             <!-- Active automated services -->
-            <div style="margin-top:1rem;padding-top:0.85rem;border-top:1px dashed #BBF7D0;display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:0.75rem">
-              <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:#166534">
-                <span>✓</span> <strong>Punch-In / Out Alerts (Kiosk &amp; Field)</strong>
+            <div class="mt-lg pt-md bt b-dashed bc-ok-soft d-grid gap-md grid-fit-sm">
+              <div class="d-flex items-center gap-sm t-cap c-ok">
+                <span>{{ icon('check') }}</span> <strong>Punch-In / Out Alerts (Kiosk &amp; Field)</strong>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:#166534">
-                <span>✓</span> <strong>Salary Slip PDF Attachments</strong>
+              <div class="d-flex items-center gap-sm t-cap c-ok">
+                <span>{{ icon('check') }}</span> <strong>Salary Slip PDF Attachments</strong>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:#166534">
-                <span>✓</span> <strong>Leave &amp; Missed-Punch Updates</strong>
+              <div class="d-flex items-center gap-sm t-cap c-ok">
+                <span>{{ icon('check') }}</span> <strong>Leave &amp; Missed-Punch Updates</strong>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:#166534">
-                <span>✓</span> <strong>Shift Check-In &amp; Check-Out Reminders</strong>
+              <div class="d-flex items-center gap-sm t-cap c-ok">
+                <span>{{ icon('check') }}</span> <strong>Shift Check-In &amp; Check-Out Reminders</strong>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:#166534">
-                <span>✓</span> <strong>Birthday &amp; Anniversary Greetings</strong>
+              <div class="d-flex items-center gap-sm t-cap c-ok">
+                <span>{{ icon('check') }}</span> <strong>Birthday &amp; Anniversary Greetings</strong>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:#166534">
-                <span>✓</span> <strong>Daily HR Morning Attendance Digest</strong>
+              <div class="d-flex items-center gap-sm t-cap c-ok">
+                <span>{{ icon('check') }}</span> <strong>Daily HR Morning Attendance Digest</strong>
               </div>
             </div>
           </div>
 
           <!-- HR Daily Digest Phone Form -->
-          <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:1rem;margin-top:1rem">
-            <div style="font-weight:600;font-size:0.9rem;margin-bottom:0.25rem">📊 HR / Admin Daily Digest WhatsApp Number</div>
+          <div class="bg-subtle bordered r-lg p-lg mt-lg">
+            <div class="w-600 t-cap mb-xs">{{ icon('bar-chart') }} HR / Admin Daily Digest WhatsApp Number</div>
             <div class="small muted mb-2">Receives daily 10:00 AM attendance summary report and employee leave request alerts.</div>
             <form method="post" action="/settings/value">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              {{ return_field(request) }}
               <input type="hidden" name="key" value="hr_whatsapp_phone">
-              <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
-                <input name="value" type="tel" placeholder="e.g. 916263638053" value="{{ values.get('hr_whatsapp_phone', '') }}" style="flex:1;min-width:200px">
-                <button class="btn btn-primary" type="submit">Save HR Number</button>
+              <div class="d-flex gap-sm items-center wrap">
+                <input class="flex-1 minw-md" name="value" type="tel" placeholder="e.g. 916263638053" value="{{ values.get('hr_whatsapp_phone', '') }}">
+                <button class="btn btn-primary" type="submit">Save HR number</button>
               </div>
             </form>
           </div>
 
           <!-- Test WhatsApp Message Form -->
-          <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:1rem;margin-top:1rem">
-            <div style="font-weight:600;font-size:0.9rem;margin-bottom:0.25rem">🧪 Send Test WhatsApp Message</div>
+          <div class="bg-subtle bordered r-lg p-lg mt-lg">
+            <div class="w-600 t-cap mb-xs">Send Test WhatsApp Message</div>
             <div class="small muted mb-3">Verify message delivery to any WhatsApp mobile number directly from your linked device.</div>
             <form method="post" action="/settings/whatsapp/test">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
-                <input id="wa-test-phone" name="phone" type="tel" placeholder="Mobile Number (e.g. 9876543210)" required style="flex:1;min-width:200px">
-                <input name="message" type="text" placeholder="Optional custom message..." style="flex:1;min-width:200px">
-                <button class="btn btn-primary" type="submit">Send Test Message</button>
+              <div class="d-flex gap-sm items-center wrap">
+                <input class="flex-1 minw-md" id="wa-test-phone" name="phone" type="tel" placeholder="Mobile Number (e.g. 9876543210)" required>
+                <input class="flex-1 minw-md" name="message" type="text" placeholder="Optional custom message…">
+                <button class="btn btn-primary" type="submit">Send test message</button>
               </div>
             </form>
           </div>
 
         {% else %}
-          <div style="padding:0.5rem 0">
+          <div class="py-sm px-0">
             <!-- Tabs / Segmented switcher -->
-            <div style="display:flex;justify-content:center;gap:8px;margin-bottom:1.2rem;flex-wrap:wrap">
-              <button type="button" id="tab-btn-pair" class="btn btn-sm btn-primary" style="font-weight:600">
-                📱 Link with Phone Number (No Camera)
+            <div class="d-flex justify-center gap-sm mb-xl wrap">
+              <button type="button" id="tab-btn-pair" class="btn btn-sm btn-primary w-600">
+                {{ icon('phone') }} Link with phone number (no camera)
               </button>
-              <button type="button" id="tab-btn-qr" class="btn btn-sm btn-ghost" style="font-weight:600">
-                📷 Scan QR Code
+              <button type="button" id="tab-btn-qr" class="btn btn-sm btn-ghost w-600">
+                {{ icon('camera') }} Scan QR Code
               </button>
             </div>
 
             <!-- View 1: Link with Phone Number (Pairing Code) -->
-            <div id="wa-view-pair" style="max-width:380px;margin:0 auto;text-align:left">
+            <div class="mx-auto left maxw-sm" id="wa-view-pair">
               <div class="field mb-2">
-                <label for="wa-pair-phone" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:4px">
-                  WhatsApp Mobile Number
+                <label class="t-cap w-600 d-block mb-xs" for="wa-pair-phone">
+                  WhatsApp mobile number
                 </label>
-                <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
-                  <input id="wa-pair-phone" type="tel" placeholder="e.g. 9876543210" style="flex:1;min-width:0" autocomplete="tel">
-                  <button class="btn btn-primary" type="button" id="wa-get-code-btn">Get Code</button>
+                <div class="d-flex gap-sm wrap">
+                  <input class="flex-1 min-w-0" id="wa-pair-phone" type="tel" placeholder="e.g. 9876543210" autocomplete="tel">
+                  <button class="btn btn-primary" type="button" id="wa-get-code-btn">Get code</button>
                 </div>
                 <div class="small muted mt-1">Enter the 10-digit phone number of your company WhatsApp.</div>
               </div>
 
-              <div id="wa-code-loading" style="display:none;text-align:center;padding:1rem">
-                <span class="small muted">⏳ Generating WhatsApp pairing code... Please wait.</span>
+              <div class="center p-lg" id="wa-code-loading" style="display: none">
+                <span class="small muted">{{ icon('clock-edit') }} Getting a WhatsApp pairing code…</span>
               </div>
 
-              <div id="wa-code-error" class="small mt-2" style="display:none;color:var(--danger);background:#FEF2F2;padding:0.5rem 0.75rem;border-radius:6px;border:1px solid #FCA5A5"></div>
+              <div id="wa-code-error" class="small mt-2 c-danger bg-danger-soft py-sm px-md r-sm bordered bc-danger-soft" style="display: none"></div>
 
-              <div id="wa-code-box" style="display:none;margin-top:1rem;background:#F8FAFC;border:2px dashed #94A3B8;border-radius:12px;padding:1rem;text-align:center">
-                <div class="small muted" style="font-weight:600;text-transform:uppercase;letter-spacing:1px;font-size:0.75rem">
+              <div class="mt-lg bg-subtle r-lg p-lg center dropzone" id="wa-code-box" style="display: none">
+                <div class="small muted w-600 t-cap">
                   Enter this code on your phone
                 </div>
-                <div id="wa-code-display" style="font-size:2rem;font-weight:800;letter-spacing:6px;color:var(--primary);margin:0.5rem 0;font-family:monospace">
+                <div class="w-700 c-primary my-sm mx-0 mono icon-hero" id="wa-code-display">
                   ----
                 </div>
-                <div class="small muted" style="text-align:left;line-height:1.5;margin-top:0.75rem;background:#fff;padding:0.85rem;border-radius:8px;border:1px solid var(--border)">
+                <div class="small muted left lh-body mt-md bg-paper p-md r-lg bordered">
                   <strong>How to enter the code on your phone:</strong><br>
-                  1. Open WhatsApp and go to <strong>Linked devices → Link a device</strong>.<br>
+                  1. Open WhatsApp and go to <strong>Linked devices › Link a device</strong>.<br>
                   2. Tap <strong>"Link with phone number instead"</strong> at the bottom of the screen.<br>
                   3. Enter the 8-character code shown above.<br>
-                  <span style="color:#15803D;font-weight:600">✓ WhatsApp connects as soon as the code is entered.</span>
+                  <span class="c-ok w-600">{{ icon('check') }} WhatsApp connects as soon as the code is entered.</span>
                 </div>
               </div>
             </div>
 
             <!-- View 2: Scan QR Code -->
-            <div id="wa-view-qr" style="display:none;text-align:center">
+            <div class="center" id="wa-view-qr" style="display: none">
               {% if whatsapp_info.status == 'SCAN_QR_CODE' %}
-                <div style="display:inline-block;padding:0.75rem;background:#fff;border:2px dashed var(--border);border-radius:12px;margin-bottom:0.75rem">
-                  <img id="wa-qr-img" src="/settings/whatsapp/qr" alt="Scan WhatsApp QR" style="width:200px;height:200px;display:block">
+                <div class="d-iblock p-md bg-paper r-lg mb-md dropzone">
+                  <img class="d-block sq-200" id="wa-qr-img" src="/settings/whatsapp/qr" alt="Scan WhatsApp QR">
                 </div>
-                <div style="font-size:0.85rem;font-weight:600;margin-bottom:0.3rem">
+                <div class="t-cap w-600 mb-xs">
                   Point your phone camera here to link WhatsApp
                 </div>
-                <div class="small muted mb-3" style="max-width:320px;margin-left:auto;margin-right:auto;line-height:1.4">
+                <div class="small muted mb-3 lh-body maxw-xs ml-auto mr-auto">
                   1. Open WhatsApp on your official phone.<br>
                   2. Tap <strong>Linked Devices &gt; Link a Device</strong>.<br>
                   3. Scan this QR code.
                 </div>
                 <form method="post" action="/settings/whatsapp/start">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button class="btn btn-sm btn-ghost" type="submit">🔄 Refresh QR Code</button>
+                  <button class="btn btn-sm btn-ghost" type="submit">{{ icon('refresh') }} Refresh QR Code</button>
                 </form>
               {% else %}
-                <div style="margin-bottom:0.75rem">
-                  <span style="font-size:2.2rem">📲</span>
-                  <div style="font-weight:600;margin-top:0.4rem">WhatsApp is currently not linked</div>
-                  <div class="small muted" style="margin-top:2px">Click the button below to generate a QR code for linking.</div>
+                <div class="mb-md">
+                  <span class="icon-hero">{{ icon('phone') }}</span>
+                  <div class="w-600 mt-sm">WhatsApp is currently not linked</div>
+                  <div class="small muted mt-2xs">Click the button below to generate a QR code for linking.</div>
                 </div>
                 <form method="post" action="/settings/whatsapp/start">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button class="btn btn-primary" type="submit">🚀 Generate WhatsApp QR Code</button>
+                  <button class="btn btn-primary" type="submit">Generate WhatsApp QR code</button>
                 </form>
               {% endif %}
             </div>
@@ -548,17 +650,18 @@
     </div>
     {% endif %}
 
+    {% elif section == 'integrations' %}
     {% if not saas_mode %}
     <!-- Supabase Cloud Sync Card -->
-    <div id="supabase" class="card mb-3">
+    <div id="supabase" class="card mb-3" data-anchor-section>
       <div class="card-head">
-        <h3>☁️ Supabase Cloud Database Mirror</h3>
+        <h3>{{ icon('cloud') }} Supabase cloud database mirror</h3>
         <span class="spacer"></span>
         {% if supabase_status.enabled and supabase_status.db_url_configured %}
           {% if supabase_status.last_error %}
-            <span class="chip" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA">Sync Paused</span>
+            <span class="chip bg-danger-soft c-danger bordered bc-danger-soft">Sync Paused</span>
           {% elif supabase_status.last_synced %}
-            <span class="chip" style="background:#F0FDF4;color:#15803D;border:1px solid #BBF7D0">Active &bull; Synced</span>
+            <span class="chip bg-ok-soft c-ok bordered bc-ok-soft">Active &bull; Synced</span>
           {% else %}
             <span class="chip chip-primary">Enabled</span>
           {% endif %}
@@ -573,27 +676,27 @@
         </p>
 
         <!-- Status Box -->
-        <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:1rem;margin-bottom:1.25rem">
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:1rem;font-size:0.875rem">
+        <div class="bg-subtle bordered r-lg p-lg mb-xl">
+          <div class="d-grid gap-lg t-cap grid-fit-md">
             <div>
               <div class="small muted">Sync Engine Status</div>
-              <div style="font-weight:600;margin-top:2px">
+              <div class="w-600 mt-2xs">
                 {% if supabase_status.enabled %}
-                  <span style="color:#15803D">● Enabled &amp; Running</span>
+                  <span class="c-ok">● Enabled &amp; Running</span>
                 {% else %}
-                  <span style="color:var(--muted)">○ Disabled (Local SQLite Only)</span>
+                  <span class="muted">○ Disabled (Local SQLite Only)</span>
                 {% endif %}
               </div>
             </div>
             <div>
               <div class="small muted">Configured Target</div>
-              <div class="mono" style="font-weight:600;margin-top:2px;font-size:0.82rem;word-break:break-all">
+              <div class="mono w-600 mt-2xs t-cap break-word">
                 {{ supabase_status.masked_db_url or '— Not configured —' }}
               </div>
             </div>
             <div>
               <div class="small muted">Last Synced</div>
-              <div style="font-weight:600;margin-top:2px">
+              <div class="w-600 mt-2xs">
                 {% if supabase_status.last_synced %}
                   {{ supabase_status.last_synced }}
                   <span class="small muted">({{ supabase_status.last_synced_seconds }}s ago)</span>
@@ -604,7 +707,7 @@
             </div>
             <div>
               <div class="small muted">Mirrored Rows</div>
-              <div style="font-weight:600;margin-top:2px">
+              <div class="w-600 mt-2xs">
                 {{ supabase_status.total_rows_synced }} rows
                 {% if supabase_status.last_stats %}
                   <span class="small muted">({{ supabase_status.last_stats|length }} tables)</span>
@@ -614,7 +717,7 @@
           </div>
 
           {% if supabase_status.last_error %}
-            <div style="margin-top:0.85rem;padding:0.6rem 0.8rem;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:6px;color:#991B1B;font-size:0.82rem">
+            <div class="mt-md py-sm px-md bg-danger-soft bordered bc-danger-soft r-sm c-danger t-cap">
               <strong>Error:</strong> {{ supabase_status.last_error }}
             </div>
           {% endif %}
@@ -625,49 +728,49 @@
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           
           <div class="field mb-3">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600">
-              <input type="checkbox" name="enabled" value="1" {% if supabase_status.enabled %}checked{% endif %} style="width:18px;height:18px">
-              <span>Enable Background Cloud Database Sync</span>
+            <label class="d-flex items-center gap-sm pointer w-600">
+              <input class="sq-18" type="checkbox" name="enabled" value="1" {% if supabase_status.enabled %}checked{% endif %}>
+              <span>Enable background cloud database sync</span>
             </label>
-            <div class="small muted" style="margin-left:26px">When enabled, background daemon thread replicates data version changes every {{ supabase_status.interval }}s.</div>
+            <div class="small muted ml-2xl">When enabled, background daemon thread replicates data version changes every {{ supabase_status.interval }}s.</div>
           </div>
 
           <div class="field mb-3">
-            <label for="sb_db_url">Supabase PostgreSQL Connection URI</label>
+            <label for="sb_db_url">Supabase PostgreSQL connection URI</label>
             <input id="sb_db_url" name="db_url" type="password" value="{{ supabase_status.db_url_raw }}" placeholder="postgresql://postgres:[YOUR-PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres" autocomplete="new-password">
             <div class="small muted">Found under Supabase Dashboard &rarr; Project Settings &rarr; Database &rarr; Connection string (URI - Session mode).</div>
           </div>
 
           <div class="form-row cols-2 mb-3">
             <div class="field">
-              <label for="sb_interval">Sync Interval</label>
+              <label for="sb_interval">Sync interval</label>
               <select id="sb_interval" name="interval">
                 <option value="30" {% if supabase_status.interval == 30 %}selected{% endif %}>Every 30 seconds</option>
-                <option value="60" {% if supabase_status.interval == 60 %}selected{% endif %}>Every 1 minute (Recommended)</option>
+                <option value="60" {% if supabase_status.interval == 60 %}selected{% endif %}>Every 1 minute (recommended)</option>
                 <option value="300" {% if supabase_status.interval == 300 %}selected{% endif %}>Every 5 minutes</option>
                 <option value="900" {% if supabase_status.interval == 900 %}selected{% endif %}>Every 15 minutes</option>
               </select>
             </div>
           </div>
 
-          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center">
-            <button class="btn btn-primary" type="submit">Save Supabase Settings</button>
+          <div class="d-flex gap-sm wrap items-center">
+            <button class="btn btn-primary" type="submit">Save Supabase settings</button>
           </div>
         </form>
 
         <!-- Test Connection & Manual Sync Buttons -->
-        <div style="border-top:1px solid var(--border);padding-top:1rem;display:flex;gap:0.75rem;flex-wrap:wrap">
-          <form method="post" action="/settings/supabase/test" style="display:inline">
+        <div class="bt pt-lg d-flex gap-md wrap">
+          <form class="d-inline" method="post" action="/settings/supabase/test">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button class="btn btn-ghost" type="submit" {% if not supabase_status.db_url_configured %}disabled title="Configure a URL first"{% endif %}>
-              🔌 Test PostgreSQL Handshake
+              {{ icon('plug') }} Test PostgreSQL handshake
             </button>
           </form>
 
-          <form method="post" action="/settings/supabase/sync" style="display:inline">
+          <form class="d-inline" method="post" action="/settings/supabase/sync">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button class="btn btn-ghost" type="submit" {% if not supabase_status.db_url_configured %}disabled title="Configure a URL first"{% endif %}>
-              🔄 Sync to Cloud Now
+              {{ icon('refresh') }} Sync to cloud now
             </button>
           </form>
         </div>
@@ -675,129 +778,17 @@
     </div>
     {% endif %}
 
-    <div class="card mb-3">
-      <div class="card-head"><h3>Work Shifts</h3><span class="spacer"></span>
-        <span class="small muted">{{ shifts|length }} shift(s)</span></div>
-      <div class="card-body">
-        <form method="post" action="/settings/shifts" class="mb-3">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <div class="field"><label for="shift_name">Shift Name</label>
-            <input id="shift_name" name="name" type="text" required placeholder="e.g. Night Shift / Morning Shift"></div>
-          <div class="form-row cols-2">
-            <div class="field"><label for="s_start">Start Time</label><input id="s_start" name="start_time" type="time" required value="{{ values.get('shift_start', '09:30') }}"></div>
-            <div class="field"><label for="s_end">End Time</label><input id="s_end" name="end_time" type="time" required value="{{ values.get('shift_end', '18:30') }}"></div>
-          </div>
-          <div class="form-row cols-2">
-            <div class="field"><label for="s_grace">Grace (mins)</label><input id="s_grace" name="grace_minutes" type="number" min="0" value="{{ values.get('late_grace_minutes', '15') }}"></div>
-            <div class="field"><label for="s_half">Half-day (mins)</label><input id="s_half" name="half_day_minutes" type="number" min="0" value="{{ values.get('half_day_min_minutes', '240') }}"></div>
-          </div>
-          <button class="btn btn-primary btn-block" type="submit">+ Add Shift</button>
-        </form>
-
-        <div class="kv">
-          {% for s in shifts %}
-            <div style="flex-direction:column;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border)">
-              <div style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">
-                <div>
-                  <strong>{{ s.name }}</strong>
-                  {% if s.is_default %}
-                    <span class="chip chip-primary" style="margin-left:4px" title="Synced with Attendance &amp; payroll rules">Default</span>
-                  {% endif %}
-                </div>
-                <div style="display:flex;gap:4px;align-items:center">
-                  <button class="btn btn-sm btn-ghost" type="button" data-toggle-row="edit-shift-{{ s.id }}">Edit</button>
-                  {% if not s.is_default %}
-                    <form method="post" action="/settings/shifts/{{ s.id }}/default" style="display:inline">
-                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                      <button class="btn btn-sm btn-ghost" type="submit">Make default</button>
-                    </form>
-                    <form method="post" action="/settings/shifts/{{ s.id }}/delete" style="display:inline" data-confirm="Delete shift '{{ s.name }}'?">
-                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                      <button class="btn btn-sm btn-ghost" style="color:var(--danger)" type="submit">✕</button>
-                    </form>
-                  {% endif %}
-                </div>
-              </div>
-              <div class="small muted" style="margin-top:2px">
-                {{ s.start_time }} – {{ s.end_time }} · Grace: {{ s.grace_minutes }}m · Half-day: {{ s.half_day_minutes }}m
-              </div>
-
-              <div id="edit-shift-{{ s.id }}" class="hidden" style="margin-top:.75rem;padding:.75rem;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);width:100%">
-                <form method="post" action="/settings/shifts/{{ s.id }}/edit">
-                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <div style="font-weight:600;font-size:.85rem;margin-bottom:.5rem;color:var(--ink)">Edit Shift: {{ s.name }}</div>
-                  <div class="field mb-1">
-                    <label>Shift Name</label>
-                    <input name="name" type="text" required value="{{ s.name }}">
-                  </div>
-                  <div class="form-row cols-2 mb-1">
-                    <div class="field">
-                      <label>Start Time</label>
-                      <input name="start_time" type="time" required value="{{ s.start_time }}">
-                    </div>
-                    <div class="field">
-                      <label>End Time</label>
-                      <input name="end_time" type="time" required value="{{ s.end_time }}">
-                    </div>
-                  </div>
-                  <div class="form-row cols-2 mb-1">
-                    <div class="field">
-                      <label>Grace (mins)</label>
-                      <input name="grace_minutes" type="number" min="0" value="{{ s.grace_minutes }}">
-                    </div>
-                    <div class="field">
-                      <label>Half-day (mins)</label>
-                      <input name="half_day_minutes" type="number" min="0" value="{{ s.half_day_minutes }}">
-                    </div>
-                  </div>
-                  <div style="display:flex;gap:.5rem;margin-top:.5rem">
-                    <button class="btn btn-primary btn-sm" type="submit">Save Shift</button>
-                    <button class="btn btn-ghost btn-sm" type="button" data-toggle-row="edit-shift-{{ s.id }}">Cancel</button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          {% endfor %}
-        </div>
+    {% elif section == 'data' %}
+    <div class="card mb-3" id="audit">
+      <div class="card-head"><h2>Audit trail</h2><span class="spacer"></span><a class="btn btn-sm" href="/audit">Open full log</a></div>
+      <div class="card-body small muted">
+        Every login, employee change, salary revision, leave application, payroll action and kiosk scan is recorded
+        with the acting user and timestamp. Use it when a number is disputed.
       </div>
     </div>
-
-    <div class="card mb-3">
-      <div class="card-head"><h3>Holidays</h3><span class="spacer"></span>
-        <span class="small muted">Week off: {{ week_off_label }}</span></div>
-      <div class="card-body">
-        <form method="post" action="/attendance/holidays" class="mb-2">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <input type="hidden" name="return_to" value="/settings">
-          <div class="form-row cols-2">
-            <div class="field"><label for="hday">Date</label><input id="hday" name="day" type="date" required></div>
-            <div class="field"><label for="hname">Name</label><input id="hname" name="name" type="text" required placeholder="Republic Day"></div>
-          </div>
-          <button class="btn btn-block" type="submit">Add holiday</button>
-        </form>
-        <div class="kv">
-          {% for item in holidays %}
-            <div>
-              <span class="k">{{ item.day | nice_date }}</span>
-              <span class="v">{{ item.name }}
-                <form method="post" action="/attendance/holidays/delete" style="display:inline" data-confirm="Remove this holiday?">
-                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <input type="hidden" name="holiday_id" value="{{ item.id }}">
-                  <input type="hidden" name="return_to" value="/settings">
-                  <button class="btn btn-sm btn-ghost" type="submit">✕</button>
-                </form>
-              </span>
-            </div>
-          {% else %}
-            <div><span class="k">No holidays yet</span><span class="v">—</span></div>
-          {% endfor %}
-        </div>
-      </div>
-    </div>
-
-    <div id="server-notes" class="card">
+    <div id="server-notes" class="card mb-3" data-anchor-section>
       <div class="card-head">
-        <h3>Server notes &amp; Data Retention</h3>
+        <h3>Server notes &amp; data retention</h3>
       </div>
       <div class="card-body small muted">
         <p class="mb-2"><strong>Database:</strong> one SQLite file holds everything. Back it up by copying
@@ -809,25 +800,35 @@
         <p class="mb-3"><strong>Sessions:</strong> HR sessions last a working day; kiosk sessions last
           {{ settings.kiosk_session_days }} days so the gate phone does not need daily sign-in.</p>
         
-        <div style="border-top:1px dashed var(--border);padding-top:0.75rem;margin-top:0.75rem">
-          <div style="font-weight:600;color:var(--text);margin-bottom:0.35rem">🧹 Automated Data Retention &amp; Housekeeping</div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:0.5rem;margin-bottom:0.75rem">
+        <div class="bt b-dashed pt-md mt-md">
+          <div class="w-600 ink mb-xs">Automated Data Retention &amp; Housekeeping</div>
+          <div class="d-grid gap-sm mb-md grid-fit-sm">
             <div>&bull; <strong>Notifications:</strong> Auto-deleted after 30 days</div>
             <div>&bull; <strong>Audit Logs:</strong> Auto-deleted after 120 days</div>
             <div>&bull; <strong>Reset Tokens &amp; OTPs:</strong> Auto-purged upon expiry</div>
           </div>
           <form method="post" action="/settings/housekeeping/run" data-confirm="Run housekeeping now? This will permanently remove notifications older than 30 days, audit logs older than 120 days, and expired tokens.">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <button class="btn btn-sm btn-ghost" type="submit" style="color:var(--primary);border:1px solid var(--border)">
-              🧹 Run Housekeeping Cleanup Now
+            <button class="btn btn-sm btn-ghost c-primary bordered" type="submit">
+              Run housekeeping cleanup now
             </button>
           </form>
         </div>
       </div>
     </div>
+    {% endif %}
   </div>
 </div>
 
+<script>
+  // Old links such as /settings#logins open the section that now holds that card.
+  (function () {
+    var map = {{ anchor_sections | tojson }};
+    var hash = (location.hash || '').slice(1);
+    var sec = map[hash] || (/^user-\d+$/.test(hash) ? 'logins' : (/^shift-\d+$/.test(hash) ? 'shifts' : ''));
+    if (location.pathname === '/settings' && sec && sec !== 'organisation') location.replace('/settings/' + sec + '#' + hash);
+  })();
+</script>
 <script>
   (function() {
     function updateLeavePolicyFields() {
@@ -899,7 +900,7 @@
         getCodeBtn.addEventListener('click', function() {
           var phone = phoneInput.value.trim();
           if (!phone) {
-            alert('Please enter your WhatsApp mobile number.');
+            alert('Enter the WhatsApp mobile number that will send messages.');
             return;
           }
           if (codeError) codeError.style.display = 'none';
@@ -924,7 +925,7 @@
                 if (codeBox) codeBox.style.display = 'block';
               } else {
                 if (codeError) {
-                  var errMsg = res.error || 'Failed to generate code. Please try again.';
+                  var errMsg = res.error || 'Could not get a pairing code. Check the number and try again.';
                   try {
                     var parsed = JSON.parse(errMsg);
                     if (parsed.message) errMsg = parsed.message;
@@ -958,8 +959,7 @@
           .then(function(data) {
             if (data && data.status === 'WORKING') {
               clearInterval(pollTimer);
-              window.location.href = '/settings#whatsapp';
-              window.location.reload();
+              window.location.replace('/settings/messaging#whatsapp');
             }
           })
           .catch(function() {});
@@ -967,26 +967,6 @@
       {% endif %}
     })();
 
-    // Settings Segmented Category Switching
-    (function() {
-      var tabs = document.querySelectorAll('.settings-tab-btn');
-      var fields = document.querySelectorAll('#settingsFieldsRow .field[data-category]');
-      if (!tabs.length || !fields.length) return;
-      tabs.forEach(function(btn) {
-        btn.addEventListener('click', function() {
-          tabs.forEach(function(t) { t.classList.remove('active'); });
-          btn.classList.add('active');
-          var cat = btn.getAttribute('data-cat');
-          fields.forEach(function(f) {
-            if (cat === 'all' || f.getAttribute('data-category') === cat) {
-              f.style.display = '';
-            } else {
-              f.style.display = 'none';
-            }
-          });
-        });
-      });
-    })();
   })();
 </script>
 {% endblock %}

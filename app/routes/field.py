@@ -69,7 +69,8 @@ def toggle_location(
         row = field_service.toggle_location(storage, location_id, actor=user.username)
     except ValueError as exc:
         return redirect("/locations", err=str(exc))
-    return redirect("/locations", ok="Location enabled." if row["active"] else "Location disabled.")
+    return redirect("/locations", ok="Location enabled." if row["active"] else "Location disabled.",
+                    undo=f"/locations/{location_id}/toggle")
 
 
 @router.post("/locations/{location_id}/delete")

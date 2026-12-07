@@ -1,41 +1,29 @@
 {% extends "base.html" %}
+{% from "_marks.html" import month_strip %}
 {% block title %}{{ employee.name }} · {{ org_name }} HRMS{% endblock %}
 
 {% block content %}
 <div class="page-head">
   <div class="titles">
+    <a class="back-link" href="{{ back_url }}">{{ icon('chevron-left') }}<span>Employees</span></a>
     <h1>{{ employee.name }}</h1>
     <div class="sub">
       <span class="mono">{{ employee.code }}</span>
-      · {{ employee.designation or 'No designation' }}
-      {% if employee.department %}· {{ employee.department }}{% endif %}
+      · {{ employee.designation or 'No designation' }}{% if employee.department %}, {{ employee.department }}{% endif %}
       · joined {{ employee.joined_on | nice_date }}
-      <span class="chip {{ 'chip-ok' if employee.status == 'active' else 'chip-muted' }}" style="margin-left:.35rem">{{ employee.status | status_label }}</span>
-      {% if employee.remote_work_enabled %}
-        <span class="chip chip-ok" style="margin-left:.35rem;background:#EBF5EC;color:#1E7E34;font-weight:600">Remote (WFH)</span>
-      {% endif %}
-      {% if employee.custom_grace_minutes is not none and employee.custom_grace_minutes != '' %}
-        <span class="chip chip-info" style="margin-left:.35rem;" title="Individual custom grace period">Grace: {{ employee.custom_grace_minutes }}m</span>
-      {% endif %}
-      {% if employee.custom_shift_start or employee.custom_shift_end %}
-        <span class="chip chip-info" style="margin-left:.35rem;" title="Individual custom shift timings">Shift: {{ employee.custom_shift_start or '—' }} – {{ employee.custom_shift_end or '—' }}</span>
-      {% endif %}
+      {% if employee.status != 'active' %}<span class="chip chip-muted ml-xs">{{ employee.status | status_label }}</span>{% endif %}
     </div>
   </div>
   <div class="page-actions">
-    <form method="post" action="/employees/{{ employee.id }}/toggle-remote" style="display:inline">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <button class="btn" type="submit" title="Toggle Remote Work / WFH permission">
-        {% if employee.remote_work_enabled %}
-          Disable Remote
-        {% else %}
-          Enable Remote (WFH)
-        {% endif %}
-      </button>
-    </form>
-    <a class="btn" href="/attendance?day={{ today.isoformat() }}">Attendance board</a>
-    <a class="btn" href="/employees/{{ employee.id }}/payslips">Payslips</a>
-    <a class="btn" href="/tax/employee/{{ employee.id }}">Tax / TDS</a>
+    <details class="menu">
+      <summary class="btn">More {{ icon('chevron-down') }}</summary>
+      <div class="menu-list" role="menu">
+        <a role="menuitem" href="/employees/{{ employee.id }}/payslips">{{ icon('file') }} Payslips</a>
+        <a role="menuitem" href="/tax/employee/{{ employee.id }}">{{ icon('calculator') }} Tax and TDS</a>
+        <a role="menuitem" href="/attendance/register?q={{ employee.code | urlencode }}">{{ icon('calendar') }} Attendance for this employee</a>
+        <button role="menuitem" type="button" data-print>{{ icon('printer') }} Print profile</button>
+      </div>
+    </details>
     <a class="btn btn-primary" href="/employees/{{ employee.id }}/edit">Edit details</a>
   </div>
 </div>
@@ -45,38 +33,42 @@
 {% set _has_portal = ess_user is defined and ess_user %}
 {% set _has_bank = employee.bank_name is not none and employee.bank_name != '' %}
 {% if employee.status == 'active' and not (_has_salary and _has_face and _has_portal and _has_bank) %}
-  <div class="card mb-3" style="padding:.7rem 1rem;display:flex;flex-wrap:wrap;align-items:center;gap:.55rem .85rem;background:var(--bg)">
-    <span class="small muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.04em">Setup checklist:</span>
-    <span class="chip {{ 'chip-ok' if _has_salary else 'chip-warn' }}">{{ '✓' if _has_salary else '!' }} Salary {{ 'set' if _has_salary else 'pending' }}</span>
-    <span class="chip {{ 'chip-ok' if _has_face else 'chip-warn' }}">{{ '✓' if _has_face else '!' }} Face {{ 'enrolled' if _has_face else 'not enrolled' }}</span>
-    <span class="chip {{ 'chip-ok' if _has_portal else 'chip-warn' }}">{{ '✓' if _has_portal else '!' }} Portal {{ 'active' if _has_portal else 'no login' }}</span>
-    <span class="chip {{ 'chip-ok' if _has_bank else 'chip-muted' }}">{{ '✓' if _has_bank else '•' }} Bank {{ 'added' if _has_bank else 'optional' }}</span>
+  {# ui-ux.md 9.2: each missing item links to the place that completes it #}
+  <div class="setup-list mb-3" aria-label="Setup checklist">
+    <span class="setup-title">To finish setting up {{ employee.name.split(' ')[0] }}:</span>
+    {% if not _has_salary %}<a href="?tab=salary#revise">{{ icon('alert') }} Add salary</a>{% endif %}
+    {% if not _has_face %}<a href="#face">{{ icon('alert') }} Enrol face</a>{% endif %}
+    {% if not _has_portal %}<a href="#portal">{{ icon('alert') }} Create portal login</a>{% endif %}
+    {% if not _has_bank %}<a class="is-optional" href="/employees/{{ employee.id }}/edit#bank_details_section">{{ icon('minus-circle') }} Add bank details (optional)</a>{% endif %}
+    {% if _has_salary %}<span class="is-done">{{ icon('check') }} Salary</span>{% endif %}
+    {% if _has_face %}<span class="is-done">{{ icon('check') }} Face</span>{% endif %}
+    {% if _has_portal %}<span class="is-done">{{ icon('check') }} Portal</span>{% endif %}
   </div>
 {% endif %}
 
 <!-- 360° Profile Tab Navigation -->
 <div class="profile-nav-tabs" role="tablist">
-  <button type="button" class="profile-tab-btn active" data-tab="overview" role="tab" aria-selected="true">
-    <span>📌 Overview &amp; Bio</span>
+  <button type="button" class="profile-tab-btn{{ ' active' if active_tab == 'overview' }}" data-tab="overview" role="tab" aria-selected="{{ 'true' if active_tab == 'overview' else 'false' }}">
+    <span>{{ icon('pin') }} Overview &amp; bio</span>
   </button>
-  <button type="button" class="profile-tab-btn" data-tab="attendance" role="tab" aria-selected="false">
-    <span>⏱️ Attendance</span>
+  <button type="button" class="profile-tab-btn{{ ' active' if active_tab == 'attendance' }}" data-tab="attendance" role="tab" aria-selected="{{ 'true' if active_tab == 'attendance' else 'false' }}">
+    <span>{{ icon('clock-edit') }} Attendance</span>
     {% if summary.late_marks and summary.late_marks > 0 %}
-      <span class="tab-badge" style="background:#fef3c7;color:#92400e">{{ summary.late_marks }} late</span>
+      <span class="tab-badge bg-warn-soft c-warn">{{ summary.late_marks }} late</span>
     {% endif %}
   </button>
-  <button type="button" class="profile-tab-btn" data-tab="leave" role="tab" aria-selected="false">
-    <span>🏖️ Leave &amp; Balance</span>
+  <button type="button" class="profile-tab-btn{{ ' active' if active_tab == 'leave' }}" data-tab="leave" role="tab" aria-selected="{{ 'true' if active_tab == 'leave' else 'false' }}">
+    <span>{{ icon('leave') }} Leave &amp; balance</span>
     <span class="tab-badge">{{ balance.total_available | number }}d</span>
   </button>
-  <button type="button" class="profile-tab-btn" data-tab="salary" role="tab" aria-selected="false">
-    <span>💰 Salary &amp; Deductions</span>
+  <button type="button" class="profile-tab-btn{{ ' active' if active_tab == 'salary' }}" data-tab="salary" role="tab" aria-selected="{{ 'true' if active_tab == 'salary' else 'false' }}">
+    <span>{{ icon('coins') }} Salary &amp; deductions</span>
     {% if total_deductions_amount and total_deductions_amount > 0 %}
-      <span class="tab-badge" style="background:#fee2e2;color:#991b1b">-₹{{ total_deductions_amount | plain }}</span>
+      <span class="tab-badge bg-danger-soft c-danger">-₹{{ total_deductions_amount | plain }}</span>
     {% endif %}
   </button>
-  <button type="button" class="profile-tab-btn" data-tab="documents" role="tab" aria-selected="false">
-    <span>📁 Documents &amp; KYC</span>
+  <button type="button" class="profile-tab-btn{{ ' active' if active_tab == 'documents' }}" data-tab="documents" role="tab" aria-selected="{{ 'true' if active_tab == 'documents' else 'false' }}">
+    <span>{{ icon('folder') }} Documents &amp; KYC</span>
     <span class="tab-badge">{{ docs | length }}</span>
   </button>
 </div>
@@ -86,57 +78,69 @@
   <div class="tab-content-area">
 
     <!-- ==================== TAB 1: OVERVIEW & BIO ==================== -->
-    <div id="tab-overview" class="tab-pane active" role="tabpanel">
-      <!-- Top Mini Stat Cards -->
-      <div class="grid grid-4 mb-3">
-        <div class="stat accent">
-          <div class="label">Service Tenure</div>
-          <div class="value">{{ balance.months_of_service }}<small style="font-size:0.8rem;font-weight:normal;color:var(--muted)"> mos</small></div>
-          <div class="foot">Joined {{ employee.joined_on | nice_date }}</div>
+    <div id="tab-overview" class="tab-pane{{ ' active' if active_tab == 'overview' }}" role="tabpanel">
+      {# ui-ux.md 9.2: this month at a glance, then balances, pay and paperwork #}
+      <div class="card mb-3">
+        <div class="card-head">
+          <h2>{{ period_label }}</h2>
+          <span class="t-cap muted">{{ summary.present | number }} present · {{ summary.half_days | number }} half day · {{ summary.absent | number }} absent · {{ summary.late_marks }} late</span>
+          <span class="spacer"></span>
+          <a class="btn btn-sm" href="?tab=attendance&amp;period={{ period }}">Day by day</a>
         </div>
-        <div class="stat">
-          <div class="label">Leave Available</div>
-          <div class="value">{{ balance.total_available | number }}<small style="font-size:0.8rem;font-weight:normal;color:var(--muted)"> days</small></div>
-          <div class="foot">PL: {{ balance.pl_available | number }} · SL: {{ balance.sl_available | number }} · CL: {{ balance.cl_available | number }}</div>
+        <div class="card-body">
+          {{ month_strip(attendance_days, label=period_label ~ ' register') }}
         </div>
-        <div class="stat">
-          <div class="label">Active Salary</div>
-          <div class="value">{{ employee.monthly_gross | money }}</div>
-          <div class="foot">Gross CTC / month</div>
-        </div>
-        <div class="stat">
-          <div class="label">Reporting Manager</div>
-          <div class="value" style="font-size:1.05rem;line-height:1.3;font-weight:600">
-            {% if manager %}<a href="/employees/{{ manager.id }}" style="color:inherit">{{ manager.name }}</a>{% else %}<span class="muted">Direct (HR)</span>{% endif %}
-          </div>
-          <div class="foot">{% if manager %}{{ manager.code }}{% if manager.designation %} · {{ manager.designation }}{% endif %}{% if manager.email %}<br><a href="mailto:{{ manager.email }}">{{ manager.email }}</a>{% endif %}{% else %}Executive Reporting{% endif %}</div>
-        </div>
+      </div>
+
+      <div class="grid grid-3 mb-3 overview-trio">
+        <a class="card summary-card" href="?tab=leave">
+          <span class="summary-label">Leave balance</span>
+          <span class="summary-figure">{{ balance.total_available | number }} <small>days</small></span>
+          <span class="summary-foot">PL {{ balance.pl_available | number }} · SL {{ balance.sl_available | number }} · CL {{ balance.cl_available | number }}</span>
+        </a>
+        {% if latest_slip %}
+          <a class="card summary-card" href="/payroll/slip/{{ latest_slip.id }}">
+            <span class="summary-label">Latest payslip · {{ latest_slip_label }}</span>
+            <span class="summary-figure">{{ latest_slip.net_pay | money }}</span>
+            <span class="summary-foot">Net pay · {{ latest_slip.status | status_label }}</span>
+          </a>
+        {% else %}
+          <a class="card summary-card" href="?tab=salary">
+            <span class="summary-label">Latest payslip</span>
+            <span class="summary-figure muted">None yet</span>
+            <span class="summary-foot">Gross {{ employee.monthly_gross | money }} a month</span>
+          </a>
+        {% endif %}
+        <a class="card summary-card" href="?tab=documents">
+          <span class="summary-label">Documents</span>
+          <span class="summary-figure">{{ docs_status.total }} <small>uploaded</small></span>
+          <span class="summary-foot {{ 'c-warn' if docs_status.unverified or not docs_status.has_id }}">
+            {% if not docs_status.total %}No ID proof yet{% elif docs_status.unverified %}{{ docs_status.unverified }} to verify{% elif not docs_status.has_id %}No Aadhaar or PAN yet{% else %}All verified{% endif %}
+          </span>
+        </a>
       </div>
 
       <!-- Job & Work Settings -->
       <div class="card mb-3">
         <div class="card-head">
-          <h2>Job &amp; Work Rules</h2>
+          <h2 id="work-settings">Work settings</h2>
           <span class="spacer"></span>
-          <a class="btn btn-sm" href="/employees/{{ employee.id }}/edit">Update Rules</a>
+          <a class="btn btn-sm" href="/employees/{{ employee.id }}/edit">Change</a>
         </div>
         <div class="card-body">
           <div class="kv cols-2">
-            <div><span class="k">Employee Code</span><span class="v mono font-bold">{{ employee.code }}</span></div>
+            <div><span class="k">Employee code</span><span class="v mono font-bold">{{ employee.code }}</span></div>
             <div><span class="k">Department</span><span class="v">{{ employee.department or 'Unassigned' }}</span></div>
             <div><span class="k">Designation</span><span class="v">{{ employee.designation or 'Unassigned' }}</span></div>
-            <div><span class="k">Employment Type</span><span class="v">{{ employee.employment_type.replace('_', ' ') | title }}</span></div>
-            <div><span class="k">Work Mode</span><span class="v">
-              {% if employee.remote_work_enabled %}
-                <span class="chip chip-ok" style="font-size:0.75rem;background:#EBF5EC;color:#1E7E34;font-weight:600">Remote (WFH enabled)</span>
-              {% else %}
-                <span class="chip chip-muted" style="font-size:0.75rem">On-site only</span>
-              {% endif %}
+            <div><span class="k">Employment type</span><span class="v">{{ employee.employment_type.replace('_', ' ') | title }}</span></div>
+            <div><span class="k">Reporting manager</span><span class="v">
+              {% if manager %}<a href="/employees/{{ manager.id }}">{{ manager.name }}</a> <span class="muted t-cap">{{ manager.code }}</span>{% if manager.email %}<br><a class="t-cap" href="mailto:{{ manager.email }}">{{ manager.email }}</a>{% endif %}{% else %}<span class="muted">Reports to HR</span>{% endif %}
             </span></div>
-            <div><span class="k">Shift Timings</span><span class="v">
+            <div><span class="k">Service</span><span class="v">{{ balance.months_of_service }} month{{ '' if balance.months_of_service == 1 else 's' }}</span></div>
+            <div><span class="k">Shift</span><span class="v">
               {% if emp_shift and emp_shift.is_custom_shift %}
                 <strong>{{ emp_shift.start_time }} – {{ emp_shift.end_time }}</strong>
-                <span class="chip chip-info" style="font-size:0.7rem">Custom</span>
+                <span class="chip chip-info t-cap">Custom</span>
               {% elif emp_shift and emp_shift.name %}
                 {{ emp_shift.name }} ({{ emp_shift.start_time }} – {{ emp_shift.end_time }})
               {% elif emp_shift %}
@@ -145,11 +149,11 @@
                 —
               {% endif %}
             </span></div>
-            <div><span class="k">Grace Window</span><span class="v">
+            <div><span class="k">Grace period</span><span class="v">
               {% if emp_shift %}
                 <strong>{{ emp_shift.grace_minutes }} minutes</strong>
                 {% if emp_shift.is_custom_grace %}
-                  <span class="chip chip-info" style="font-size:0.7rem">Waiver override</span>
+                  <span class="chip chip-info t-cap">Waiver override</span>
                 {% else %}
                   <span class="muted small">(Default)</span>
                 {% endif %}
@@ -157,53 +161,66 @@
                 —
               {% endif %}
             </span></div>
-            <div><span class="k">Self-Punch Mode</span><span class="v">{{ employee.self_punch_mode or 'inherit' }}</span></div>
+            <div><span class="k">Self-punch mode</span><span class="v">{{ employee.self_punch_mode or 'inherit' }}</span></div>
           </div>
+          <form class="switch-row" method="post" action="/employees/{{ employee.id }}/toggle-remote"
+                data-confirm="{{ ('Turn off remote work for ' ~ employee.name ~ '? They will only be able to mark attendance at the gate.') if employee.remote_work_enabled else ('Allow ' ~ employee.name ~ ' to work remotely? They can then punch in from the kiosk page on their own device.') }}"
+                data-confirm-action="{{ 'Turn off' if employee.remote_work_enabled else 'Allow remote work' }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="return_to" value="/employees/{{ employee.id }}?tab=overview{{ ('&back=' ~ (request.query_params.get('back') | urlencode)) if request.query_params.get('back') }}#work-settings">
+            <div class="grow">
+              <strong id="remoteLabel">Remote work</strong>
+              <div class="t-cap muted">{{ 'Can punch in from their own device.' if employee.remote_work_enabled else 'Attendance only at the gate scanner.' }}</div>
+            </div>
+            <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if employee.remote_work_enabled else 'false' }}" aria-labelledby="remoteLabel">
+              <span class="switch-knob"></span><span class="offscreen">{{ 'On' if employee.remote_work_enabled else 'Off' }}</span>
+            </button>
+          </form>
         </div>
       </div>
 
       <!-- Bank & Statutory Details Card -->
       <div class="card mb-3">
         <div class="card-head">
-          <h2>Bank &amp; Statutory Identifiers</h2>
+          <h2>Bank &amp; statutory identifiers</h2>
           <span class="spacer"></span>
           <span class="small muted">Used for payroll transfers, PF &amp; ESIC returns</span>
         </div>
         <div class="card-body">
           <div class="kv cols-2">
-            <div><span class="k">Bank Name</span><span class="v font-bold">{{ employee.bank_name or '—' }}</span></div>
-            <div><span class="k">Account Holder</span><span class="v">{{ employee.account_holder or employee.name }}</span></div>
+            <div><span class="k">Bank name</span><span class="v font-bold">{{ employee.bank_name or '—' }}</span></div>
+            <div><span class="k">Account holder</span><span class="v">{{ employee.account_holder or employee.name }}</span></div>
             <div>
-              <span class="k">Account Number</span>
+              <span class="k">Account number</span>
               <span class="v mono font-bold">
                 {% if employee.account_number %}
-                  <span class="copy-pill" onclick='copyToClipboard({{ employee.account_number | tojson }}, this)' title="Click to copy">
-                    {{ employee.account_number }} 📋
-                  </span>
+                  <button type="button" class="copy-pill" data-onclick="copyToClipboard" data-args='[{{ employee.account_number | tojson }}, "$this"]' title="Copy" aria-label="Copy {{ employee.account_number }}">
+                    {{ employee.account_number }} {{ icon('copy') }}
+                  </button>
                 {% else %}
                   <span class="muted">—</span>
                 {% endif %}
               </span>
             </div>
             <div>
-              <span class="k">IFSC Code</span>
+              <span class="k">IFSC code</span>
               <span class="v mono font-bold">
                 {% if employee.ifsc %}
-                  <span class="copy-pill" onclick='copyToClipboard({{ employee.ifsc | tojson }}, this)' title="Click to copy">
-                    {{ employee.ifsc }} 📋
-                  </span>
+                  <button type="button" class="copy-pill" data-onclick="copyToClipboard" data-args='[{{ employee.ifsc | tojson }}, "$this"]' title="Copy" aria-label="Copy {{ employee.ifsc }}">
+                    {{ employee.ifsc }} {{ icon('copy') }}
+                  </button>
                 {% else %}
                   <span class="muted">—</span>
                 {% endif %}
               </span>
             </div>
             <div>
-              <span class="k">PAN Number</span>
+              <span class="k">PAN number</span>
               <span class="v mono font-bold">
                 {% if employee.pan %}
-                  <span class="copy-pill" onclick='copyToClipboard({{ employee.pan | tojson }}, this)' title="Click to copy">
-                    {{ employee.pan }} 📋
-                  </span>
+                  <button type="button" class="copy-pill" data-onclick="copyToClipboard" data-args='[{{ employee.pan | tojson }}, "$this"]' title="Copy" aria-label="Copy {{ employee.pan }}">
+                    {{ employee.pan }} {{ icon('copy') }}
+                  </button>
                 {% else %}
                   <span class="muted">—</span>
                 {% endif %}
@@ -217,9 +234,9 @@
               <span class="k">PF UAN</span>
               <span class="v mono">
                 {% if employee.uan %}
-                  <span class="copy-pill" onclick='copyToClipboard({{ employee.uan | tojson }}, this)' title="Click to copy">
-                    {{ employee.uan }} 📋
-                  </span>
+                  <button type="button" class="copy-pill" data-onclick="copyToClipboard" data-args='[{{ employee.uan | tojson }}, "$this"]' title="Copy" aria-label="Copy {{ employee.uan }}">
+                    {{ employee.uan }} {{ icon('copy') }}
+                  </button>
                 {% else %}
                   <span class="muted">Not configured</span>
                 {% endif %}
@@ -229,9 +246,9 @@
               <span class="k">ESIC IP</span>
               <span class="v mono">
                 {% if employee.esic_ip %}
-                  <span class="copy-pill" onclick='copyToClipboard({{ employee.esic_ip | tojson }}, this)' title="Click to copy">
-                    {{ employee.esic_ip }} 📋
-                  </span>
+                  <button type="button" class="copy-pill" data-onclick="copyToClipboard" data-args='[{{ employee.esic_ip | tojson }}, "$this"]' title="Copy" aria-label="Copy {{ employee.esic_ip }}">
+                    {{ employee.esic_ip }} {{ icon('copy') }}
+                  </button>
                 {% else %}
                   <span class="muted">Not covered</span>
                 {% endif %}
@@ -243,15 +260,15 @@
 
       <!-- Personal & Emergency Contact -->
       <div class="card mb-3">
-        <div class="card-head"><h2>Personal &amp; Emergency Details</h2></div>
+        <div class="card-head"><h2>Personal &amp; emergency details</h2></div>
         <div class="card-body">
           <div class="kv cols-2">
             <div><span class="k">Email</span><span class="v">{% if employee.email %}<a href="mailto:{{ employee.email }}">{{ employee.email }}</a>{% else %}—{% endif %}</span></div>
-            <div><span class="k">Mobile Phone</span><span class="v">{% if employee.phone %}<a href="tel:{{ employee.phone }}">{{ employee.phone }}</a>{% else %}—{% endif %}</span></div>
-            <div><span class="k">Date of Birth</span><span class="v">{{ employee.date_of_birth | nice_date if employee.date_of_birth else '—' }}</span></div>
+            <div><span class="k">Mobile phone</span><span class="v">{% if employee.phone %}<a href="tel:{{ employee.phone }}">{{ employee.phone }}</a>{% else %}—{% endif %}</span></div>
+            <div><span class="k">Date of birth</span><span class="v">{{ employee.date_of_birth | nice_date if employee.date_of_birth else '—' }}</span></div>
             <div><span class="k">Anniversary</span><span class="v">{{ employee.anniversary | nice_date if employee.anniversary else '—' }}</span></div>
-            <div><span class="k">Emergency Contact</span><span class="v font-bold" style="color:var(--ink)">{{ employee.emergency_contact or '—' }}</span></div>
-            <div><span class="k">Residential Address</span><span class="v">{{ employee.address or '—' }}</span></div>
+            <div><span class="k">Emergency contact</span><span class="v font-bold ink">{{ employee.emergency_contact or '—' }}</span></div>
+            <div><span class="k">Residential address</span><span class="v">{{ employee.address or '—' }}</span></div>
           </div>
         </div>
       </div>
@@ -259,7 +276,7 @@
       <!-- Assigned Company Assets -->
       <div class="card mb-3">
         <div class="card-head">
-          <h2>Assigned Hardware &amp; Assets</h2>
+          <h2>Assigned hardware &amp; assets</h2>
           <span class="spacer"></span>
           <span class="chip">{{ assigned_assets | length }} assigned</span>
         </div>
@@ -269,12 +286,12 @@
               <table class="data m-table">
                 <thead>
                   <tr>
-                    <th>Asset Tag</th>
+                    <th>Asset tag</th>
                     <th>Name</th>
                     <th>Category</th>
-                    <th>Serial Number</th>
-                    <th>Assigned On</th>
-                    <th>Condition / Notes</th>
+                    <th>Serial number</th>
+                    <th>Assigned on</th>
+                    <th>Condition / notes</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -282,7 +299,7 @@
                     <tr>
                       <td data-label="Tag" class="mono font-bold">{{ a.tag }}</td>
                       <td data-label="Name"><strong>{{ a.name }}</strong></td>
-                      <td data-label="Category"><span class="chip chip-info" style="font-size:0.75rem">{{ a.category_label }}</span></td>
+                      <td data-label="Category"><span class="chip chip-info t-cap">{{ a.category_label }}</span></td>
                       <td data-label="Serial" class="mono small">{{ a.serial or '—' }}</td>
                       <td data-label="Assigned">{{ a.assigned_on | nice_date }}</td>
                       <td data-label="Notes" class="small muted">{{ a.condition_note or '—' }}</td>
@@ -292,7 +309,7 @@
               </table>
             </div>
           {% else %}
-            <div class="empty-state" style="padding:1.25rem">
+            <div class="empty-state p-xl">
               No hardware or company assets currently assigned to this person.
             </div>
           {% endif %}
@@ -303,24 +320,24 @@
       {% if direct_reports and direct_reports | length > 0 %}
       <div class="card mb-3">
         <div class="card-head">
-          <h2>Team &amp; Direct Reports</h2>
+          <h2>Team &amp; direct reports</h2>
           <span class="spacer"></span>
           <span class="chip chip-success">{{ direct_reports | length }} members report to {{ employee.name }}</span>
         </div>
         <div class="card-body">
-          <div class="grid grid-3" style="gap:0.75rem">
+          <div class="grid grid-3 gap-md">
             {% for r in direct_reports %}
-              <div style="display:flex;align-items:center;gap:0.65rem;padding:0.6rem 0.85rem;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)">
+              <div class="d-flex items-center gap-sm py-sm px-md bg-ground bordered r-sm">
                 {% if r.photo_filename %}
-                  <img src="/employees/{{ r.id }}/avatar" alt="{{ r.name }}" style="width:40px;height:40px;border-radius:50%;object-fit:cover">
+                  <img class="r-full cover w-40 h-40" src="/employees/{{ r.id }}/avatar" alt="{{ r.name }}">
                 {% else %}
-                  <span class="avatar" style="width:40px;height:40px;font-size:0.9rem">{{ r.name | initials }}</span>
+                  <span class="avatar t-cap w-40 h-40">{{ r.name | initials }}</span>
                 {% endif %}
-                <div style="min-width:0;flex:1">
-                  <a href="/employees/{{ r.id }}" style="text-decoration:none;font-weight:600;display:block;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                <div class="min-w-0 flex-1">
+                  <a class="no-underline w-600 d-block ink ellipsis" href="/employees/{{ r.id }}">
                     {{ r.name }}
                   </a>
-                  <div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                  <div class="small muted ellipsis">
                     {{ r.code }} · {{ r.designation or 'Team Member' }}
                   </div>
                 </div>
@@ -330,14 +347,48 @@
         </div>
       </div>
       {% endif %}
+
+      {# ui-ux.md 9.2: the danger zone sits last, outlined and apart #}
+      <section class="danger-zone" aria-labelledby="dangerTitle">
+        <h2 id="dangerTitle">Danger zone</h2>
+        {% if employee.status == 'active' %}
+          <form class="danger-row" method="post" action="/employees/{{ employee.id }}/status"
+                data-confirm="Mark {{ employee.name }} inactive? The gate scanner stops accepting them and they drop out of new payroll runs."
+                data-confirm-action="Mark inactive">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
+            <input type="hidden" name="status" value="inactive">
+            <div class="grow"><strong>Mark inactive</strong><div class="t-cap muted">Stops gate scans and new payslips. Records are kept and you can reactivate later.</div></div>
+            <button class="btn btn-danger" type="submit">Mark inactive</button>
+          </form>
+        {% else %}
+          <form class="danger-row" method="post" action="/employees/{{ employee.id }}/status">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
+            <input type="hidden" name="status" value="active">
+            <div class="grow"><strong>Reactivate</strong>
+              {% if ess_user %}<label class="checkline t-cap mt-2xs"><input type="checkbox" name="enable_portal" value="1" checked> Also re-enable portal login</label>{% else %}<div class="t-cap muted">They can be scanned and paid again.</div>{% endif %}
+            </div>
+            <button class="btn" type="submit">Reactivate employee</button>
+          </form>
+        {% endif %}
+        <form class="danger-row" method="post" action="/employees/{{ employee.id }}/delete"
+              data-confirm="Delete {{ employee.name }} and ALL their attendance, leave and payslip records? This cannot be undone."
+              data-confirm-action="Delete permanently">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          {{ return_field(request) }}
+          <div class="grow"><strong>Delete employee</strong><div class="t-cap muted">Removes every attendance, leave and payslip record. This cannot be undone.</div></div>
+          <button class="btn btn-danger" type="submit">Delete employee permanently</button>
+        </form>
+      </section>
     </div>
 
     <!-- ==================== TAB 2: ATTENDANCE & TIMESHEETS ==================== -->
-    <div id="tab-attendance" class="tab-pane" role="tabpanel">
+    <div id="tab-attendance" class="tab-pane{{ ' active' if active_tab == 'attendance' }}" role="tabpanel">
       <!-- Attendance Month KPIs -->
       <div class="grid grid-4 mb-3">
         <div class="stat accent">
-          <div class="label">Present Days</div>
+          <div class="label">Present days</div>
           <div class="value">{{ summary.present | number }}</div>
           <div class="foot">{{ summary.half_days | number }} half day · {{ summary.late_marks }} late</div>
         </div>
@@ -347,12 +398,12 @@
           <div class="foot">{{ summary.unpaid_leave | number }} unpaid leave</div>
         </div>
         <div class="stat {{ 'danger' if summary.late_fines else '' }}">
-          <div class="label">Late Marks &amp; Fines</div>
+          <div class="label">Late marks &amp; fines</div>
           <div class="value">{{ summary.late_marks }}</div>
-          <div class="foot font-bold" style="color:var(--primary)">₹{{ summary.late_fines | plain }} total fines</div>
+          <div class="foot font-bold c-primary">₹{{ summary.late_fines | plain }} total fines</div>
         </div>
         <div class="stat">
-          <div class="label">Worked Hours</div>
+          <div class="label">Worked hours</div>
           <div class="value">{{ (summary.worked_minutes / 60) | round(0) | int }}h</div>
           <div class="foot">{{ period_label }}</div>
         </div>
@@ -364,19 +415,21 @@
           <h2>Daily attendance · {{ period_label }}</h2>
           <span class="spacer"></span>
           {% if period == today.strftime('%Y-%m') and today_kind == 'working' and (not today_row or today_row.status != 'present') %}
-            <form method="post" action="/attendance/mark" style="display:inline;margin-right:.5rem">
+            <form class="d-inline mr-sm" method="post" action="/attendance/mark">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              {{ return_field(request) }}
               <input type="hidden" name="employee_id" value="{{ employee.id }}">
               <input type="hidden" name="work_date" value="{{ today_iso }}">
               <input type="hidden" name="status" value="present">
               <input type="hidden" name="check_in" value="{{ shift_start }}">
               <input type="hidden" name="check_out" value="{{ shift_end }}">
-              <input type="hidden" name="return_url" value="/employees/{{ employee.id }}?period={{ period }}#attendance">
-              <button class="btn btn-sm btn-primary" type="submit">Mark Present Today</button>
+              <button class="btn btn-sm btn-primary" type="submit">Mark present today</button>
             </form>
           {% endif %}
-          <form class="inline-form" method="get" action="/employees/{{ employee.id }}#attendance">
-            <input name="period" type="month" value="{{ period }}" aria-label="Month" onchange="this.form.submit()" style="width:auto">
+          <form class="inline-form" method="get" action="/employees/{{ employee.id }}">
+            <input type="hidden" name="tab" value="attendance">
+            {% if request.query_params.get('back') %}<input type="hidden" name="back" value="{{ request.query_params.get('back') }}">{% endif %}
+            <input class="w-auto" name="period" type="month" value="{{ period }}" aria-label="Month" data-autosubmit>
           </form>
         </div>
         <div class="table-wrap m-scroll-y">
@@ -389,7 +442,7 @@
                 <th>Out</th>
                 <th>Worked</th>
                 <th class="m-hide">Late</th>
-                <th class="m-hide">Source / Note</th>
+                <th class="m-hide">Source / note</th>
                 <th></th>
               </tr>
             </thead>
@@ -403,14 +456,14 @@
                 </td>
                 <td data-label="Status">
                   <span class="{{ item.status | chip }}">{{ item.status_label }}</span>
-                  {% if item.early_leave_approved %}<span class="chip chip-info" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Official Early Leave Approved — No fine / No leave deduction">Early Leave</span>{% endif %}
+                  {% if item.early_leave_approved %}<span class="chip chip-info t-cap mt-2xs d-iblock" title="Official Early Leave Approved — No fine / No leave deduction">Early Leave</span>{% endif %}
                   {% if item.leave_type %}<span class="sub muted">{{ item.leave_type }}</span>{% endif %}
                 </td>
                 <td data-label="In">
                   <div class="punch">
                     <span>{{ item.check_in }}</span>
                     {% if item.punch_in_photo %}
-                      <a class="m-hide" href="/attendance/photos/{{ item.punch_in_photo }}" target="_blank" title="Punch-in photo">
+                      <a class="m-hide" href="/attendance/photos/{{ item.punch_in_photo }}" target="_blank" title="Punch-in photo" aria-label="Punch-in photo">
                         <img src="/attendance/photos/{{ item.punch_in_photo }}" alt="In">
                       </a>
                     {% endif %}
@@ -421,7 +474,7 @@
                   <div class="punch">
                     <span>{{ item.check_out }}</span>
                     {% if item.punch_out_photo %}
-                      <a class="m-hide" href="/attendance/photos/{{ item.punch_out_photo }}" target="_blank" title="Punch-out photo">
+                      <a class="m-hide" href="/attendance/photos/{{ item.punch_out_photo }}" target="_blank" title="Punch-out photo" aria-label="Punch-out photo">
                         <img src="/attendance/photos/{{ item.punch_out_photo }}" alt="Out">
                       </a>
                     {% endif %}
@@ -433,25 +486,25 @@
                     <span class="chip chip-warn">{{ item.late_minutes }}m{% if item.late_fine %} · ₹{{ item.late_fine | plain }}{% endif %}</span>
                   {% else %}—{% endif %}
                 </td>
-                <td data-label="Source / Note" class="small m-hide">
+                <td data-label="Source / note" class="small m-hide">
                   {% if item.note %}{{ item.note }}{% elif item.source %}<span class="muted">{{ item.source }}</span>{% else %}—{% endif %}
                 </td>
                 <td class="actions-cell">
                   {% if item.is_fixable %}
                     {% if item.status not in ('present', 'week_off', 'holiday') and not item.is_off %}
-                      <form class="m-hide" method="post" action="/attendance/mark" style="display:inline">
+                      <form class="m-hide d-inline" method="post" action="/attendance/mark">
                         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                        {{ return_field(request) }}
                         <input type="hidden" name="employee_id" value="{{ employee.id }}">
                         <input type="hidden" name="work_date" value="{{ item.iso }}">
                         <input type="hidden" name="status" value="present">
                         <input type="hidden" name="check_in" value="{{ item.raw_in or shift_start }}">
                         <input type="hidden" name="check_out" value="{{ item.raw_out or ('' if item.is_today else shift_end) }}">
                         <input type="hidden" name="note" value="marked present by HR">
-                        <input type="hidden" name="return_url" value="/employees/{{ employee.id }}?period={{ period }}#attendance">
-                        <button class="btn btn-sm btn-primary" type="submit" title="Quick mark present">Mark Present</button>
+                        <button class="btn btn-sm btn-primary" type="submit" title="Quick mark present">Mark present</button>
                       </form>
                     {% endif %}
-                    <button class="btn btn-sm" type="button" data-toggle-row="fix-att-{{ item.iso }}" aria-label="Fix or edit {{ item.day.strftime('%d %b') }}"><span class="m-hide">Fix / Edit</span><span class="m-only">Edit</span></button>
+                    <button class="btn btn-sm" type="button" data-toggle-row="fix-att-{{ item.iso }}" aria-label="Fix or edit {{ item.day.strftime('%d %b') }}"><span class="m-hide">Fix / edit</span><span class="m-only">Edit</span></button>
                   {% endif %}
                 </td>
               </tr>
@@ -464,7 +517,7 @@
                       {% if item.punch_in_photo or item.punch_out_photo %}
                         <div class="wide"><span class="k">Photos</span>
                           {% if item.punch_in_photo %}<a href="/attendance/photos/{{ item.punch_in_photo }}" target="_blank">In photo</a>{% endif %}
-                          {% if item.punch_out_photo %}<a href="/attendance/photos/{{ item.punch_out_photo }}" target="_blank" style="margin-left:.6rem">Out photo</a>{% endif %}
+                          {% if item.punch_out_photo %}<a class="ml-sm" href="/attendance/photos/{{ item.punch_out_photo }}" target="_blank">Out photo</a>{% endif %}
                         </div>
                       {% endif %}
                     </div>
@@ -476,10 +529,10 @@
                         data-original-in="{{ item.raw_in or '' }}"
                         data-original-out="{{ item.raw_out or '' }}">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    {{ return_field(request) }}
                     <input type="hidden" name="employee_id" value="{{ employee.id }}">
                     <input type="hidden" name="work_date" value="{{ item.iso }}">
-                    <input type="hidden" name="return_url" value="/employees/{{ employee.id }}?period={{ period }}#attendance">
-                    <div style="font-size:.9rem;font-weight:600;margin-bottom:.6rem;color:var(--ink)">
+                    <div class="t-cap w-600 mb-sm ink">
                       Edit attendance for {{ item.day.strftime('%A, %d %B %Y') }}
                     </div>
                     <div class="form-row cols-4 m-cols-2">
@@ -511,17 +564,17 @@
                     </div>
                     <div class="form-row cols-2 mt-1">
                       <div class="field">
-                        <label>Reason / Note for correction</label>
+                        <label>Reason / note for correction</label>
                         <input name="note" type="text" placeholder="e.g. scanner missed / HR correction" value="{{ item.note or '' }}">
                       </div>
-                      <div class="field" style="display:flex;flex-direction:column;justify-content:flex-end;gap:4px">
-                        <label class="checkline small" style="margin-bottom:0">
-                          <input type="checkbox" name="early_leave" value="1" {{ 'checked' if item.early_leave_approved }}> <strong>Approved Early Leave</strong> (Full day Present, no fine)
+                      <div class="field d-flex col justify-end gap-xs">
+                        <label class="checkline small mb-0">
+                          <input type="checkbox" name="early_leave" value="1" {{ 'checked' if item.early_leave_approved }}> <strong>Approved early leave</strong> (Full day present, no fine)
                         </label>
-                        <label class="checkline small" style="margin-bottom:.5rem">
+                        <label class="checkline small mb-sm">
                           <input type="checkbox" name="release_leave" value="1"> If on approved leave, return day to balance
                         </label>
-                        <label class="checkline small" style="margin-bottom:.5rem"><input type="checkbox" name="allow_negative" value="1"> Allow leave beyond the employee's balance</label>
+                        <label class="checkline small mb-sm"><input type="checkbox" name="allow_negative" value="1"> Allow leave beyond the employee's balance</label>
                       </div>
                     </div>
                     <div class="form-actions mt-1">
@@ -534,7 +587,7 @@
               {% endif %}
               {% endif %}
             {% else %}
-              <tr><td colspan="8" class="empty-state">No attendance records for this period.</td></tr>
+              <tr><td colspan="8" class="empty-state">Each day&rsquo;s scans and HR entries for this month appear here. Nothing is recorded yet; mark a day from the <a href="/attendance/register">monthly register</a>.</td></tr>
             {% endfor %}
             </tbody>
           </table>
@@ -543,26 +596,26 @@
     </div>
 
     <!-- ==================== TAB 3: LEAVE & BALANCES ==================== -->
-    <div id="tab-leave" class="tab-pane" role="tabpanel">
+    <div id="tab-leave" class="tab-pane{{ ' active' if active_tab == 'leave' }}" role="tabpanel">
       <!-- Leave Balance Breakdown Cards -->
       <div class="grid grid-4 mb-3">
         <div class="stat accent">
-          <div class="label">Total Available</div>
-          <div class="value">{{ balance.total_available | number }}<small style="font-size:0.8rem;font-weight:normal;color:var(--muted)"> days</small></div>
+          <div class="label">Total available</div>
+          <div class="value">{{ balance.total_available | number }}<small class="t-cap w-400 muted"> days</small></div>
           <div class="foot">Across PL, SL &amp; CL</div>
         </div>
         <div class="stat">
-          <div class="label">Paid Leave (PL)</div>
+          <div class="label">Paid leave (PL)</div>
           <div class="value">{{ balance.pl_available | number }}</div>
           <div class="foot">{{ balance.accrued | number }} accrued · {{ balance.used_pl | number }} taken</div>
         </div>
         <div class="stat">
-          <div class="label">Sick Leave (SL)</div>
+          <div class="label">Sick leave (SL)</div>
           <div class="value">{{ balance.sl_available | number }}</div>
           <div class="foot">Annual quota: {{ balance.annual_sl | number }}d</div>
         </div>
         <div class="stat">
-          <div class="label">Casual Leave (CL)</div>
+          <div class="label">Casual leave (CL)</div>
           <div class="value">{{ balance.cl_available | number }}</div>
           <div class="foot">Annual quota: {{ balance.annual_cl | number }}d</div>
         </div>
@@ -571,7 +624,7 @@
       <!-- Leave Requests History -->
       <div class="card flush mb-3">
         <div class="card-head">
-          <h2>Leave Request History</h2>
+          <h2>Leave request history</h2>
           <span class="spacer"></span>
           <span class="chip chip-info">Total available: {{ balance.total_available | number }} days</span>
         </div>
@@ -589,7 +642,7 @@
             <tbody>
             {% for item in leaves %}
               <tr>
-                <td data-label="Dates">{{ item.from_label }}{% if item.to_date != item.from_date %} → {{ item.to_label }}{% endif %}</td>
+                <td data-label="Dates">{{ item.from_label }}{% if item.to_date != item.from_date %} – {{ item.to_label }}{% endif %}</td>
                 <td data-label="Type"><span class="chip {{ 'chip-info' if item.is_paid else 'chip-warn' }}">{{ item.type_label }}</span></td>
                 <td data-label="Days" class="num font-bold">{{ item.days | number }}</td>
                 <td data-label="Status">
@@ -600,8 +653,9 @@
                     {% if item.to_date >= today.isoformat() %}
                       <form method="post" action="/leave/{{ item.id }}/cancel" data-confirm="Cancel this leave and restore the attendance days?">
                         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                        {{ return_field(request) }}
                         <input type="hidden" name="period" value="{{ period }}">
-                        <button class="btn btn-sm btn-danger" type="submit">Cancel</button>
+                        <button class="btn btn-sm btn-danger" type="submit">Cancel leave</button>
                       </form>
                     {% else %}
                       <span class="small muted" title="Past approved leave cannot be cancelled">Past leave</span>
@@ -610,7 +664,7 @@
                 </td>
               </tr>
             {% else %}
-              <tr><td colspan="5" class="empty-state">No leave taken yet.</td></tr>
+              <tr><td colspan="5" class="empty-state">Leave this person takes is listed here. Record some from <a href="/leave">Leave</a>.</td></tr>
             {% endfor %}
             </tbody>
           </table>
@@ -619,40 +673,40 @@
     </div>
 
     <!-- ==================== TAB 4: SALARY, DEDUCTIONS & PAYROLL ==================== -->
-    <div id="tab-salary" class="tab-pane" role="tabpanel">
+    <div id="tab-salary" class="tab-pane{{ ' active' if active_tab == 'salary' }}" role="tabpanel">
       <!-- Active CTC Breakdown & Month Deductions -->
       <div class="grid grid-2 mb-3">
         <div class="card">
           <div class="card-head">
-            <h2>Current Salary Structure</h2>
+            <h2>Current salary structure</h2>
             <span class="spacer"></span>
             <span class="chip chip-primary">{{ employee.monthly_gross | money }}/month</span>
           </div>
           <div class="card-body">
             <div class="kv cols-2">
-              <div><span class="k">Basic Salary</span><span class="v font-bold">{{ salary_defaults.basic | money }}</span></div>
+              <div><span class="k">Basic salary</span><span class="v font-bold">{{ salary_defaults.basic | money }}</span></div>
               <div><span class="k">HRA</span><span class="v">{{ salary_defaults.hra | money }}</span></div>
-              <div><span class="k">Other Allowances</span><span class="v">{{ salary_defaults.other_allowances | money }}</span></div>
-              <div><span class="k">Gross CTC</span><span class="v font-bold" style="color:var(--primary)">{{ employee.monthly_gross | money }}</span></div>
-              <div><span class="k">Provident Fund (PF)</span><span class="v">{{ salary_defaults.pf | money }}</span></div>
+              <div><span class="k">Other allowances</span><span class="v">{{ salary_defaults.other_allowances | money }}</span></div>
+              <div><span class="k">Gross CTC</span><span class="v font-bold c-primary">{{ employee.monthly_gross | money }}</span></div>
+              <div><span class="k">Provident fund (PF)</span><span class="v">{{ salary_defaults.pf | money }}</span></div>
               <div><span class="k">ESIC</span><span class="v">{{ salary_defaults.esi | money }}</span></div>
-              <div><span class="k">Professional Tax</span><span class="v">{{ salary_defaults.professional_tax | money }}</span></div>
-              <div><span class="k">Statutory Mode</span><span class="v">{{ salary_defaults.statutory_mode }}</span></div>
+              <div><span class="k">Professional tax</span><span class="v">{{ salary_defaults.professional_tax | money }}</span></div>
+              <div><span class="k">Statutory mode</span><span class="v">{{ salary_defaults.statutory_mode }}</span></div>
               {% if employee.retention_enabled %}
-              <div style="grid-column: 1 / -1; margin-top: 0.5rem; padding: 0.6rem; background: var(--subtle); border-radius: var(--radius); border: 1px solid var(--border);">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div class="mt-sm p-sm bg-subtle r-sm bordered span-all">
+                <div class="d-flex justify-between items-center">
                   <div>
-                    <strong style="color:var(--primary); font-size:0.85rem;">Salary Retention Fund Active</strong>
+                    <strong class="c-primary t-cap">Salary Retention Fund Active</strong>
                     <div class="small muted">{{ employee.retention_percent | round(0) | int }}% of Monthly Gross for first {{ employee.retention_months }} months (Refundable at F&F)</div>
                   </div>
-                  <span class="chip chip-info" style="font-size:0.75rem;">₹{{ ((employee.monthly_gross * (employee.retention_percent / 100)) | round(0) | int) }}/mo</span>
+                  <span class="chip chip-info t-cap">₹{{ ((employee.monthly_gross * (employee.retention_percent / 100)) | round(0) | int) }}/mo</span>
                 </div>
               </div>
               {% endif %}
             </div>
-            <div style="margin-top:1rem;display:flex;gap:0.5rem">
-              <a class="btn btn-sm btn-block" href="/employees/{{ employee.id }}/payslips">View All Payslips</a>
-              <a class="btn btn-sm btn-block" href="/tax/employee/{{ employee.id }}">Tax / TDS Breakdown</a>
+            <div class="mt-lg d-flex gap-sm">
+              <a class="btn btn-sm btn-block" href="/employees/{{ employee.id }}/payslips">View all payslips</a>
+              <a class="btn btn-sm btn-block" href="/tax/employee/{{ employee.id }}">Tax / TDS breakdown</a>
             </div>
           </div>
         </div>
@@ -660,52 +714,52 @@
         <!-- Monthly Deductions & Fines Breakdown for Period -->
         <div class="card">
           <div class="card-head">
-            <h2>Deductions &amp; Fines · {{ period_label }}</h2>
+            <h2>Deductions &amp; fines · {{ period_label }}</h2>
             <span class="spacer"></span>
             <span class="chip {{ 'chip-danger' if total_deductions_amount > 0 else 'chip-ghost' }}">Total: ₹{{ total_deductions_amount | plain }}</span>
           </div>
           <div class="card-body">
             <p class="small muted mb-2">Itemized fines and deductions calculated for {{ period_label }} payroll:</p>
-            <table class="data small mb-2" style="width:100%">
+            <table class="data small mb-2 w-full">
               <thead>
                 <tr>
                   <th>Category</th>
-                  <th>Reason / Source</th>
+                  <th>Reason / source</th>
                   <th class="num">Amount</th>
                 </tr>
               </thead>
               <tbody>
                 {% if summary.late_fines and summary.late_fines > 0 %}
                 <tr>
-                  <td><span class="chip chip-warn" style="font-size:0.7rem">Late fine</span></td>
+                  <td><span class="chip chip-warn t-cap">Late fine</span></td>
                   <td>Attendance scans ({{ summary.late_marks }} late days)</td>
-                  <td class="num font-bold" style="color:#b91c1c">₹{{ summary.late_fines | plain }}</td>
+                  <td class="num font-bold c-danger">₹{{ summary.late_fines | plain }}</td>
                 </tr>
                 {% endif %}
                 {% for d in emp_deductions %}
                 <tr>
-                  <td><span class="chip chip-info" style="font-size:0.7rem">{{ d.category_label or d.category }}</span></td>
+                  <td><span class="chip chip-info t-cap">{{ d.category_label or d.category }}</span></td>
                   <td>{{ d.reason }}</td>
-                  <td class="num font-bold" style="color:#b91c1c">₹{{ d.amount | plain }}</td>
+                  <td class="num font-bold c-danger">₹{{ d.amount | plain }}</td>
                 </tr>
                 {% endfor %}
                 {% if not summary.late_fines and not emp_deductions %}
                 <tr>
-                  <td colspan="3" class="empty-state" style="padding:0.75rem">No active fines or deductions for this month.</td>
+                  <td colspan="3" class="empty-state p-md">No active fines or deductions for this month.</td>
                 </tr>
                 {% endif %}
               </tbody>
               {% if total_deductions_amount > 0 %}
               <tfoot>
-                <tr style="font-weight:bold;background:var(--subtle)">
+                <tr class="w-700 bg-subtle">
                   <td colspan="2">Total Deductions for {{ period_label }}</td>
-                  <td class="num" style="color:#b91c1c">₹{{ total_deductions_amount | plain }}</td>
+                  <td class="num c-danger">₹{{ total_deductions_amount | plain }}</td>
                 </tr>
               </tfoot>
               {% endif %}
             </table>
-            <div style="display:flex;gap:0.5rem;margin-top:0.5rem">
-              <a class="btn btn-sm btn-block" href="/deductions?period={{ period }}&amp;employee_id={{ employee.id }}">Open Deductions Hub</a>
+            <div class="d-flex gap-sm mt-sm">
+              <a class="btn btn-sm btn-block" href="/deductions?period={{ period }}&amp;employee_id={{ employee.id }}">Open deductions hub</a>
             </div>
           </div>
         </div>
@@ -714,52 +768,53 @@
       <!-- Salary Revision Form (Collapsible) -->
       {% set upcoming_list = (salaries | selectattr('status_badge', 'equalto', 'upcoming') | list) if salaries else [] %}
       {% set upcoming_rev = upcoming_list[0] if upcoming_list else none %}
-      <details class="card mb-3 disclosure">
-        <summary class="card-head" style="cursor:pointer;list-style:none;display:flex;align-items:center;user-select:none">
-          <h2 style="margin:0;display:flex;align-items:center;gap:.5rem">
-            <span>Revise Salary Structure (Annual raise / Appraisal)</span>
-            <span class="small muted" style="font-weight:normal;font-size:.82rem">(click to view / edit)</span>
+      <details class="card mb-3 disclosure" id="revise">
+        <summary class="card-head pointer list-none d-flex items-center no-select">
+          <h2 class="m-0 d-flex items-center gap-sm">
+            <span>Revise salary structure (annual raise / appraisal)</span>
+            <span class="small muted w-400 t-cap">(click to view / edit)</span>
           </h2>
           <span class="spacer"></span>
           <span class="chip chip-primary">active: {{ employee.monthly_gross | money }}</span>
           {% if upcoming_rev %}
-            <span class="chip chip-info" style="margin-left: 0.5rem;">Upcoming: {{ upcoming_rev.monthly_gross | money }} from {{ upcoming_rev.effective_from | nice_date }}</span>
+            <span class="chip chip-info ml-sm">Upcoming: {{ upcoming_rev.monthly_gross | money }} from {{ upcoming_rev.effective_from | nice_date }}</span>
           {% endif %}
-          <span style="font-size:.85rem;margin-left:.75rem;color:var(--muted)">▼</span>
+          <span class="t-cap ml-md muted">▼</span>
         </summary>
         <div class="card-body">
           <form method="post" action="/employees/{{ employee.id }}/salary">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
             <div class="form-row cols-2">
               <div class="field">
-                <label for="monthly_gross" style="font-weight:600">Revised Monthly gross (CTC) *</label>
-                <input id="monthly_gross" name="monthly_gross" type="number" min="0" step="any" value="{{ employee.monthly_gross | round(0) | int }}" required style="font-size:1.1rem;font-weight:600">
+                <label class="w-600" for="monthly_gross">Revised monthly gross (CTC) *</label>
+                <input class="t-h2 w-600" id="monthly_gross" name="monthly_gross" type="number" min="0" step="any" value="{{ employee.monthly_gross | round(0) | int }}" required>
               </div>
               <div class="field">
-                <label for="note">Reason for revision / Note</label>
+                <label for="note">Reason for revision / note</label>
                 <input id="note" name="note" type="text" placeholder="e.g. Annual raise, Appraisal, Promotion, Correction">
               </div>
             </div>
 
             <!-- Salary Applicability Month Selector -->
-            <div class="field mb-3" style="background:var(--bg-hover, #f8f9fa);border:1px dashed var(--border);border-radius:var(--radius);padding:0.85rem 1rem;">
-              <label style="font-weight:600;display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
-                <span>Applicable From (Effective Month) *</span>
+            <div class="field mb-3 bg-ground bordered b-dashed r-sm py-md px-lg">
+              <label class="w-600 d-flex justify-between items-center mb-sm">
+                <span>Applicable from (effective month) *</span>
                 <span class="small muted" id="detail_eff_hint">Full {{ month_presets.cur_month_label }} payroll will use this new salary.</span>
               </label>
-              <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.5rem;">
-                <button type="button" class="btn btn-sm" id="btn-eff-cur" onclick="setSalaryEffectiveMonth('{{ month_presets.cur_month_iso }}', 'Full {{ month_presets.cur_month_label }} payroll will use this new salary.')">
-                  Current Month ({{ month_presets.cur_month_label }})
+              <div class="d-flex gap-sm wrap mb-sm">
+                <button type="button" class="btn btn-sm" id="btn-eff-cur" data-onclick="setSalaryEffectiveMonth" data-args='["{{ month_presets.cur_month_iso }}", "Full {{ month_presets.cur_month_label }} payroll will use this new salary."]'>
+                  Current month ({{ month_presets.cur_month_label }})
                 </button>
-                <button type="button" class="btn btn-sm btn-outline" id="btn-eff-next" onclick="setSalaryEffectiveMonth('{{ month_presets.next_month_iso }}', 'Upcoming increment: Current month unchanged; new rate starts in {{ month_presets.next_month_label }}.')">
-                  Next Month ({{ month_presets.next_month_label }})
+                <button type="button" class="btn btn-sm btn-outline" id="btn-eff-next" data-onclick="setSalaryEffectiveMonth" data-args='["{{ month_presets.next_month_iso }}", "Upcoming increment: Current month unchanged; new rate starts in {{ month_presets.next_month_label }}."]'>
+                  Next month ({{ month_presets.next_month_label }})
                 </button>
-                <button type="button" class="btn btn-sm btn-outline" id="btn-eff-prev" onclick="setSalaryEffectiveMonth('{{ month_presets.prev_month_iso }}', 'Retroactive revision: Applies to {{ month_presets.prev_month_label }} and onwards.')">
-                  Previous Month ({{ month_presets.prev_month_label }})
+                <button type="button" class="btn btn-sm btn-outline" id="btn-eff-prev" data-onclick="setSalaryEffectiveMonth" data-args='["{{ month_presets.prev_month_iso }}", "Retroactive revision: Applies to {{ month_presets.prev_month_label }} and onwards."]'>
+                  Previous month ({{ month_presets.prev_month_label }})
                 </button>
               </div>
-              <div style="display:flex;gap:0.75rem;align-items:center;">
-                <input id="effective_from" name="effective_from" type="date" value="{{ month_presets.cur_month_iso }}" onchange="onCustomDateInput(this.value)" required style="max-width:180px;">
+              <div class="d-flex gap-md items-center">
+                <input class="maxw-2xs" id="effective_from" name="effective_from" type="date" value="{{ month_presets.cur_month_iso }}" data-onchange="onCustomDateInput" data-args='["$value"]' required>
                 <span class="small muted" id="detail_eff_subtext">Effective starting 1st of {{ month_presets.cur_month_label }}.</span>
               </div>
             </div>
@@ -775,14 +830,14 @@
               <div class="field"><label for="professional_tax">Professional tax</label><input id="professional_tax" name="professional_tax" type="number" min="0" step="any" value="{{ salary_defaults.professional_tax if salary_defaults.professional_tax is not none else '0' }}" placeholder="0"></div>
             </div>
             <div class="form-row cols-2">
-              <div class="field"><label for="statutory_mode">PF / ESI Mode</label>
+              <div class="field"><label for="statutory_mode">PF / ESI mode</label>
                   <select id="statutory_mode" name="statutory_mode">
-                    <option value="fixed" {{ 'selected' if salary_defaults.statutory_mode != 'auto' }}>No automatic deduction (Use exact amounts above, default ₹0)</option>
+                    <option value="fixed" {{ 'selected' if salary_defaults.statutory_mode != 'auto' }}>No automatic deduction (use exact amounts above, default ₹0)</option>
                     <option value="auto" {{ 'selected' if salary_defaults.statutory_mode == 'auto' }}>Calculate (12% PF on basic · 0.75% ESI up to ₹21,000)</option>
                   </select>
                   <div class="hint">Either way PF/ESI are reduced in loss-of-pay months.</div></div>
             </div>
-            <div style="display:flex;gap:1rem;align-items:center;margin-top:0.75rem;">
+            <div class="d-flex gap-lg items-center mt-md">
               <button class="btn btn-primary" type="submit">Save new structure</button>
               <span class="small muted">Past payroll months remain safe with their historical salary structures.</span>
             </div>
@@ -793,7 +848,7 @@
       <!-- Salary Revision Timeline History -->
       <div class="card flush mb-3">
         <div class="card-head">
-          <h2>Salary Revision History</h2>
+          <h2>Salary revision history</h2>
           <span class="spacer"></span>
           <span class="small muted">Complete timeline with payroll applicability</span>
         </div>
@@ -802,12 +857,12 @@
             <thead>
               <tr>
                 <th>Status</th>
-                <th>Applicable From</th>
-                <th class="num">Monthly Gross</th>
+                <th>Applicable from</th>
+                <th class="num">Monthly gross</th>
                 <th class="num">Change</th>
-                <th class="num">Approx Take-Home</th>
-                <th>Reason / Note</th>
-                <th>Recorded On</th>
+                <th class="num">Approx take-home</th>
+                <th>Reason / note</th>
+                <th>Recorded on</th>
               </tr>
             </thead>
             <tbody>
@@ -815,30 +870,30 @@
               <tr>
                 <td data-label="Status">
                   {% if item.status_badge == 'active' %}
-                    <span class="chip chip-success" style="font-size:0.75rem;">Active</span>
+                    <span class="chip chip-success t-cap">Active</span>
                   {% elif item.status_badge == 'upcoming' %}
-                    <span class="chip chip-info" style="font-size:0.75rem;">Upcoming ({{ item.effective_from | nice_date }})</span>
+                    <span class="chip chip-info t-cap">Upcoming ({{ item.effective_from | nice_date }})</span>
                   {% else %}
-                    <span class="chip" style="font-size:0.75rem;color:var(--muted);background:var(--bg-hover);">Superseded</span>
+                    <span class="chip t-cap muted bg-ground">Superseded</span>
                   {% endif %}
                 </td>
-                <td data-label="Applicable From" class="nowrap"><strong>{{ item.effective_from | nice_date }}</strong></td>
-                <td data-label="Monthly Gross" class="num font-bold">{{ item.monthly_gross | money }}</td>
+                <td data-label="Applicable from" class="nowrap"><strong>{{ item.effective_from | nice_date }}</strong></td>
+                <td data-label="Monthly gross" class="num font-bold">{{ item.monthly_gross | money }}</td>
                 <td data-label="Change" class="num">
                   {% if item.diff_amount > 0 %}
-                    <span style="color:var(--color-success, #16a34a);font-weight:600;">+{{ item.diff_amount | money }} (+{{ '%.1f'|format(item.diff_pct) }}%)</span>
+                    <span class="w-600 c-ok">+{{ item.diff_amount | money }} (+{{ '%.1f'|format(item.diff_pct) }}%)</span>
                   {% elif item.diff_amount < 0 %}
-                    <span style="color:var(--color-danger, #dc2626);font-weight:600;">{{ item.diff_amount | money }} ({{ '%.1f'|format(item.diff_pct) }}%)</span>
+                    <span class="w-600 c-danger">{{ item.diff_amount | money }} ({{ '%.1f'|format(item.diff_pct) }}%)</span>
                   {% else %}
                     <span class="muted">—</span>
                   {% endif %}
                 </td>
-                <td data-label="Approx Take-Home" class="num">{{ (item.monthly_gross - item.pf - item.esi - item.professional_tax) | money }}</td>
+                <td data-label="Approx take-home" class="num">{{ (item.monthly_gross - item.pf - item.esi - item.professional_tax) | money }}</td>
                 <td data-label="Reason">{{ item.note or 'Initial structure' }}</td>
                 <td data-label="Recorded" class="small muted">{{ item.created_at[:10] if item.created_at else '—' }}</td>
               </tr>
             {% else %}
-              <tr><td colspan="7" class="empty-state">No salary recorded yet.</td></tr>
+              <tr><td colspan="7" class="empty-state">Salary revisions are listed here, newest first. Use <strong>Revise salary structure</strong> above to record the first one.</td></tr>
             {% endfor %}
             </tbody>
           </table>
@@ -847,20 +902,21 @@
     </div>
 
     <!-- ==================== TAB 5: DOCUMENTS & KYC VAULT ==================== -->
-    <div id="tab-documents" class="tab-pane" role="tabpanel">
+    <div id="tab-documents" class="tab-pane{{ ' active' if active_tab == 'documents' }}" role="tabpanel">
       <!-- Upload Document Card -->
       <div class="card mb-3">
         <div class="card-head">
-          <h2>Upload to Document Vault</h2>
+          <h2>Upload to document vault</h2>
           <span class="spacer"></span>
           <span class="small muted">Aadhaar, PAN, Offer letter, Resume, Certificates</span>
         </div>
         <div class="card-body">
           <form method="post" action="/employees/{{ employee.id }}/documents" enctype="multipart/form-data">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
             <div class="form-row cols-3">
               <div class="field">
-                <label for="doc_category">Document Category *</label>
+                <label for="doc_category">Document category *</label>
                 <select id="doc_category" name="category" required>
                   {% for key, label in doc_categories.items() %}
                     <option value="{{ key }}">{{ label }}</option>
@@ -868,7 +924,7 @@
                 </select>
               </div>
               <div class="field">
-                <label for="doc_title">Title / Description</label>
+                <label for="doc_title">Title / description</label>
                 <input id="doc_title" name="title" type="text" placeholder="e.g. Signed Offer Letter, Degree Certificate">
               </div>
               <div class="field">
@@ -877,11 +933,11 @@
               </div>
             </div>
             <div class="field">
-              <label for="doc_notes">Notes / Remarks</label>
+              <label for="doc_notes">Notes / remarks</label>
               <input id="doc_notes" name="notes" type="text" placeholder="Optional notes for HR audit">
             </div>
             <div class="form-actions mt-2">
-              <button class="btn btn-primary btn-sm" type="submit">Upload Document</button>
+              <button class="btn btn-primary btn-sm" type="submit">Upload document</button>
             </div>
           </form>
         </div>
@@ -890,20 +946,20 @@
       <!-- Uploaded Documents Ledger -->
       <div class="card flush mb-3">
         <div class="card-head">
-          <h2>Employee Documents ({{ docs | length }})</h2>
+          <h2>Employee documents ({{ docs | length }})</h2>
           <span class="spacer"></span>
-          <a class="btn btn-sm" href="/documents">Global Vault</a>
+          <a class="btn btn-sm" href="/documents">Global vault</a>
         </div>
         <div class="table-wrap">
           <table class="data m-table">
             <thead>
               <tr>
-                <th>Document Title</th>
+                <th>Document title</th>
                 <th>Category</th>
                 <th>Filename</th>
                 <th>Size</th>
-                <th>Uploaded By</th>
-                <th>Uploaded Date</th>
+                <th>Uploaded by</th>
+                <th>Uploaded date</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -911,21 +967,22 @@
             {% for d in docs %}
               <tr>
                 <td data-label="Title"><strong>{{ d.title }}</strong></td>
-                <td data-label="Category"><span class="chip chip-info" style="font-size:0.75rem">{{ d.category_label }}</span></td>
+                <td data-label="Category"><span class="chip chip-info t-cap">{{ d.category_label }}</span></td>
                 <td data-label="Filename" class="mono small">{{ d.filename }}</td>
                 <td data-label="Size" class="small muted">{{ (d.size / 1024) | round(1) }} KB</td>
-                <td data-label="Uploaded By" class="small">{{ d.uploaded_by or 'system' }}</td>
+                <td data-label="Uploaded by" class="small">{{ d.uploaded_by or 'system' }}</td>
                 <td data-label="Date" class="small">{{ d.uploaded_at[:10] }}</td>
                 <td class="actions-cell">
                   <a class="btn btn-sm btn-outline" href="/documents/{{ d.id }}/file" target="_blank">Download</a>
-                  <form method="post" action="/employees/{{ employee.id }}/documents/{{ d.id }}/delete" style="display:inline" data-confirm="Delete this document permanently?">
+                  <form class="d-inline" method="post" action="/employees/{{ employee.id }}/documents/{{ d.id }}/delete" data-confirm="Delete this document permanently?">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button class="btn btn-sm btn-ghost" type="submit" style="color:var(--danger)">Delete</button>
+                    {{ return_field(request) }}
+                    <button class="btn btn-sm btn-danger" type="submit">Delete</button>
                   </form>
                 </td>
               </tr>
             {% else %}
-              <tr><td colspan="7" class="empty-state">No documents uploaded for this employee yet.</td></tr>
+              <tr><td colspan="7" class="empty-state">This person&rsquo;s ID, address and education papers are kept here. Add the first one with <strong>Upload to document vault</strong>.</td></tr>
             {% endfor %}
             </tbody>
           </table>
@@ -938,24 +995,24 @@
   <!-- Persistent Sidebar: Face Enrolment, Portal Credentials & Lifecycle -->
   <div>
     <!-- Face Enrolment Card -->
-    <div class="card mb-3">
-      <div class="card-head"><h3>Face Enrolment</h3></div>
+    <div class="card mb-3" id="face">
+      <div class="card-head"><h3>Face enrolment</h3></div>
       <div class="card-body">
         {% if employee.face_id %}
-          <div style="display:flex;align-items:center;gap:.75rem;margin-bottom:.75rem;padding:.5rem;background:var(--surface);border-radius:var(--radius);border:1px solid var(--border)">
+          <div class="d-flex items-center gap-md mb-md p-sm bg-ground r-sm bordered">
             {% if employee.photo_filename %}
-              <img src="/employees/{{ employee.id }}/avatar" alt="{{ employee.name }}" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid var(--primary)">
+              <img class="r-full cover av-56 av-ring" src="/employees/{{ employee.id }}/avatar" alt="{{ employee.name }}">
             {% else %}
-              <span class="avatar" style="width:56px;height:56px;font-size:1.1rem">{{ employee.name | initials }}</span>
+              <span class="avatar t-h2 av-56">{{ employee.name | initials }}</span>
             {% endif %}
             <div class="small">
-              <strong style="color:var(--ink)">Face Enrolled</strong><br>
+              <strong class="ink">Face Enrolled</strong><br>
               <span class="muted">Enrolled {{ employee.face_enrolled_at | nice_date }}</span><br>
-              <span class="mono muted" style="font-size:.7rem">{{ employee.face_id }}</span>
+              <span class="mono muted t-cap">{{ employee.face_id }}</span>
             </div>
           </div>
         {% else %}
-          <div class="alert alert-warn" style="margin-bottom:.75rem">
+          <div class="alert alert-warn mb-md">
             <div class="small">No face enrolled — this person cannot use the gate scanner yet.</div>
           </div>
         {% endif %}
@@ -963,20 +1020,21 @@
         <div class="camera-box mb-2">
           <video id="enrolVideo" playsinline muted autoplay class="hidden"></video>
           <canvas id="enrolCanvas" class="hidden"></canvas>
-          <div id="enrolPlaceholder" class="empty-state" style="padding:1.4rem">
+          <div id="enrolPlaceholder" class="empty-state p-xl">
             Camera is off
           </div>
         </div>
 
-        <div class="grid" style="gap:.5rem">
+        <div class="grid gap-sm">
           <button class="btn" type="button" id="enrolStart">Start camera</button>
           <button class="btn btn-primary" type="button" id="enrolCapture" disabled>Capture &amp; enrol face</button>
           <button class="btn" type="button" id="enrolStop" disabled>Stop camera</button>
         </div>
         <div id="enrolStatus" class="small muted mt-1"></div>
 
-        <form method="post" action="/employees/{{ employee.id }}/face" enctype="multipart/form-data" class="mt-2" data-downscale-image onsubmit="var b=this.querySelector('button[type=submit]'); if(b){b.disabled=true; b.textContent='Processing face… please wait';}">
+        <form method="post" action="/employees/{{ employee.id }}/face" enctype="multipart/form-data" class="mt-2" data-downscale-image data-busy-text="Enrolling face…">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          {{ return_field(request) }}
           <div class="field">
             <label for="image">…or upload a photo</label>
             <input id="image" name="image" type="file" accept="image/*" capture="user">
@@ -989,6 +1047,7 @@
           <form method="post" action="/employees/{{ employee.id }}/face/delete" class="mt-2"
                 data-confirm="Remove this face? They will not be able to scan attendance until you enrol again.">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
             <button class="btn btn-danger btn-block" type="submit">Remove face enrolment</button>
           </form>
         {% endif %}
@@ -996,8 +1055,8 @@
     </div>
 
     <!-- Employee Portal Card -->
-    <div class="card mb-3">
-      <div class="card-head"><h3>Employee Portal</h3>
+    <div class="card mb-3" id="portal">
+      <div class="card-head"><h3>Employee portal</h3>
         {% if ess_user %}<span class="spacer"></span>
           <span class="chip {{ 'chip-ok' if ess_user.active else 'chip-muted' }}">{{ 'active' if ess_user.active else 'disabled' }}</span>
         {% endif %}
@@ -1009,11 +1068,12 @@
             <div><span class="k">Last sign-in</span><span class="v">{{ ess_user.last_login_at | nice_date('%d %b %Y %H:%M') if ess_user.last_login_at else 'never' }}</span></div>
           </div>
           <p class="small muted">They can see their own attendance, payslips and leave balance, and apply for leave.</p>
-          <details class="disclosure" style="margin-bottom:.5rem">
+          <details class="disclosure mb-sm">
             <summary>Reset their password</summary>
             <div class="card-body">
               <form method="post" action="/employees/{{ employee.id }}/portal">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                {{ return_field(request) }}
                 <div class="field">
                   <label for="portal-pass">New password</label>
                   <input id="portal-pass" name="password" type="text" minlength="8" autocomplete="off" placeholder="At least 8 characters" required>
@@ -1030,6 +1090,7 @@
             <form method="post" action="/employees/{{ employee.id }}/portal/disable"
                   data-confirm="Disable this portal login?">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              {{ return_field(request) }}
               <button class="btn btn-sm btn-block" type="submit">Disable portal login</button>
             </form>
           {% endif %}
@@ -1037,6 +1098,7 @@
           <p class="small muted">Give this person their own login to check attendance, payslips and apply for leave.</p>
           <form method="post" action="/employees/{{ employee.id }}/portal">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {{ return_field(request) }}
             <div class="field">
               <label for="portal-pass">Password</label>
               <input id="portal-pass" name="password" type="text" minlength="8" autocomplete="off" placeholder="At least 8 characters" required>
@@ -1053,10 +1115,10 @@
 
     <!-- Notes & Lifecycle Card -->
     <div class="card mb-3">
-      <div class="card-head"><h3>HR Notes &amp; Lifecycle</h3></div>
+      <div class="card-head"><h3>Notes and lifecycle</h3></div>
       <div class="card-body">
         {% if employee.notes %}
-          <div class="small muted mb-2" style="background:var(--subtle);padding:0.5rem 0.75rem;border-radius:var(--radius)">
+          <div class="small muted mb-2 bg-subtle py-sm px-md r-sm">
             <strong>Memo:</strong> {{ employee.notes }}
           </div>
         {% endif %}
@@ -1068,21 +1130,6 @@
         {% if appraisals %}
           <a class="btn btn-block mb-2" href="/appraisals/{{ appraisals[0].id }}">{{ icon('star') }} {{ appraisals[0].cycle_name }}{% if appraisals[0].final_rating is not none %} · {{ appraisals[0].final_rating }}{% endif %}</a>
         {% endif %}
-        <form method="post" action="/employees/{{ employee.id }}/status" class="mb-2">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <input type="hidden" name="status" value="{{ 'inactive' if employee.status == 'active' else 'active' }}">
-          {% if employee.status != 'active' and ess_user %}
-            <label class="checkline mb-1"><input type="checkbox" name="enable_portal" value="1" checked> Also re-enable portal login</label>
-          {% endif %}
-          <button class="btn btn-block" type="submit">
-            {{ 'Mark inactive (stops gate scans)' if employee.status == 'active' else 'Reactivate employee' }}
-          </button>
-        </form>
-        <form method="post" action="/employees/{{ employee.id }}/delete"
-              data-confirm="Delete {{ employee.name }} and ALL their attendance, leave and payslip records? This cannot be undone.">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <button class="btn btn-danger btn-block" type="submit">Delete employee permanently</button>
-        </form>
       </div>
     </div>
 
@@ -1112,8 +1159,11 @@
         pane.classList.remove('active');
       }
     });
-    if (window.location.hash !== '#' + tabId) {
-      history.replaceState(null, null, '#' + tabId);
+    var url = new URL(window.location.href);
+    if (url.searchParams.get('tab') !== tabId || document.getElementById('tab-' + (url.hash || '').slice(1))) {
+      url.searchParams.set('tab', tabId);
+      if (document.getElementById('tab-' + (url.hash || '').slice(1))) url.hash = '';
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
     }
   }
 
@@ -1124,14 +1174,18 @@
     });
   });
 
-  // Activate tab based on URL hash on load
+  // The server opened the tab from ?tab=. Old links that end in #salary still work,
+  // and a #row anchor inside another tab opens that tab.
   document.addEventListener('DOMContentLoaded', function() {
     var hash = window.location.hash ? window.location.hash.substring(1) : '';
     if (hash && document.getElementById('tab-' + hash)) {
       switchTab(hash);
-    } else {
-      switchTab('overview');
+      return;
     }
+    var target = hash ? document.getElementById(hash) : null;
+    var pane = target ? target.closest('.tab-pane') : null;
+    if (pane && !pane.classList.contains('active')) switchTab(pane.id.replace(/^tab-/, ''));
+    if (target && target.tagName === 'DETAILS') { target.open = true; target.scrollIntoView({ block: 'start' }); }
   });
 
   // 2. 1-Click Copy Helper
@@ -1139,7 +1193,7 @@
     if (!text) return;
     var done = function() {
       var orig = el.innerHTML;
-      el.textContent = text + " ✓ Copied!";
+      el.textContent = "Copied";
       setTimeout(function() { el.innerHTML = orig; }, 1800);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {

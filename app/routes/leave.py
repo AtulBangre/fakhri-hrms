@@ -12,7 +12,7 @@ from fastapi.responses import PlainTextResponse
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..config import Settings
 from .. import notify
-from ..deps import get_settings_dep, get_storage, leave_status, redirect, render
+from ..deps import get_settings_dep, get_storage, leave_status, redirect, render, return_target
 from ..services import employees as employees_service
 from ..services import leave as leave_service
 from ..services import orgtime
@@ -157,6 +157,50 @@ def employee_leave_history(
     })
 
 
+LEAVE_TABS = ("pending", "records", "balances", "holidays")
+
+#: leave type → (balance key after all pending requests, entitlement key, short name)
+_AFTER_KEYS = {
+    "paid": ("pl_net", "accrued", "PL"),
+    "sick": ("sl_net", "annual_sl", "SL"),
+    "casual": ("cl_net", "annual_cl", "CL"),
+    "comp_off": ("comp_off_net", "comp_off_quota", "comp-off"),
+}
+
+
+def _with_balance_after(storage, settings, pending: list[dict]) -> list[dict]:
+    """Each pending request gets ``after``: what that leave type will have left once it is
+    approved (ui-ux.md 9.4: "5 of 8 PL left after this"). Unpaid leave uses no balance."""
+    cache: dict[int, dict] = {}
+    out = []
+    for item in pending:
+        item = dict(item)
+        keys = _AFTER_KEYS.get(item.get("leave_type") or "")
+        if keys:
+            emp_id = int(item["employee_id"])
+            if emp_id not in cache:
+                try:
+                    cache[emp_id] = leave_service.balance(storage, settings, emp_id)
+                except Exception:  # an employee row that cannot be balanced should not break the list
+                    cache[emp_id] = {}
+            bal = cache[emp_id]
+            if keys[0] in bal:
+                item["after"] = {"left": round(float(bal[keys[0]]), 2), "of": round(float(bal.get(keys[1]) or 0), 2),
+                                 "code": keys[2]}
+        out.append(item)
+    return out
+
+
+def _leave_tab(tab: str, pending: list, leave_type: str, status: str, employee_id: int | None) -> str:
+    """The tab to open: the one asked for, else Records when filtering, else Pending when
+    anything waits, else Balances. Rendered on the server so redirects keep it."""
+    if tab in LEAVE_TABS:
+        return tab
+    if (leave_type and leave_type != "all") or (status and status != "all") or employee_id:
+        return "records"
+    return "pending" if pending else "balances"
+
+
 @router.get("")
 def list_page(
     request: Request,
@@ -167,9 +211,11 @@ def list_page(
     employee_id: int | None = None,
     leave_type: str = "all",
     status: str = "all",
+    tab: str = "",
     import_summary: dict | None = None,
 ):
     period = period or orgtime.period_of(orgtime.today(settings))
+    pending = _with_balance_after(storage, settings, leave_service.pending_requests(storage))
     rows = leave_service.list_leave(
         storage, period=period, employee_id=employee_id, leave_type=leave_type, status=status
     )
@@ -209,8 +255,9 @@ def list_page(
         filters={"employee_id": employee_id or "", "leave_type": leave_type, "status": status},
         holidays=storage.query("SELECT * FROM holidays ORDER BY day"),
         by_type=leave_service.summary_for_period(storage, period),
-        pending=leave_service.pending_requests(storage),
+        pending=pending,
         pending_count=leave_service.count_pending(storage),
+        active_tab=_leave_tab(tab, pending, leave_type, status, employee_id),
         pl_policy_mode=pl_policy_mode,
         cycle_label=cycle_label,
         accrual_per_month=storage.get_float("pl_accrual_per_month", DEFAULT_PL_ACCRUAL_PER_MONTH),
@@ -223,12 +270,14 @@ def grant_comp_off(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     employee_id: int = Form(...),
     days: str = Form("1"),
     reason: str = Form(""),
 ):
     """Credit comp-off for working a week-off or holiday."""
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/leave?tab=balances")
     if user.role == "staff":
         from ..rbac import user_dept_scope
 
@@ -242,9 +291,9 @@ def grant_comp_off(
     try:
         total = leave_service.grant_comp_off(storage, employee_id=employee_id, days=days, reason=reason, actor=user.username)
     except employees_service.ValidationError as exc:
-        return redirect("/leave", err=str(exc))
+        return redirect(back, err=str(exc))
     name = (storage.query_one("SELECT name FROM employees WHERE id = ?", (employee_id,)) or {}).get("name", "Employee")
-    return redirect("/leave", ok=f"Comp-off updated for {name}: {total:g} day(s) credited in total.")
+    return redirect(back, ok=f"Comp-off updated for {name}: {total:g} day(s) credited in total.")
 
 
 @router.post("/apply")
@@ -254,6 +303,7 @@ def apply(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     employee_id: int = Form(...),
     leave_type: str = Form(""),
     from_date: str = Form(...),
@@ -264,6 +314,7 @@ def apply(
     allow_negative: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/leave?tab=records")
     try:
         result = leave_service.apply_leave(
             storage,
@@ -278,7 +329,7 @@ def apply(
             allow_negative=bool(allow_negative),
         )
     except employees_service.ValidationError as exc:
-        return redirect("/leave", err=str(exc), period=period or None)
+        return redirect(back, err=str(exc), period=period or None)
 
     leave = result["leave"]
     if settings.notify_leave_email:
@@ -290,7 +341,7 @@ def apply(
     if result["skipped"]:
         skipped = ", ".join(f"{item['date']} ({item['why']})" for item in result["skipped"])
         message += f" Skipped: {skipped}."
-    return redirect("/leave", ok=message, period=period or None)
+    return redirect(back, ok=message, period=period or None)
 
 
 @router.post("/{leave_id}/cancel")
@@ -300,15 +351,17 @@ def cancel(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     period: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/leave?tab=records")
     try:
         leave = leave_service.cancel_leave(storage, leave_id, actor=user.username)
     except employees_service.ValidationError as exc:
-        return redirect("/leave", err=str(exc))
+        return redirect(back, err=str(exc))
     return redirect(
-        "/leave", ok=f"Leave cancelled ({leave['from_date']} → {leave['to_date']}).", period=period or None
+        back, ok=f"Leave cancelled ({leave['from_date']} → {leave['to_date']}).", period=period or None
     )
 
 
@@ -320,15 +373,17 @@ def approve(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     period: str = Form(""),
     allow_negative: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/leave?tab=pending")
     try:
         result = leave_service.approve_leave(storage, leave_id=leave_id, actor=user.username,
                                              allow_negative=bool(allow_negative))
     except employees_service.ValidationError as exc:
-        return redirect("/leave", err=str(exc), period=period or None)
+        return redirect(back, err=str(exc), period=period or None)
 
     leave = result["leave"]
     _notify_decision(storage, settings, leave, "approved")
@@ -336,7 +391,7 @@ def approve(
     if result["skipped"]:
         skipped = ", ".join(f"{item['date']} ({item['why']})" for item in result["skipped"])
         message += f" Skipped: {skipped}."
-    return redirect("/leave", ok=message, period=period or None)
+    return redirect(back, ok=message, period=period or None)
 
 
 @router.post("/{leave_id}/reject")
@@ -347,18 +402,20 @@ def reject(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     reason: str = Form(""),
     period: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/leave?tab=pending")
     try:
         leave = leave_service.reject_leave(
             storage, leave_id=leave_id, actor=user.username, reason=reason or None
         )
     except employees_service.ValidationError as exc:
-        return redirect("/leave", err=str(exc), period=period or None)
+        return redirect(back, err=str(exc), period=period or None)
     _notify_decision(storage, settings, leave, "rejected", note=reason or None)
-    return redirect("/leave", ok="Request rejected — the employee can see it was declined.", period=period or None)
+    return redirect(back, ok="Request rejected — the employee can see it was declined.", period=period or None)
 
 
 @router.post("/bulk")
@@ -368,16 +425,18 @@ def bulk_decide(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     action: str = Form(""),
     leave_ids: list[int] = Form([]),
     reason: str = Form(""),
     period: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/leave?tab=pending")
     if action not in ("approve", "reject"):
-        return redirect("/leave", err="Invalid bulk action.", period=period or None)
+        return redirect(back, err="Invalid bulk action.", period=period or None)
     if not leave_ids:
-        return redirect("/leave", err="Select at least one pending leave request.", period=period or None)
+        return redirect(back, err="Select at least one pending leave request.", period=period or None)
     done = 0
     skipped = 0
     for lid in leave_ids:
@@ -393,7 +452,7 @@ def bulk_decide(
             skipped += 1
     verb = "Approved" if action == "approve" else "Rejected"
     msg = f"{verb} {done} leave request(s)." + (f" ({skipped} skipped.)" if skipped else "")
-    return redirect("/leave", ok=msg if done else None, err=msg if not done else None, period=period or None)
+    return redirect(back, ok=msg if done else None, err=msg if not done else None, period=period or None)
 
 
 def _notify_decision(storage, settings, leave: dict, decision: str, *, note: str | None = None) -> None:

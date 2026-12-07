@@ -15,11 +15,11 @@
     </div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/payroll?period={{ previous_period }}" title="{{ previous_period }}">{{ icon('chevron-left') }}</a>
+    <a class="btn" href="/payroll?period={{ previous_period }}" title="{{ previous_period }}" aria-label="Previous month">{{ icon('chevron-left') }}</a>
     <form class="inline-form" method="get" action="/payroll">
-      <input name="period" type="month" value="{{ period }}" aria-label="Month" onchange="this.form.submit()" style="width:auto">
+      <input class="w-auto" name="period" type="month" value="{{ period }}" aria-label="Month" data-autosubmit>
     </form>
-    <a class="btn" href="/payroll?period={{ next_period }}" title="{{ next_period }}">{{ icon('chevron-right') }}</a>
+    <a class="btn" href="/payroll?period={{ next_period }}" title="{{ next_period }}" aria-label="Next month">{{ icon('chevron-right') }}</a>
     <a class="btn" href="/payroll">This month</a>
     <a class="btn" href="/attendance/register?period={{ period }}">Attendance register</a>
   </div>
@@ -27,17 +27,17 @@
 
 <div class="payroll-stepper mb-3">
   <div class="stepper-step completed">
-    <span class="stepper-num">✓</span>
+    <span class="stepper-num">{{ icon('check') }}</span>
     <span>1. Inputs & Attendance</span>
   </div>
   <div class="stepper-divider {{ 'completed' if run else '' }}"></div>
   <div class="stepper-step {{ 'active' if run and run.status == 'draft' else ('completed' if run and run.status in ('finalized', 'paid') else '') }}">
-    <span class="stepper-num">{{ '✓' if run and run.status in ('finalized', 'paid') else '2' }}</span>
+    <span class="stepper-num">{% if run and run.status in ('finalized', 'paid') %}{{ icon('check') }}{% else %}2{% endif %}</span>
     <span>2. Calculated (Draft)</span>
   </div>
   <div class="stepper-divider {{ 'completed' if run and run.status in ('finalized', 'paid') else '' }}"></div>
   <div class="stepper-step {{ 'active' if run and run.status == 'finalized' else ('completed' if run and run.status == 'paid' else '') }}">
-    <span class="stepper-num">{{ '✓' if run and run.status == 'paid' else '3' }}</span>
+    <span class="stepper-num">{% if run and run.status == 'paid' %}{{ icon('check') }}{% else %}3{% endif %}</span>
     <span>3. Approved & Locked</span>
   </div>
   <div class="stepper-divider {{ 'completed' if run and run.status == 'paid' else '' }}"></div>
@@ -48,8 +48,8 @@
 </div>
 
 <div class="card mb-3">
-  <div class="card-body" style="padding:.55rem .85rem">
-    <div class="inline-form" style="width:100%">
+  <div class="card-body py-sm px-md">
+    <div class="inline-form w-full">
       <form method="post" action="/payroll/generate">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="period" value="{{ period }}">
@@ -64,11 +64,11 @@
       </form>
 
       {% if run %}
-        <a class="btn btn-primary" href="/payroll/export-payout.csv?period={{ period }}" title="Bank transfer payout CSV (NEFT/RTGS) with Account No and IFSC">{{ icon('download') }} Bank Payout CSV</a>
+        <a class="btn btn-primary" href="/payroll/export-payout.csv?period={{ period }}" title="Bank transfer payout CSV (NEFT/RTGS) with Account No and IFSC">{{ icon('download') }} Bank payout CSV</a>
         <a class="btn" href="/payroll/export.csv?period={{ period }}" title="Detailed payroll register CSV for CA and internal audits">{{ icon('download') }} Register CSV</a>
-        <a class="btn" href="/payroll/export.zip?period={{ period }}" title="Download all employee payslips as PDF in a ZIP file">{{ icon('download') }} All Payslips (ZIP)</a>
+        <a class="btn" href="/payroll/export.zip?period={{ period }}" title="Download all employee payslips as PDF in a ZIP file">{{ icon('download') }} All payslips (ZIP)</a>
         <a class="btn" href="/payroll/export-ecr.txt?period={{ period }}" title="Download EPFO Electronic Challan cum Return text file">{{ icon('download') }} EPFO ECR</a>
-        <a class="btn" href="/payroll/export-esic.csv?period={{ period }}" title="Download ESIC Monthly Contribution Return CSV">{{ icon('download') }} ESIC Return</a>
+        <a class="btn" href="/payroll/export-esic.csv?period={{ period }}" title="Download ESIC Monthly Contribution Return CSV">{{ icon('download') }} ESIC return</a>
         {% if run.status == 'draft' %}
           <form method="post" action="/payroll/status" data-confirm="Finalise {{ period_label }}? Payslips become read-only.">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -126,9 +126,9 @@
       <strong>{{ unmarked_days }} unmarked working day{{ '' if unmarked_days == 1 else 's' }}</strong> across
       {{ unmarked | length }} employee{{ '' if unmarked | length == 1 else 's' }} will be charged as loss of pay.
       Mark attendance, leave or a holiday first if any of these are mistakes{% if run %}, then recalculate{% endif %}.
-      <details class="disclosure mt-1" style="margin-bottom:0">
+      <details class="disclosure mt-1 mb-0">
         <summary>Show the days</summary>
-        <ul class="small" style="margin:.4rem 0 0;padding-left:1.1rem">
+        <ul class="small mt-sm mr-0 mb-0 ml-0 pl-lg">
           {% for row in unmarked[:25] %}
             <li><a href="/employees/{{ row.id }}">{{ row.name }}</a> <span class="muted">{{ row.code }}</span> —
               {% for day in row.days[:10] %}<a href="/attendance?day={{ day.isoformat() }}">{{ day.strftime('%d %b') }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if row.days | length > 10 %} and {{ row.days | length - 10 }} more{% endif %}</li>
@@ -159,19 +159,19 @@
       <span class="chip {{ 'chip-primary' if run.status == 'draft' else 'chip-ok' }}">{{ run.status | status_label }}</span>
     </div>
 
-    <div id="batch-bar" style="display:none; background: var(--subtle); border-bottom: 1px solid var(--border); padding: 0.6rem 1.25rem; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
-      <div style="font-weight: 600; font-size: 0.88rem;">
+    <div class="bg-subtle bb py-sm px-xl items-center justify-between gap-lg wrap" id="batch-bar" style="display: none">
+      <div class="w-600 t-cap">
         <span id="selected-count">0</span> payslip(s) selected
       </div>
-      <div id="batch-actions" style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+      <div class="d-flex gap-sm items-center wrap" id="batch-actions">
       </div>
     </div>
 
     <div class="table-wrap">
-      <table class="data stack">
+      <table class="data stack dense">
         <thead>
           <tr>
-            <th class="check-cell" style="width: 32px; text-align: center;"><input type="checkbox" id="check-all-slips" onchange="toggleAllSlips(this)" title="Select all"></th>
+            <th class="check-cell center w-32"><input type="checkbox" id="check-all-slips" data-onchange="toggleAllSlips" data-args='["$this"]' title="Select all"></th>
             <th>Employee</th><th>Status</th><th class="num">Gross</th><th class="num">Present</th><th class="num">PL</th>
             <th class="num">LOP</th><th class="num">Earned</th><th class="num">Bonus</th><th class="num">TDS</th><th class="num">Deductions</th>
             <th class="num">Net pay</th><th></th>
@@ -179,17 +179,17 @@
         </thead>
         <tbody>
         {% for slip in slips %}
-          <tr style="{{ 'background: #fffbeb;' if slip.status == 'on_hold' else '' }}">
-            <td class="check-cell" style="text-align: center;">
-              <input type="checkbox" class="slip-checkbox" value="{{ slip.id }}" data-status="{{ slip.status or 'draft' }}" data-name="{{ slip.name }}" onchange="updateSlipSelection()">
+          <tr id="slip-{{ slip.id }}"{% if slip.status == 'on_hold' %} class="row-hold"{% endif %}>
+            <td class="check-cell center">
+              <input type="checkbox" class="slip-checkbox" value="{{ slip.id }}" data-status="{{ slip.status or 'draft' }}" data-name="{{ slip.name }}" data-onchange="updateSlipSelection">
             </td>
             <td data-label="Employee">
               <a href="/employees/{{ slip.employee_id }}"><strong>{{ slip.name }}</strong></a>
               <span class="sub">{{ slip.code }}{% if slip.department %} · {{ slip.department }}{% endif %}</span>
             </td>
             <td data-label="Status">
-              <span class="chip {% if slip.status == 'on_hold' %}chip-warn{% elif slip.status == 'finalized' %}chip-ok{% elif slip.status == 'paid' %}chip-info{% else %}chip-muted{% endif %}" style="font-size:0.75rem; text-transform:capitalize">{{ slip.status or 'draft' }}</span>
-              {% if slip.hold_reason %}<div class="small muted" style="font-size:0.72rem; max-width:130px; overflow:hidden; text-overflow:ellipsis" title="{{ slip.hold_reason }}">{{ slip.hold_reason }}</div>{% endif %}
+              <span class="chip {% if slip.status == 'on_hold' %}chip-warn{% elif slip.status == 'finalized' %}chip-ok{% elif slip.status == 'paid' %}chip-info{% else %}chip-muted{% endif %} t-cap">{{ slip.status or 'draft' }}</span>
+              {% if slip.hold_reason %}<div class="small muted t-cap ellipsis maxw-2xs" title="{{ slip.hold_reason }}">{{ slip.hold_reason }}</div>{% endif %}
             </td>
             <td data-label="Gross" class="num">{{ slip.monthly_gross | money }}</td>
             <td data-label="Present" class="num">{{ slip.present_days | number }}</td>
@@ -204,129 +204,51 @@
             <td data-label="Net pay" class="num"><strong>{{ slip.net_pay | money }}</strong></td>
             <td class="actions-cell">
               {% if slip.status == 'on_hold' %}
-                <form method="post" action="/payroll/slip/{{ slip.id }}/status" style="display:inline">
+                <form class="d-inline" method="post" action="/payroll/slip/{{ slip.id }}/status">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  {{ return_field(request) }}
                   <input type="hidden" name="status" value="draft">
-                  <button class="btn btn-sm" type="submit" style="color:#b45309" title="Release from hold">Release</button>
+                  <button class="btn btn-sm c-warn" type="submit" title="Release from hold">Release</button>
                 </form>
               {% elif slip.status == 'finalized' %}
-                <form method="post" action="/payroll/slip/{{ slip.id }}/email" style="display:inline">
+                <form class="d-inline" method="post" action="/payroll/slip/{{ slip.id }}/email">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  {{ return_field(request) }}
                   <button class="btn btn-sm btn-primary" type="submit" title="Send payslip email to {{ slip.name }}">{{ icon('mail') }} Email</button>
                 </form>
-                <form method="post" action="/payroll/slip/{{ slip.id }}/status" style="display:inline">
+                <form class="d-inline" method="post" action="/payroll/slip/{{ slip.id }}/status">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  {{ return_field(request) }}
                   <input type="hidden" name="status" value="draft">
                   <button class="btn btn-sm btn-ghost" type="submit" title="Reopen to draft">Reopen</button>
                 </form>
               {% elif run.status == 'draft' %}
-                <button class="btn btn-sm btn-ghost" type="button" onclick='singleHoldPrompt({{ slip.id | tojson }}, {{ slip.name | tojson }})' title="Put this employee on hold">Hold</button>
-                <button class="btn btn-sm" type="button" onclick="document.getElementById('adj-modal-{{ slip.id }}').showModal()">{{ icon('edit') }} Adjust</button>
+                <button class="btn btn-sm btn-ghost" type="button" data-onclick="singleHoldPrompt" data-args='[{{ slip.id | tojson }}, {{ slip.name | tojson }}]' title="Put this employee on hold">Hold</button>
+                <button class="btn btn-sm" type="button" data-adjust='{{ {"id": slip.id, "name": slip.name, "code": slip.code, "bonus": slip.bonus | round(0) | int, "bonus_note": slip.bonus_note or "", "advance": slip.advance | round(0) | int, "advance_note": slip.advance_note or "", "other_deduction": slip.other_deduction | round(0) | int, "other_deduction_note": slip.other_deduction_note or "", "tds": slip.tds | round(0) | int, "tds_note": slip.tds_note or "", "note": slip.note or ""} | tojson }}'>{{ icon('edit') }} Adjust</button>
               {% endif %}
               <a class="btn btn-sm" href="/payroll/slip/{{ slip.id }}">Payslip</a>
-              <a class="btn btn-sm btn-ghost" href="/payroll/slip/{{ slip.id }}.pdf" title="Download PDF">{{ icon('download') }}</a>
+              <a class="btn btn-sm btn-ghost" href="/payroll/slip/{{ slip.id }}.pdf" title="Download PDF" aria-label="Download PDF">{{ icon('download') }}</a>
             </td>
           </tr>
-          {% if run.status == 'draft' %}
-            <dialog class="modal-dialog" id="adj-modal-{{ slip.id }}" style="max-width: 680px; width: 95%; border: none; border-radius: var(--radius-lg); padding: 0; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.2), 0 10px 10px -5px rgba(0,0,0,0.1); background: var(--card)">
-              <div class="card" style="margin: 0; border: none">
-                <div class="card-head" style="background: var(--subtle); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.25rem">
-                  <div>
-                    <h2 style="margin: 0; font-size: 1.15rem; font-weight: 700">Salary Adjustments</h2>
-                    <div class="sub" style="font-size: 0.85rem; color: var(--muted)">{{ slip.name }} ({{ slip.code }}) · {{ period_label }}</div>
-                  </div>
-                  <button type="button" class="icon-btn" onclick="document.getElementById('adj-modal-{{ slip.id }}').close()" aria-label="Close">✕</button>
-                </div>
-                <form method="post" action="/payroll/slip/{{ slip.id }}" style="padding: 1.25rem">
-                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <input type="hidden" name="period" value="{{ period }}">
-
-                  <div style="font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--primary); margin-bottom: 0.5rem">
-                    1. Earnings &amp; Incentives
-                  </div>
-                  <div class="form-row cols-2 mb-3">
-                    <div class="field">
-                      <label for="bonus{{ slip.id }}">Bonus / Incentive (₹)</label>
-                      <input id="bonus{{ slip.id }}" name="bonus" type="number" min="0" step="any" value="{{ slip.bonus | round(0) | int }}">
-                    </div>
-                    <div class="field">
-                      <label for="bnote{{ slip.id }}">Bonus Note / Reason</label>
-                      <input id="bnote{{ slip.id }}" name="bonus_note" type="text" placeholder="e.g. Diwali performance bonus, project reward" value="{{ slip.bonus_note or '' }}">
-                    </div>
-                  </div>
-
-                  <div style="font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: #b45309; margin-bottom: 0.5rem">
-                    2. Deductions &amp; Recoveries
-                  </div>
-                  <div class="form-row cols-2 mb-2">
-                    <div class="field">
-                      <label for="advance{{ slip.id }}">Salary Advance Recovered (₹)</label>
-                      <input id="advance{{ slip.id }}" name="advance" type="number" min="0" step="any" value="{{ slip.advance | round(0) | int }}">
-                    </div>
-                    <div class="field">
-                      <label for="anote{{ slip.id }}">Advance Note / Reason</label>
-                      <input id="anote{{ slip.id }}" name="advance_note" type="text" placeholder="e.g. Advance recovery instalment 2 of 4" value="{{ slip.advance_note or '' }}">
-                    </div>
-                  </div>
-
-                  <div class="form-row cols-2 mb-2">
-                    <div class="field">
-                      <label for="other{{ slip.id }}">Other Deduction (₹)</label>
-                      <input id="other{{ slip.id }}" name="other_deduction" type="number" min="0" step="any" value="{{ slip.other_deduction | round(0) | int }}">
-                    </div>
-                    <div class="field">
-                      <label for="onote{{ slip.id }}">Other Deduction Note / Reason</label>
-                      <input id="onote{{ slip.id }}" name="other_deduction_note" type="text" placeholder="e.g. Damage recovery, penalty, canteen" value="{{ slip.other_deduction_note or '' }}">
-                    </div>
-                  </div>
-
-                  <div class="form-row cols-2 mb-3">
-                    <div class="field">
-                      <label for="tds{{ slip.id }}">Income Tax (TDS) (₹)</label>
-                      <input id="tds{{ slip.id }}" name="tds" type="number" min="0" step="1" value="{{ slip.tds | round(0) | int }}">
-                      <div class="hint">Calculated from tax profile. Override only if instructed.</div>
-                    </div>
-                    <div class="field">
-                      <label for="tdsnote{{ slip.id }}">TDS Note / Reason</label>
-                      <input id="tdsnote{{ slip.id }}" name="tds_note" type="text" placeholder="e.g. Extra TDS deduction as per employee request" value="{{ slip.tds_note or '' }}">
-                    </div>
-                  </div>
-
-                  <div style="font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 0.5rem">
-                    3. Remarks on Payslip
-                  </div>
-                  <div class="field mb-3">
-                    <label for="note{{ slip.id }}">General Remarks (Printed on payslip)</label>
-                    <input id="note{{ slip.id }}" name="note" type="text" placeholder="Overall remarks or message to employee" value="{{ slip.note or '' }}">
-                  </div>
-
-                  <div class="card-foot" style="background: var(--subtle); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; margin: 0 -1.25rem -1.25rem; padding: 0.75rem 1.25rem">
-                    <button class="btn" type="button" onclick="document.getElementById('adj-modal-{{ slip.id }}').close()">Cancel</button>
-                    <button class="btn btn-primary" type="submit">Save Adjustments</button>
-                  </div>
-                </form>
-              </div>
-            </dialog>
-          {% endif %}
         {% else %}
-          <tr><td colspan="13" class="empty-state">No payslips in this run.</td></tr>
+          <tr><td colspan="13" class="empty-state">One payslip per active employee appears here. This run has none; add employees, then use <strong>Recalculate draft</strong>.</td></tr>
         {% endfor %}
         </tbody>
         {% if slips %}
         <tfoot>
           <tr class="total-row">
-            <td></td>
+            <td class="check-cell"></td>
             <td>Total ({{ totals.employees }} employees)</td>
             <td></td>
-            <td class="num">{{ totals.gross | money }}</td>
-            <td class="num">{{ totals.present_days | number }}</td>
-            <td class="num">{{ totals.paid_leave_days | number }}</td>
-            <td class="num">{{ totals.lop_days | number }}</td>
+            <td class="num" data-label="Gross">{{ totals.gross | money }}</td>
+            <td class="num" data-label="Present">{{ totals.present_days | number }}</td>
+            <td class="num" data-label="PL">{{ totals.paid_leave_days | number }}</td>
+            <td class="num" data-label="LOP">{{ totals.lop_days | number }}</td>
             <td class="num"></td>
-            <td class="num">{{ totals.bonus | money }}</td>
-            <td class="num">{{ totals.tds | money }}</td>
-            <td class="num">{{ totals.deductions | money }}</td>
-            <td class="num">{{ totals.net | money }}</td>
+            <td class="num" data-label="Bonus">{{ totals.bonus | money }}</td>
+            <td class="num" data-label="TDS">{{ totals.tds | money }}</td>
+            <td class="num" data-label="Deductions">{{ totals.deductions | money }}</td>
+            <td class="num" data-label="Net pay">{{ totals.net | money }}</td>
             <td></td>
           </tr>
         </tfoot>
@@ -361,7 +283,7 @@
               <td data-label="Action"><a class="btn btn-sm" href="/payroll?period={{ item.period }}">Open</a></td>
             </tr>
           {% else %}
-            <tr><td colspan="5" class="empty-state">No payroll runs yet.</td></tr>
+            <tr><td colspan="5" class="empty-state">Each month you generate is listed here with its total. Use <strong>Generate payroll</strong> above to create the first.</td></tr>
           {% endfor %}
           </tbody>
         </table>
@@ -375,7 +297,7 @@
         <h3>No payroll for {{ period_label }} yet</h3>
         <p class="muted">Generating reads attendance for the month — every unmarked working day in the past counts as
           absent, so close the month's exceptions first.</p>
-        <div class="grid grid-2 mt-2" style="max-width:520px;margin:0 auto">
+        <div class="grid grid-2 mt-2 mx-auto maxw-md">
           <a class="btn" href="/attendance?day={{ period }}-01">Check attendance</a>
           <form method="post" action="/payroll/generate">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -388,13 +310,67 @@
   </div>
 {% endif %}
 
-<form id="bulk-status-form" method="post" action="/payroll/slips/bulk-status" style="display:none">
+<form id="bulk-status-form" method="post" action="/payroll/slips/bulk-status" style="display: none">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="period" value="{{ period }}">
   <input type="hidden" name="status" id="bulk-target-status" value="">
   <input type="hidden" name="reason" id="bulk-target-reason" value="">
   <div id="bulk-inputs-container"></div>
 </form>
+
+
+{% if run and run.status == 'draft' %}
+{# ui-ux.md P6: one adjustment dialog for the whole run, filled from the row's Adjust button #}
+<dialog class="modal-dialog modal-lg" id="adj-dialog" aria-labelledby="adjTitle">
+  <form method="post" action="" data-row-of="" id="adjForm">
+    <div class="modal-head">
+      <div>
+        <h3 id="adjTitle">Salary adjustments</h3>
+        <div class="t-cap muted" id="adjSub"></div>
+      </div>
+      <button type="button" class="icon-btn" data-close-dialog="adj-dialog" aria-label="Close">{{ icon('x') }}</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {{ return_field(request) }}
+      <input type="hidden" name="period" value="{{ period }}">
+      <h4 class="t-cap c-primary mb-sm">Earnings and incentives</h4>
+      <div class="form-row cols-2 mb-3">
+        <div class="field"><label for="adj-bonus">Bonus or incentive (₹)</label>
+          <input id="adj-bonus" name="bonus" type="number" min="0" step="any"></div>
+        <div class="field"><label for="adj-bonus_note">Reason for the bonus</label>
+          <input id="adj-bonus_note" name="bonus_note" type="text" placeholder="e.g. Diwali performance bonus"></div>
+      </div>
+      <h4 class="t-cap c-warn mb-sm">Deductions and recoveries</h4>
+      <div class="form-row cols-2 mb-2">
+        <div class="field"><label for="adj-advance">Salary advance recovered (₹)</label>
+          <input id="adj-advance" name="advance" type="number" min="0" step="any"></div>
+        <div class="field"><label for="adj-advance_note">Reason for the recovery</label>
+          <input id="adj-advance_note" name="advance_note" type="text" placeholder="e.g. Advance instalment 2 of 4"></div>
+      </div>
+      <div class="form-row cols-2 mb-2">
+        <div class="field"><label for="adj-other_deduction">Other deduction (₹)</label>
+          <input id="adj-other_deduction" name="other_deduction" type="number" min="0" step="any"></div>
+        <div class="field"><label for="adj-other_deduction_note">Reason for the deduction</label>
+          <input id="adj-other_deduction_note" name="other_deduction_note" type="text" placeholder="e.g. Damage recovery, canteen"></div>
+      </div>
+      <div class="form-row cols-2 mb-3">
+        <div class="field"><label for="adj-tds">Income tax (TDS) (₹)</label>
+          <input id="adj-tds" name="tds" type="number" min="0" step="1">
+          <div class="hint">Calculated from the tax profile. Change it only if the employee asked for it.</div></div>
+        <div class="field"><label for="adj-tds_note">Reason for the TDS change</label>
+          <input id="adj-tds_note" name="tds_note" type="text" placeholder="e.g. Extra TDS at the employee's request"></div>
+      </div>
+      <div class="field mb-0"><label for="adj-note">Remarks printed on the payslip</label>
+        <input id="adj-note" name="note" type="text" placeholder="A message to the employee"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close-dialog="adj-dialog">Cancel</button>
+      <button class="btn btn-primary" type="submit">Save adjustments</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 
 <script>
 function toggleAllSlips(master) {
@@ -429,19 +405,19 @@ function updateSlipSelection() {
 
   var html = '';
   if (draftCount > 0) {
-    html += '<button class="btn btn-sm btn-dark" type="button" onclick="submitBulkSlipStatus(\'finalized\')">Finalise (' + draftCount + ')</button>';
+    html += '<button class="btn btn-sm btn-dark" type="button" data-onclick="submitBulkSlipStatus" data-args=\'["finalized"]\'>Finalise (' + draftCount + ')</button>';
   }
   if (finalizedCount > 0) {
-    html += '<button class="btn btn-sm btn-primary" type="button" onclick="submitBulkEmail()">Email Payslips (' + finalizedCount + ')</button>';
+    html += '<button class="btn btn-sm btn-primary" type="button" data-onclick="submitBulkEmail">Email payslips (' + finalizedCount + ')</button>';
   }
   if (onHoldCount > 0) {
-    html += '<button class="btn btn-sm" type="button" onclick="submitBulkSlipStatus(\'draft\')" style="color:#b45309">Release from Hold (' + onHoldCount + ')</button>';
+    html += '<button class="btn btn-sm c-warn" type="button" data-onclick="submitBulkSlipStatus" data-args=\'["draft"]\'>Release from hold (' + onHoldCount + ')</button>';
   }
   if (draftCount > 0 || finalizedCount > 0) {
-    html += '<button class="btn btn-sm" type="button" onclick="promptHoldReason()" style="border-color: #d97706; color: #b45309;">Put On Hold</button>';
+    html += '<button class="btn btn-sm bc-warn c-warn" type="button" data-onclick="promptHoldReason">Put on hold</button>';
   }
   if (finalizedCount > 0 || onHoldCount > 0) {
-    html += '<button class="btn btn-sm" type="button" onclick="submitBulkSlipStatus(\'draft\')">Reset to Draft</button>';
+    html += '<button class="btn btn-sm" type="button" data-onclick="submitBulkSlipStatus" data-args=\'["draft"]\'>Reset to draft</button>';
   }
 
   actions.innerHTML = html;
@@ -452,7 +428,7 @@ function submitBulkEmail() {
     return b.getAttribute('data-status') === 'finalized';
   });
   if (!selected.length) {
-    alert('Please select finalised payslips to email.');
+    alert('Tick at least one finalised payslip to email.');
     return;
   }
   var container = document.getElementById('bulk-inputs-container');
@@ -494,6 +470,24 @@ function promptHoldReason() {
     submitBulkSlipStatus('on_hold', reason);
   });
 }
+
+// The one adjustment dialog: fill it from the row and open it.
+document.addEventListener('click', function (event) {
+  var btn = event.target.closest('[data-adjust]');
+  var dialog = document.getElementById('adj-dialog');
+  if (!btn || !dialog) return;
+  var slip = JSON.parse(btn.getAttribute('data-adjust'));
+  var form = document.getElementById('adjForm');
+  form.action = '/payroll/slip/' + slip.id;
+  form.setAttribute('data-row-of', 'slip-' + slip.id);
+  document.getElementById('adjSub').textContent = slip.name + ' (' + slip.code + ') · {{ period_label }}';
+  ['bonus', 'bonus_note', 'advance', 'advance_note', 'other_deduction', 'other_deduction_note', 'tds', 'tds_note', 'note'].forEach(function (key) {
+    var input = document.getElementById('adj-' + key);
+    input.value = slip[key];
+    input.defaultValue = slip[key];  // so "unsaved changes" compares with this slip, not the last one
+  });
+  dialog.showModal();
+});
 
 function singleHoldPrompt(slipId, name) {
   window.askReason({title: 'Put ' + name + "'s payslip on hold?", label: 'Reason',

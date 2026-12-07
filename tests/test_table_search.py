@@ -12,7 +12,7 @@ from app.services import records
 
 
 def _names(page: str) -> list[str]:
-    return re.findall(r'<a href="/employees/\d+"><strong>([^<]+)</strong>', page)
+    return re.findall(r'<a href="/employees/\d+(?:\?back=[^"]*)?"><strong>([^<]+)</strong>', page)
 
 
 def test_employee_search_is_forgiving(storage, staff):

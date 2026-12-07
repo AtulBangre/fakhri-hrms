@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..auth import SessionUser, require_hr
-from ..deps import get_settings_dep, get_storage, redirect, render
+from ..deps import get_settings_dep, get_storage, redirect, render, return_target
+from ..forms import failed, keep_form, parse_amount
 from .. import notify
 from ..services import loans as loans_service
 from ..services import employees as employees_service
@@ -50,11 +51,12 @@ def loans_dashboard(
 
 @router.post("")
 def disburse_loan(
+    request: Request,
     employee_id: int = Form(...),
     loan_type: str = Form("salary_advance"),
-    principal_amount: float = Form(...),
-    monthly_emi: float = Form(0.0),
-    disbursed_on: str = Form(...),
+    principal_amount: str = Form(""),
+    monthly_emi: str = Form("0"),
+    disbursed_on: str = Form(""),
     reason: str = Form(""),
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
@@ -64,9 +66,19 @@ def disburse_loan(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "loan-new", error, page="/loans", field=field)
+        return failed(loans_dashboard(request, user=user, storage=storage, settings=settings))
+
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     try:
+        principal_amount = parse_amount(principal_amount, "principal_amount")
+        monthly_emi = parse_amount(monthly_emi, "monthly_emi", 0.0)
+        if not disbursed_on.strip():
+            raise employees_service.ValidationError("Pick the disbursement date.", field="disbursed_on")
         loan_id = loans_service.create_loan(
             storage,
             employee_id=employee_id,
@@ -78,9 +90,9 @@ def disburse_loan(
             actor=user.username,
         )
     except employees_service.ValidationError as exc:
-        return redirect("/loans", err=str(exc))
+        return refused(exc)
     except Exception as exc:
-        return redirect("/loans", err=f"Error disbursing loan: {exc}")
+        return refused(f"Error disbursing loan: {exc}")
 
     emp = employees_service.get_employee(storage, employee_id)
     if emp:
@@ -105,7 +117,7 @@ def disburse_loan(
                 loan_type=loan_label, amount=amt_str, status="approved & disbursed",
             )
 
-    return redirect("/loans", ok=f"Loan #{loan_id} of ₹{numfmt.group(principal_amount, 2)} recorded successfully.")
+    return redirect("/loans", ok=f"Loan #{loan_id} of ₹{numfmt.group(principal_amount, 2)} recorded.")
 
 
 @router.post("/{loan_id}/close")
@@ -116,7 +128,9 @@ def close_loan_route(
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     reason: str = Form(""),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/loans")
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
@@ -127,7 +141,7 @@ def close_loan_route(
     try:
         loans_service.close_loan(storage, loan_id, actor=user.username, reason=reason)
     except Exception as exc:
-        return redirect("/loans", err=f"Failed to close loan: {exc}")
+        return redirect(back, err=f"Failed to close loan: {exc}")
 
     if loan:
         emp = employees_service.get_employee(storage, loan["employee_id"])
@@ -153,7 +167,7 @@ def close_loan_route(
                     loan_type=loan_label, amount=amt_str, loan_id=loan_id,
                 )
 
-    return redirect("/loans", ok=f"Loan #{loan_id} has been marked as closed.")
+    return redirect(back, ok=f"Loan #{loan_id} has been marked as closed.")
 
 
 @router.post("/{loan_id}/approve")
@@ -163,7 +177,9 @@ def approve_loan_route(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/loans")
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
@@ -174,7 +190,7 @@ def approve_loan_route(
     try:
         loans_service.approve_loan(storage, loan_id, actor=user.username)
     except Exception as exc:
-        return redirect("/loans", err=f"Failed to approve loan: {exc}")
+        return redirect(back, err=f"Failed to approve loan: {exc}")
 
     if loan:
         emp = employees_service.get_employee(storage, loan["employee_id"])
@@ -200,7 +216,7 @@ def approve_loan_route(
                     loan_type=loan_label, amount=amt_str, status="approved",
                 )
 
-    return redirect("/loans", ok=f"Loan #{loan_id} has been approved and activated.")
+    return redirect(back, ok=f"Loan #{loan_id} has been approved and activated.")
 
 
 @router.post("/{loan_id}/reject")
@@ -211,7 +227,9 @@ def reject_loan_route(
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     reason: str = Form(""),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/loans")
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
@@ -222,7 +240,7 @@ def reject_loan_route(
     try:
         loans_service.reject_loan(storage, loan_id, actor=user.username, reason=reason)
     except Exception as exc:
-        return redirect("/loans", err=f"Failed to reject loan: {exc}")
+        return redirect(back, err=f"Failed to reject loan: {exc}")
 
     if loan:
         emp = employees_service.get_employee(storage, loan["employee_id"])
@@ -248,4 +266,4 @@ def reject_loan_route(
                     loan_type=loan_label, amount=amt_str, status="rejected", note=reason,
                 )
 
-    return redirect("/loans", ok=f"Loan #{loan_id} has been rejected.")
+    return redirect(back, ok=f"Loan #{loan_id} has been rejected.")

@@ -12,6 +12,7 @@ or use the helper, which also prints the generated logins::
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -48,9 +49,18 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(self), microphone=(), geolocation=(self)",
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+        "style-src 'self' 'unsafe-inline'; font-src 'self'; "
         "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; "
         "base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+    ),
+}
+
+#: The gate kiosk is outside the redesign and still loads its own web fonts.
+KIOSK_SECURITY_HEADERS = {
+    **SECURITY_HEADERS,
+    "Content-Security-Policy": SECURITY_HEADERS["Content-Security-Policy"].replace(
+        "style-src 'self' 'unsafe-inline'; font-src 'self'; ",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; ",
     ),
 }
 
@@ -59,8 +69,8 @@ PLATFORM_SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; "
         "img-src 'self' data: blob: https://*.razorpay.com; "
         "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; "
         "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; "
@@ -74,6 +84,26 @@ def _configure_logging(settings: Settings) -> None:
         level=getattr(logging, settings.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+
+
+#: Pages that show salary, bank, tax or billing details: never kept in the browser cache.
+#: The kiosk scanner keeps its earlier policy too (its offline copy is the service worker's).
+_SENSITIVE_PREFIXES = (
+    "/kiosk",
+    "/payroll", "/payslips", "/me/payslips", "/tax", "/me/tax", "/billing", "/me/profile",
+    "/verify-payslip", "/deductions", "/loans", "/me/loans",
+)
+_SENSITIVE_PATTERNS = (
+    re.compile(r"^/employees/\d+(/edit|/payslips.*)?/?$"),  # profile shows salary and bank details
+    re.compile(r"^/exits/\d+/(settlement|fnf).*$"),
+    re.compile(r"^/employees/new/?$"),
+)
+
+
+def _is_sensitive_page(path: str) -> bool:
+    if any(path == p or path.startswith(p + "/") or path.startswith(p + "?") for p in _SENSITIVE_PREFIXES):
+        return True
+    return any(rx.match(path) for rx in _SENSITIVE_PATTERNS)
 
 
 def _startup_security_checks(settings: Settings) -> None:
@@ -376,7 +406,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
         # Same policy the Caddy proxy sets, so a deployment without it is covered too (SEC-07).
-        hdrs = PLATFORM_SECURITY_HEADERS if (settings.saas_mode and getattr(request.state, "tenant_slug", None) is None) else SECURITY_HEADERS
+        if settings.saas_mode and getattr(request.state, "tenant_slug", None) is None:
+            hdrs = PLATFORM_SECURITY_HEADERS
+        elif request.url.path == "/kiosk":
+            hdrs = KIOSK_SECURITY_HEADERS
+        else:
+            hdrs = SECURITY_HEADERS
         for name, value in hdrs.items():
             response.headers.setdefault(name, value)
         elapsed_ms = (time.perf_counter() - started) * 1000
@@ -412,8 +447,66 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif path in ("/sw.js", "/manifest.webmanifest", "/kiosk.webmanifest"):
             response.headers["Cache-Control"] = "no-cache"
         elif response.headers.get("content-type", "").startswith("text/html"):
-            response.headers["Cache-Control"] = "no-store"
+            # Ordinary pages may be kept by this browser only, so Back restores them as
+            # they were left (scroll, open tab, filters). Pay, tax, bank and billing
+            # pages are never stored. Logout clears the browser cache (Clear-Site-Data).
+            # A page rendered in answer to a form (a new password shown once) is never stored either.
+            keep_out = (
+                request.method != "GET"
+                or "no-store" in response.headers.get("cache-control", "")
+                or _is_sensitive_page(path)
+            )
+            response.headers["Cache-Control"] = "no-store" if keep_out else "private, no-cache"
+        reply = _inplace_reply(request, response)
+        if reply is not None:
+            return reply
+        _apply_flash(request, response)
         return response
+
+    def _inplace_reply(request: Request, response):
+        """An approval sent by inplace.js gets ``{ok, message, location}`` instead of a redirect.
+
+        Routes stay unchanged: whatever they redirect to (with its one-time message) is
+        reported here, and the page updates the row from ``location`` itself. Without
+        JavaScript the same form posts normally and gets the redirect.
+        """
+        from fastapi.responses import JSONResponse
+
+        from .navigation import FLASH_HEADER, decode_pending
+
+        if request.method != "POST" or request.headers.get("x-hrms-inplace") != "1":
+            return None
+        if response.status_code not in (301, 302, 303, 307, 308):
+            return None
+        pending = response.headers.get(FLASH_HEADER)
+        data = decode_pending(pending) if pending else {}
+        reply = JSONResponse(
+            {"ok": not data.get("err"), "message": data.get("err") or data.get("ok") or "",
+             "location": response.headers.get("location", "")},
+            headers={"Cache-Control": "no-store"},
+        )
+        skip = {b"location", b"content-length", b"content-type", b"cache-control", FLASH_HEADER.encode()}
+        reply.raw_headers.extend((k, v) for k, v in response.raw_headers if k.lower() not in skip)
+        return reply
+
+    def _apply_flash(request: Request, response) -> None:
+        """Turn a redirect's message into a signed one-time cookie, or clear one just shown."""
+        from .navigation import FLASH_COOKIE, FLASH_HEADER, decode_pending, flash_scope, sign_flash
+
+        eff = getattr(request.state, "tenant_settings", None) or settings
+        pending = response.headers.get(FLASH_HEADER)
+        if pending is not None:
+            del response.headers[FLASH_HEADER]
+            data = decode_pending(pending)
+            if data:
+                response.set_cookie(
+                    FLASH_COOKIE, sign_flash(eff.secret_key, flash_scope(request), data),
+                    max_age=120, httponly=True, samesite="lax", secure=eff.secure_cookies, path="/",
+                )
+                return
+        if getattr(request.state, "flash_consumed", False) and \
+                response.headers.get("content-type", "").startswith("text/html"):
+            response.delete_cookie(FLASH_COOKIE, path="/", httponly=True, samesite="lax", secure=eff.secure_cookies)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request: Request, exc: RequestValidationError):
@@ -444,10 +537,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         referer = request.headers.get("referer", "")
         parsed = urlsplit(referer)
         if referer and parsed.netloc == request.url.netloc and request.method != "GET":
+            from .deps import redirect as _redirect
+
             query = [(k, v) for k, v in parse_qsl(parsed.query) if k not in ("ok", "err")]
-            query.append(("err", message))
-            target = (parsed.path or "/") + "?" + urlencode(query)
-            return RedirectResponse(target, status_code=303)
+            target = (parsed.path or "/") + (("?" + urlencode(query)) if query else "")
+            return _redirect(target, err=message)
         session = get_session(request)
         eff_settings = getattr(request.state, "tenant_settings", None) or settings
         return templates.TemplateResponse(

@@ -8,7 +8,7 @@
     <div class="sub">Create official branded letters for prospective candidates or existing employees with 1-click PDF download.</div>
   </div>
   <div class="actions">
-    <a class="btn" href="/letters">&larr; Back to Letters</a>
+    <a class="btn" href="/letters">&larr; back to letters</a>
   </div>
 </div>
 
@@ -16,14 +16,14 @@
   <div>
     <div class="card mb-3">
       <div class="card-head">
-        <h2>Letter Configuration</h2>
+        <h2>Letter configuration</h2>
         <span class="spacer"></span>
-        <div style="display: flex; gap: 0.5rem; background: var(--bg-card); border: 1px solid var(--border); padding: 0.2rem; border-radius: 6px;">
-          <button type="button" id="btn-mode-candidate" class="btn btn-sm {{ 'btn-primary' if target_type == 'candidate' else '' }}" onclick="switchMode('candidate')" style="font-size: 0.8rem; padding: 0.25rem 0.6rem;">
-            Candidate / New Hire
+        <div class="d-flex gap-sm bordered p-xs r-sm">
+          <button type="button" id="btn-mode-candidate" class="btn btn-sm {{ 'btn-primary' if target_type == 'candidate' else '' }} t-cap py-xs px-sm" data-onclick="switchMode" data-args='["candidate"]'>
+            Candidate / new hire
           </button>
-          <button type="button" id="btn-mode-employee" class="btn btn-sm {{ 'btn-primary' if target_type == 'employee' else '' }}" onclick="switchMode('employee')" style="font-size: 0.8rem; padding: 0.25rem 0.6rem;">
-            Existing Employee
+          <button type="button" id="btn-mode-employee" class="btn btn-sm {{ 'btn-primary' if target_type == 'employee' else '' }} t-cap py-xs px-sm" data-onclick="switchMode" data-args='["employee"]'>
+            Existing employee
           </button>
         </div>
       </div>
@@ -34,8 +34,8 @@
           <input type="hidden" name="target_type" id="input_target_type" value="{{ target_type }}">
           <div class="form-row cols-2">
             <div class="field">
-              <label for="slug">Letter Template</label>
-              <select id="slug" name="slug" onchange="this.form.submit()">
+              <label for="slug">Letter template</label>
+              <select id="slug" name="slug" data-autosubmit>
                 {% for t in templates %}
                   <option value="{{ t.slug }}" {{ 'selected' if t.slug == letter_template.slug }}>
                     {{ t.title }}
@@ -46,9 +46,9 @@
 
             <!-- Employee Dropdown (shown only when mode is employee) -->
             <div class="field" id="box-employee-select" style="{{ 'display: none;' if target_type == 'candidate' else '' }}">
-              <label for="employee_id">Select Employee</label>
-              <select id="employee_id" name="employee_id" onchange="this.form.submit()" {{ 'disabled' if target_type == 'candidate' else '' }}>
-                <option value="">-- Choose Employee --</option>
+              <label for="employee_id">Select employee</label>
+              <select id="employee_id" name="employee_id" data-autosubmit {{ 'disabled' if target_type == 'candidate' else '' }}>
+                <option value="">-- Choose employee --</option>
                 {% for emp in employees %}
                   <option value="{{ emp.id }}" {{ 'selected' if employee_id == emp.id }}>
                     {{ emp.name }} ({{ emp.code }}) - {{ emp.designation or 'Associate' }}
@@ -60,17 +60,17 @@
         </form>
 
         <!-- Candidate Details Form (shown when mode is candidate) -->
-        <div id="box-candidate-fields" style="{{ 'display: none;' if target_type == 'employee' else '' }}; background: var(--bg-hover, #f8f9fa); border: 1px dashed var(--border); border-radius: var(--radius); padding: 1rem; margin-bottom: 1.5rem;">
-          <div style="font-weight: 600; font-size: 0.95rem; margin-bottom: 0.75rem; color: var(--brand-maroon, #800000); display: flex; align-items: center; justify-content: space-between;">
+        <div id="box-candidate-fields" class="bg-subtle bordered b-dashed r-sm p-lg mb-2xl"{% if target_type == 'employee' %} style="display: none"{% endif %}>
+          <div class="w-600 t-body mb-md d-flex items-center justify-between c-primary">
             <span>Candidate Information (Prospective Hire)</span>
-            <button type="button" class="btn btn-sm" onclick="applyCandidateToText()" style="font-size: 0.75rem; padding: 0.2rem 0.5rem;">
-              {{ icon('refresh') }} Update Letter Text
+            <button type="button" class="btn btn-sm t-cap py-xs px-sm" data-onclick="applyCandidateToText">
+              {{ icon('refresh') }} Update letter text
             </button>
           </div>
           <div class="form-row cols-3">
             <div class="field">
-              <label for="cand_name">Candidate Name *</label>
-              <input type="text" id="cand_name" value="{{ candidate_name }}" placeholder="e.g. Rahul Sharma" oninput="markCandidateDirty()">
+              <label for="cand_name">Candidate name *</label>
+              <input type="text" id="cand_name" value="{{ candidate_name }}" placeholder="e.g. Rahul Sharma" data-oninput="markCandidateDirty">
             </div>
             <div class="field">
               <label for="cand_email">Email</label>
@@ -83,30 +83,30 @@
           </div>
           <div class="form-row cols-3">
             <div class="field">
-              <label for="cand_role">Designation / Role</label>
-              <input type="text" id="cand_role" value="{{ candidate_role }}" placeholder="e.g. Full Stack Developer" oninput="markCandidateDirty()">
+              <label for="cand_role">Designation / role</label>
+              <input type="text" id="cand_role" value="{{ candidate_role }}" placeholder="e.g. Full Stack Developer" data-oninput="markCandidateDirty">
             </div>
             <div class="field">
               <label for="cand_dept">Department</label>
-              <input type="text" id="cand_dept" value="{{ candidate_dept }}" placeholder="e.g. Technology" oninput="markCandidateDirty()">
+              <input type="text" id="cand_dept" value="{{ candidate_dept }}" placeholder="e.g. Technology" data-oninput="markCandidateDirty">
             </div>
             <div class="field">
-              <label for="cand_gross">Monthly Gross Salary (₹)</label>
-              <input type="number" id="cand_gross" value="{{ candidate_gross or '' }}" placeholder="e.g. 50000" oninput="markCandidateDirty()">
+              <label for="cand_gross">Monthly gross salary (₹)</label>
+              <input type="number" id="cand_gross" value="{{ candidate_gross or '' }}" placeholder="e.g. 50000" data-oninput="markCandidateDirty">
             </div>
           </div>
           <div class="form-row cols-3">
             <div class="field">
-              <label for="cand_joining">Proposed Joining Date</label>
-              <input type="date" id="cand_joining" value="{{ candidate_joining }}" oninput="markCandidateDirty()">
+              <label for="cand_joining">Proposed joining date</label>
+              <input type="date" id="cand_joining" value="{{ candidate_joining }}" data-oninput="markCandidateDirty">
             </div>
             <div class="field">
-              <label for="cand_probation">Probation Duration</label>
-              <input type="text" id="cand_probation" value="{{ probation_months or '3' }}" placeholder="3 months" oninput="markCandidateDirty()">
+              <label for="cand_probation">Probation duration</label>
+              <input type="text" id="cand_probation" value="{{ probation_months or '3' }}" placeholder="3 months" data-oninput="markCandidateDirty">
             </div>
             <div class="field">
-              <label for="cand_notice">Notice Period</label>
-              <input type="text" id="cand_notice" value="{{ notice_period or '30' }}" placeholder="30 days" oninput="markCandidateDirty()">
+              <label for="cand_notice">Notice period</label>
+              <input type="text" id="cand_notice" value="{{ notice_period or '30' }}" placeholder="30 days" data-oninput="markCandidateDirty">
             </div>
           </div>
         </div>
@@ -117,7 +117,7 @@
         </div>
 
         <!-- Main Submission Form (Letter Editor) -->
-        <form method="post" action="/letters/download" id="download-form" style="{{ 'display: none;' if (target_type == 'employee' and not employee_id) else '' }}" onsubmit="return validateBeforeSubmit();">
+        <form method="post" action="/letters/download" id="download-form" style="{{ 'display: none;' if (target_type == 'employee' and not employee_id) else '' }}" data-onsubmit="validateBeforeSubmit">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="slug" value="{{ letter_template.slug }}">
           <input type="hidden" name="target_type" id="submit_target_type" value="{{ target_type }}">
@@ -133,24 +133,24 @@
           <input type="hidden" name="notice_period" id="submit_notice_period" value="{{ notice_period }}">
 
           <div class="field">
-            <label for="subject">Subject Line</label>
+            <label for="subject">Subject line</label>
             <input id="subject" name="subject" type="text" value="{{ rendered_subject }}" required>
           </div>
 
           <div class="field">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
-              <label for="body_text">Letter Content (Editable)</label>
-              <button type="button" class="btn btn-sm" onclick="resetToRawTemplate()" style="font-size: 0.75rem; padding: 0.15rem 0.5rem;">
-                Reset to Original Template
+            <div class="d-flex justify-between items-center mb-xs">
+              <label for="body_text">Letter content (editable)</label>
+              <button type="button" class="btn btn-sm t-cap py-2xs px-sm" data-onclick="resetToRawTemplate">
+                Reset to original template
               </button>
             </div>
-            <textarea id="body_text" name="body_text" rows="18" style="font-family: inherit; font-size: 0.95rem; line-height: 1.6;" required>{{ rendered_body }}</textarea>
+            <textarea class="t-body lh-loose" id="body_text" name="body_text" rows="18" required>{{ rendered_body }}</textarea>
             <div class="hint">Paragraphs are formatted automatically in the official PDF letterhead.</div>
           </div>
 
-          <div style="display: flex; gap: 1rem; align-items: center; margin-top: 1rem;">
-            <button class="btn btn-primary" type="submit" style="padding: 0.6rem 1.4rem; font-size: 1rem;">
-              {{ icon('download') }} Download Branded PDF Letter
+          <div class="d-flex gap-lg items-center mt-lg">
+            <button class="btn btn-primary py-sm px-xl t-body" type="submit">
+              {{ icon('download') }} Download branded PDF letter
             </button>
             <span class="small muted">Generates A4 PDF with official {{ org_name }} Maroon Header Bar &amp; Signatory</span>
           </div>
@@ -162,9 +162,9 @@
   <div>
     <div class="card mb-3">
       <div class="card-head">
-        <h3>How It Works</h3>
+        <h3>How it works</h3>
       </div>
-      <div class="card-body small" style="line-height: 1.6;">
+      <div class="card-body small lh-loose">
         <p><strong>Candidate Mode:</strong> Use this for prospective hires who don't exist in the system yet. Once they accept the offer and join, click <em>"Onboard"</em> in the letters history to auto-fill their employee record and link this document!</p>
         <p><strong>Employee Mode:</strong> Use this for existing staff for increment letters, confirmation certificates, or relieving certificates.</p>
       </div>
@@ -172,11 +172,11 @@
 
     <div class="card">
       <div class="card-head">
-        <h3>Available Placeholders</h3>
+        <h3>Available placeholders</h3>
       </div>
       <div class="card-body small">
         <p class="muted">These variables are automatically resolved into the letter body:</p>
-        <ul style="padding-left: 1.2rem; line-height: 1.8;">
+        <ul class="pl-xl lh-loose">
           <li><span class="mono">{% raw %}{{employee_name}}{% endraw %}</span> &mdash; Full Name</li>
           <li><span class="mono">{% raw %}{{employee_code}}{% endraw %}</span> &mdash; Employee Code / PROSPECT</li>
           <li><span class="mono">{% raw %}{{designation}}{% endraw %}</span> &mdash; Designation / Role</li>
@@ -240,13 +240,20 @@ function switchMode(mode) {
 }
 
 function resetToRawTemplate() {
-  if (confirm("Reset letter text back to the default template format? Any manual edits will be overwritten.")) {
+  function reset() {
     document.getElementById('subject').value = rawTemplateSubject || '';
     document.getElementById('body_text').value = rawTemplateBody || '';
     if (document.getElementById('input_target_type').value === 'candidate') {
       applyCandidateToText();
     }
   }
+  var ask = window.askConfirm || function (o, yes) { if (window.confirm(o.title + "\n\n" + o.body)) yes(); };
+  ask({
+    title: "Reset the letter text?",
+    body: "The subject and body go back to the template. Your edits to this letter are lost.",
+    action: "Reset text",
+    danger: true,
+  }, reset);
 }
 
 function markCandidateDirty() {
@@ -315,14 +322,14 @@ function validateBeforeSubmit() {
     markCandidateDirty();
     const candName = document.getElementById('submit_candidate_name').value.trim();
     if (!candName) {
-      alert("Please provide the Candidate Name before downloading the letter.");
+      alert("Enter the candidate name before downloading the letter.");
       document.getElementById('cand_name').focus();
       return false;
     }
   } else if (mode === 'employee') {
     const empId = document.getElementById('submit_employee_id').value;
     if (!empId) {
-      alert("Please select an employee.");
+      alert("Choose an employee first.");
       return false;
     }
   }

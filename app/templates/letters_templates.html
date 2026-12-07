@@ -4,22 +4,22 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>Document & Template Studio</h1>
+    <h1>Document & template studio</h1>
     <div class="sub">Customise formats, legal text, branding and variables for official HR letters and employee payslips</div>
   </div>
   <div class="actions">
-    <a class="btn" href="/letters">&larr; Back to Letters</a>
-    <a class="btn" href="/payroll">View Payroll</a>
+    <a class="btn" href="/letters">&larr; back to letters</a>
+    <a class="btn" href="/payroll">View payroll</a>
   </div>
 </div>
 
 <!-- Studio Navigation Tabs -->
-<div class="nav-tabs mb-4" style="display: flex; gap: 0.5rem; border-bottom: 2px solid var(--border); padding-bottom: 0.5rem;">
-  <button type="button" class="btn {% if active_tab == 'letters' %}btn-primary{% else %}btn-subtle{% endif %}" onclick="switchTab('letters')" id="tab-btn-letters" style="display: inline-flex; align-items: center; gap: 0.4rem;">
+<div class="nav-tabs mb-4 d-flex gap-sm pb-sm bb">
+  <button type="button" class="btn {% if active_tab == 'letters' %}btn-primary{% else %}btn-subtle{% endif %} d-iflex items-center gap-sm" data-onclick="switchTab" data-args='["letters"]' id="tab-btn-letters">
     {{ icon('file-text') }} HR Letters & Certificates
   </button>
-  <button type="button" class="btn {% if active_tab == 'payslip' %}btn-primary{% else %}btn-subtle{% endif %}" onclick="switchTab('payslip')" id="tab-btn-payslip" style="display: inline-flex; align-items: center; gap: 0.4rem;">
-    {{ icon('receipt') }} Payslip Format & Branding
+  <button type="button" class="btn {% if active_tab == 'payslip' %}btn-primary{% else %}btn-subtle{% endif %} d-iflex items-center gap-sm" data-onclick="switchTab" data-args='["payslip"]' id="tab-btn-payslip">
+    {{ icon('receipt') }} Payslip format & branding
   </button>
 </div>
 
@@ -29,26 +29,26 @@
 <div id="tab-pane-letters" style="display: {% if active_tab == 'letters' %}block{% else %}none{% endif %};">
   
   <!-- Template Picker Bar & Custom Template Creator -->
-  <div class="card mb-3" style="padding: 1rem 1.25rem;">
-    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem;">
-      <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-        <span style="font-weight: 600; font-size: 0.9rem; color: var(--muted);">Select Template:</span>
-        <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+  <div class="card mb-3 py-lg px-xl">
+    <div class="d-flex wrap items-center justify-between gap-lg">
+      <div class="d-flex items-center gap-md wrap">
+        <span class="w-600 t-cap muted">Select Template:</span>
+        <div class="d-flex gap-sm wrap">
           {% for t in templates %}
             <a href="/letters/templates?slug={{ t.slug }}&tab=letters" 
-               class="btn btn-sm {% if selected_slug == t.slug %}btn-primary{% else %}btn-subtle{% endif %}"
-               style="border-radius: 999px; font-weight: 500;">
+               class="btn btn-sm {% if selected_slug == t.slug %}btn-primary{% else %}btn-subtle{% endif %} r-pill w-400"
+              >
               {{ t.title }}
               {% if t.slug not in standard_slugs %}
-                <span style="opacity: 0.7; font-size: 0.75rem;">(Custom)</span>
+                <span class="dim t-cap">(Custom)</span>
               {% endif %}
             </a>
           {% endfor %}
         </div>
       </div>
       <div>
-        <button type="button" class="btn btn-sm" onclick="toggleNewModal(true)" style="border-radius: 999px;">
-          ➕ Add Custom Letter Template
+        <button type="button" class="btn btn-sm r-pill" data-onclick="toggleNewModal" data-args='[true]'>
+          {{ icon('plus') }} Add custom letter template
         </button>
       </div>
     </div>
@@ -59,14 +59,14 @@
   <div class="letters-split-grid">
     
     <!-- LEFT PANE: Editor & Smart Variable Chips -->
-    <div class="card" style="padding: 1.25rem;">
-      <div class="card-head" style="margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem;">
+    <div class="card p-xl">
+      <div class="card-head mb-lg bb pb-md">
         <div>
-          <h2 style="margin: 0; font-size: 1.15rem;">Editing: {{ selected_template.title }}</h2>
-          <span style="font-size: 0.8rem; color: var(--muted);">Identifier: <code>{{ selected_template.slug }}</code></span>
+          <h2 class="m-0 t-h2">Editing: {{ selected_template.title }}</h2>
+          <span class="t-cap muted">Identifier: <code>{{ selected_template.slug }}</code></span>
         </div>
         {% if selected_template.slug not in standard_slugs %}
-          <form method="post" action="/letters/templates/{{ selected_template.slug }}/delete" onsubmit="return confirm('Are you sure you want to delete this custom template?');" style="margin: 0;">
+          <form class="m-0" method="post" action="/letters/templates/{{ selected_template.slug }}/delete" data-confirm="Delete this custom template?" data-confirm-body="Letters already generated from it are kept." data-confirm-action="Delete template">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button type="submit" class="btn btn-sm btn-danger" title="Delete custom template">
               {{ icon('trash') }} Delete
@@ -75,102 +75,102 @@
         {% endif %}
       </div>
 
-      <form method="post" action="/letters/templates/{{ selected_template.slug }}">
+      <form method="post" action="/letters/templates/{{ selected_template.slug }}" data-guard>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
-        <div class="form-row cols-2" style="margin-bottom: 1rem;">
+        <div class="form-row cols-2 mb-lg">
           <div class="field">
-            <label for="template_title">Template Title</label>
-            <input id="template_title" name="title" type="text" value="{{ selected_template.title }}" required oninput="updateLetterPreview()">
+            <label for="template_title">Template title</label>
+            <input id="template_title" name="title" type="text" value="{{ selected_template.title }}" required data-oninput="updateLetterPreview">
           </div>
           <div class="field">
-            <label for="template_subject">Subject Line</label>
-            <input id="template_subject" name="subject" type="text" value="{{ selected_template.subject or '' }}" required oninput="updateLetterPreview()">
+            <label for="template_subject">Subject line</label>
+            <input id="template_subject" name="subject" type="text" value="{{ selected_template.subject or '' }}" required data-oninput="updateLetterPreview">
           </div>
         </div>
 
         <!-- Smart Variable Insertion Chips Toolbar -->
-        <div style="margin-bottom: 0.75rem;">
-          <label style="display: block; font-size: 0.82rem; font-weight: 600; color: var(--muted); margin-bottom: 0.4rem;">
-            Click to Insert Smart Tags into Letter Body:
+        <div class="mb-md">
+          <label class="d-block t-cap w-600 muted mb-sm">
+            Click to insert smart tags into letter body:
           </label>
-          <div style="display: flex; flex-wrap: wrap; gap: 0.35rem; max-height: 110px; overflow-y: auto; padding: 0.4rem; background: var(--surface-subtle, #f8fafc); border-radius: 8px; border: 1px dashed var(--border);">
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}employee_name{{ '}}' }}')">👤 Employee Name</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}employee_code{{ '}}' }}')">🆔 Employee Code</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}designation{{ '}}' }}')">💼 Designation</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}department{{ '}}' }}')">🏢 Department</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}joined_on{{ '}}' }}')">📅 Joining Date</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}monthly_gross{{ '}}' }}')">💵 Monthly Gross</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}annual_ctc{{ '}}' }}')">💰 Annual CTC</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}company_name{{ '}}' }}')">🏛️ Company Name</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}today{{ '}}' }}')">📆 Today Date</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}relieving_date{{ '}}' }}')">🚪 Relieving Date</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}effective_date{{ '}}' }}')">📈 Effective Date</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}notice_period{{ '}}' }}')">⏳ Notice Period</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}probation_months{{ '}}' }}')">⏱️ Probation (Months)</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}email{{ '}}' }}')">✉️ Email</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}phone{{ '}}' }}')">📱 Phone</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}pan{{ '}}' }}')">📑 PAN</button>
-            <button type="button" class="tag-chip" onclick="insertToken('{{ '{{' }}uan{{ '}}' }}')">🏦 PF/UAN</button>
+          <div class="d-flex wrap gap-xs ov-y-auto p-sm r-lg bordered b-dashed maxh-sm bg-subtle">
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}employee_name{{ '}}' }}"]'>{{ icon('user') }} Employee name</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}employee_code{{ '}}' }}"]'>🆔 Employee code</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}designation{{ '}}' }}"]'>{{ icon('briefcase') }} Designation</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}department{{ '}}' }}"]'>{{ icon('building') }} Department</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}joined_on{{ '}}' }}"]'>{{ icon('calendar') }} Joining date</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}monthly_gross{{ '}}' }}"]'>{{ icon('coins') }} Monthly gross</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}annual_ctc{{ '}}' }}"]'>{{ icon('coins') }} Annual CTC</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}company_name{{ '}}' }}"]'>{{ icon('building') }} Company name</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}today{{ '}}' }}"]'>{{ icon('calendar') }} Today date</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}relieving_date{{ '}}' }}"]'>{{ icon('logout') }} Relieving date</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}effective_date{{ '}}' }}"]'>{{ icon('bar-chart') }} Effective date</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}notice_period{{ '}}' }}"]'>{{ icon('clock-edit') }} Notice period</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}probation_months{{ '}}' }}"]'>{{ icon('clock-edit') }} Probation (Months)</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}email{{ '}}' }}"]'>{{ icon('mail') }} Email</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}phone{{ '}}' }}"]'>{{ icon('phone') }} Phone</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}pan{{ '}}' }}"]'>{{ icon('file-text') }} PAN</button>
+            <button type="button" class="tag-chip" data-onclick="insertToken" data-args='["{{ '{{' }}uan{{ '}}' }}"]'>{{ icon('building') }} PF/UAN</button>
           </div>
         </div>
 
-        <div class="field" style="margin-bottom: 1.25rem;">
-          <label for="template_body">Letter Body Text</label>
-          <textarea id="template_body" name="body_text" rows="16" 
-                    style="font-family: inherit; font-size: 0.9rem; line-height: 1.6; resize: vertical;" 
-                    required oninput="updateLetterPreview()">{{ selected_template.body_text }}</textarea>
+        <div class="field mb-xl">
+          <label for="template_body">Letter body text</label>
+          <textarea class="t-cap lh-loose" id="template_body" name="body_text" rows="16" 
+                    
+                    required data-oninput="updateLetterPreview">{{ selected_template.body_text }}</textarea>
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); padding-top: 1rem;">
-          <button class="btn btn-primary" type="submit" style="padding: 0.6rem 1.4rem;">
-            💾 Save Template Changes
+        <div class="d-flex justify-between items-center bt pt-lg">
+          <button class="btn btn-primary py-sm px-xl" type="submit">
+            Save template changes
           </button>
-          <a class="btn" href="/letters/generate?slug={{ selected_template.slug }}" style="display: inline-flex; align-items: center; gap: 0.4rem;">
-            {{ icon('file-edit') }} Test Generate PDF
+          <a class="btn d-iflex items-center gap-sm" href="/letters/generate?slug={{ selected_template.slug }}">
+            {{ icon('file-edit') }} Test generate PDF
           </a>
         </div>
       </form>
     </div>
 
     <!-- RIGHT PANE: Live Letterhead Visual Preview Box -->
-    <div class="card" style="padding: 1.25rem; background: var(--surface-card, #ffffff); box-shadow: 0 4px 14px rgba(0,0,0,0.06); position: sticky; top: 1.5rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem;">
-        <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: inline-flex; align-items: center; gap: 0.35rem;">
+    <div class="card p-xl preview-sticky">
+      <div class="d-flex justify-between items-center mb-lg bb pb-sm">
+        <span class="t-cap w-600 muted d-iflex items-center gap-xs">
           {{ icon('eye') }} Letter preview (same layout as the PDF)
         </span>
-        <span class="chip" style="font-size: 0.75rem; background: rgba(37,99,235,0.1); color: var(--brand-primary, #2563eb);">Live Render</span>
+        <span class="chip chip-info">Live preview</span>
       </div>
 
       <!-- Letterhead Simulation Frame (A4 Aspect Ratio) -->
-      <div id="letterhead-preview-box" style="background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); padding: 2rem; font-family: 'Doc Sans', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 10pt; line-height: 1.5; min-height: 520px; max-height: 620px; overflow-y: auto;">
+      <div id="letterhead-preview-box" class="letter-preview">
         <!-- Top Brand Accent Bar -->
-        <div style="height: 6px; background: #870808; margin: -2rem -2rem 1.5rem -2rem; border-radius: 6px 6px 0 0;"></div>
+        <div class="letter-preview-bar"></div>
         
         <!-- Header -->
-        <div style="border-bottom: 1px solid #d8d3d0; padding-bottom: 0.75rem; margin-bottom: 1.25rem;">
-          <div style="font-size: 18pt; font-weight: bold; color: #870808;">{{ org_name }}</div>
-          <div style="font-size: 9pt; color: #555555;">Official Human Resources Communication</div>
+        <div class="bb pb-md mb-xl">
+          <div class="w-700 c-primary lp-title">{{ org_name }}</div>
+          <div class="ink lp-small">Official Human Resources Communication</div>
         </div>
 
         <!-- Meta Line -->
-        <div style="display: flex; justify-content: space-between; font-size: 9pt; font-weight: bold; color: #141414; margin-bottom: 1.25rem;">
+        <div class="d-flex justify-between w-700 ink mb-xl lp-small">
           <span>Ref: FITS/HR/{{ selected_template.slug|upper }}/2026/EMP-101</span>
           <span id="prev-date">Date: {{ today.strftime("%d %b %Y") if today else "" }}</span>
         </div>
 
         <!-- Subject -->
-        <div id="prev-subject" style="font-size: 11pt; font-weight: bold; color: #870808; margin-bottom: 1rem;">
+        <div class="w-700 c-primary mb-lg lp-subject" id="prev-subject">
           Subject: {{ selected_template.subject or '' }}
         </div>
 
         <!-- Body Rendered with Sample Tokens -->
-        <div id="prev-body" style="white-space: pre-wrap; color: #141414; font-size: 10pt; line-height: 1.55;">
+        <div class="pre-wrap ink lp-body" id="prev-body">
           {{ selected_template.body_text }}
         </div>
 
         <!-- Footer -->
-        <div style="margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #d8d3d0; font-size: 8pt; color: #555555; display: flex; justify-content: space-between;">
+        <div class="mt-3xl pt-lg bt ink d-flex justify-between lp-foot">
           <span>{{ org_name }} - Strictly Private & Confidential</span>
           <span>Page 1</span>
         </div>
@@ -188,79 +188,79 @@
   <div class="letters-split-grid">
     
     <!-- LEFT: Payslip Settings Form -->
-    <div class="card" style="padding: 1.5rem;">
-      <div class="card-head" style="margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem;">
+    <div class="card p-2xl">
+      <div class="card-head mb-xl bb pb-md">
         <div>
-          <h2 style="margin: 0; font-size: 1.2rem;">Payslip Template & Layout</h2>
-          <div class="sub" style="margin-top: 0.2rem;">Customise header subtitles, brand colour, columns and statutory disclaimers on employee payslips</div>
+          <h2 class="m-0 t-h2">Payslip template & layout</h2>
+          <div class="sub mt-xs">Customise header subtitles, brand colour, columns and statutory disclaimers on employee payslips</div>
         </div>
       </div>
 
-      <form method="post" action="/letters/templates/payslip/update">
+      <form method="post" action="/letters/templates/payslip/update" data-guard>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
         <div class="field mb-3">
-          <label for="payslip_subtitle">Header Subtitle</label>
+          <label for="payslip_subtitle">Header subtitle</label>
           <input id="payslip_subtitle" name="payslip_subtitle" type="text" 
                  value="{{ payslip_settings.subtitle }}" 
                  placeholder="Salary slip (computer-generated)" 
-                 oninput="updatePayslipPreview()">
+                 data-oninput="updatePayslipPreview">
           <span class="help">Printed right beneath your organisation name on the top banner.</span>
         </div>
 
         <div class="field mb-3">
           <label for="payslip_brand_color">Brand accent colour (header banner and sections)</label>
-          <div style="display: flex; align-items: center; gap: 0.75rem;">
-            <input id="payslip_brand_color_picker" type="color" value="{{ payslip_settings.brand_color }}" 
-                   style="width: 48px; height: 38px; border: 1px solid var(--border); border-radius: 6px; padding: 2px; cursor: pointer;"
-                   oninput="syncColorInput(this.value)">
-            <input id="payslip_brand_color" name="payslip_brand_color" type="text" 
-                   value="{{ payslip_settings.brand_color }}" style="font-family: monospace; max-width: 130px;"
-                   oninput="syncColorPicker(this.value)">
-            <span style="font-size: 0.85rem; color: var(--muted);">(Default: #870808 Maroon)</span>
+          <div class="d-flex items-center gap-md">
+            <input class="bordered r-sm p-2xs pointer h-36" id="payslip_brand_color_picker" type="color" value="{{ payslip_settings.brand_color }}" 
+                  
+                   data-oninput="syncColorInput" data-args='["$value"]' class="w-color">
+            <input class="mono maxw-2xs" id="payslip_brand_color" name="payslip_brand_color" type="text" 
+                   value="{{ payslip_settings.brand_color }}"
+                   data-oninput="syncColorPicker" data-args='["$value"]'>
+            <span class="t-cap muted">(default: Fakhri maroon)</span>
           </div>
         </div>
 
-        <div class="field mb-3" style="background: var(--surface-subtle, #f8fafc); border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1rem;">
-          <span style="font-weight: 600; font-size: 0.9rem; display: block; margin-bottom: 0.6rem;">Display Options & Blocks</span>
+        <div class="field mb-3 bordered r-lg py-md px-lg bg-subtle">
+          <span class="w-600 t-cap d-block mb-sm">Display Options & Blocks</span>
           
-          <label style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem; cursor: pointer; font-size: 0.9rem;">
-            <input type="checkbox" name="payslip_show_bank" value="1" {% if payslip_settings.show_bank %}checked{% endif %} onchange="updatePayslipPreview()">
-            <span>Show Employee Bank Account & IFSC details</span>
+          <label class="d-flex items-center gap-sm mb-sm pointer t-cap">
+            <input type="checkbox" name="payslip_show_bank" value="1" {% if payslip_settings.show_bank %}checked{% endif %} data-onchange="updatePayslipPreview">
+            <span>Show employee bank account & IFSC details</span>
           </label>
 
-          <label style="display: flex; align-items: center; gap: 0.6rem; cursor: pointer; font-size: 0.9rem;">
-            <input type="checkbox" name="payslip_show_attendance" value="1" {% if payslip_settings.show_attendance %}checked{% endif %} onchange="updatePayslipPreview()">
-            <span>Show Attendance Stats (Present Days, Paid Leave, Loss of Pay)</span>
+          <label class="d-flex items-center gap-sm pointer t-cap">
+            <input type="checkbox" name="payslip_show_attendance" value="1" {% if payslip_settings.show_attendance %}checked{% endif %} data-onchange="updatePayslipPreview">
+            <span>Show attendance stats (present days, paid leave, loss of pay)</span>
           </label>
         </div>
 
         <div class="field mb-4">
           <label for="payslip_footer_note">Footer disclaimer and authorisation note</label>
-          <textarea id="payslip_footer_note" name="payslip_footer_note" rows="4" 
-                    style="font-size: 0.88rem; line-height: 1.5;"
+          <textarea class="t-cap lh-body" id="payslip_footer_note" name="payslip_footer_note" rows="4" 
+                   
                     placeholder="This is a computer-generated payslip from {{ org_name }}. Errors and omissions excepted."
-                    oninput="updatePayslipPreview()">{{ payslip_settings.footer_note }}</textarea>
+                    data-oninput="updatePayslipPreview">{{ payslip_settings.footer_note }}</textarea>
           <span class="help">Printed above the signature lines on every payslip (screen, print and PDF). Leave blank for the standard line shown.</span>
         </div>
 
-        <button class="btn btn-primary" type="submit" style="padding: 0.65rem 1.6rem; font-size: 0.95rem;">
-          💾 Save Payslip Configuration
+        <button class="btn btn-primary py-sm px-2xl t-body" type="submit">
+          Save payslip configuration
         </button>
       </form>
     </div>
 
     <!-- RIGHT: the real payslip, drawn by the same code as the PDF and the printout -->
-    <div class="card" style="padding: 1.25rem; position: sticky; top: 1.5rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem;">
-        <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: inline-flex; align-items: center; gap: 0.35rem;">
+    <div class="card p-xl preview-sticky">
+      <div class="d-flex justify-between items-center gap-sm wrap mb-lg bb pb-sm">
+        <span class="t-cap w-600 muted d-iflex items-center gap-xs">
           {{ icon('eye') }} Payslip preview (sample employee)
         </span>
         <a class="btn btn-sm" id="payslipPreviewPdf" href="/letters/templates/payslip/preview.pdf" target="_blank" rel="noopener">{{ icon('download') }} Preview PDF</a>
       </div>
-      <iframe id="payslipPreviewFrame" title="Payslip preview" src="/letters/templates/payslip/preview"
-              style="width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 8px; background: #fff;"></iframe>
-      <div class="help" style="margin-top: .5rem;">Unsaved changes show here straight away. Payslips, printouts and PDFs use the saved settings.</div>
+      <iframe class="w-full bordered r-lg bg-paper" id="payslipPreviewFrame" title="Payslip preview" src="/letters/templates/payslip/preview"
+              class="h-preview"></iframe>
+      <div class="help mt-sm">Unsaved changes show here straight away. Payslips, printouts and PDFs use the saved settings.</div>
     </div>
 
   </div>
@@ -269,11 +269,11 @@
 <!-- ========================================================================= -->
 <!-- MODAL: ADD CUSTOM LETTER TEMPLATE                                         -->
 <!-- ========================================================================= -->
-<div id="new-template-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 9999; align-items: center; justify-content: center; padding: 1rem;">
-  <div class="card" style="max-width: 650px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 1.5rem; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.2);">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem;">
-      <h2 style="margin: 0; font-size: 1.25rem;">Create Custom Letter Template</h2>
-      <button type="button" class="btn btn-sm btn-subtle" onclick="toggleNewModal(false)" style="font-size: 1.2rem; line-height: 1;">✕</button>
+<div class="items-center justify-center p-lg overlay-backdrop" id="new-template-modal" style="display: none">
+  <div class="card w-full ov-y-auto p-2xl r-lg maxw-lg maxh-screen">
+    <div class="d-flex justify-between items-center mb-xl bb pb-md">
+      <h2 class="m-0 t-h2">Create custom letter template</h2>
+      <button type="button" class="btn btn-sm btn-subtle t-h2 lh-1" aria-label="Close" data-onclick="toggleNewModal" data-args='[false]'>{{ icon('x') }}</button>
     </div>
 
     <form method="post" action="/letters/templates/new">
@@ -281,54 +281,34 @@
 
       <div class="form-row cols-2 mb-3">
         <div class="field">
-          <label for="new_title">Template Display Title</label>
-          <input id="new_title" name="title" type="text" placeholder="e.g. Warning Letter" required oninput="generateSlug(this.value)">
+          <label for="new_title">Template display title</label>
+          <input id="new_title" name="title" type="text" placeholder="e.g. Warning Letter" required data-oninput="generateSlug" data-args='["$value"]'>
         </div>
         <div class="field">
-          <label for="new_slug">Unique Identifier (Slug)</label>
+          <label for="new_slug">Unique identifier (slug)</label>
           <input id="new_slug" name="slug" type="text" placeholder="e.g. warning_letter" required>
           <span class="help">Lowercase letters, numbers, and underscores only.</span>
         </div>
       </div>
 
       <div class="field mb-3">
-        <label for="new_subject">Subject Line Template</label>
+        <label for="new_subject">Subject line template</label>
         <input id="new_subject" name="subject" type="text" placeholder="e.g. Official Warning Letter - {{ '{{' }}employee_code{{ '}}' }}" required>
       </div>
 
       <div class="field mb-4">
-        <label for="new_body">Letter Body Template</label>
-        <textarea id="new_body" name="body_text" rows="10" placeholder="Dear {{ '{{' }}employee_name{{ '}}' }},&#10;&#10;This is an official communication..." required></textarea>
+        <label for="new_body">Letter body template</label>
+        <textarea id="new_body" name="body_text" rows="10" placeholder="Dear {{ '{{' }}employee_name{{ '}}' }},&#10;&#10;This is an official communication…" required></textarea>
       </div>
 
-      <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
-        <button type="button" class="btn btn-subtle" onclick="toggleNewModal(false)">Cancel</button>
-        <button type="submit" class="btn btn-primary">Create Template</button>
+      <div class="d-flex justify-end gap-md">
+        <button type="button" class="btn btn-subtle" data-onclick="toggleNewModal" data-args='[false]'>Cancel</button>
+        <button type="submit" class="btn btn-primary">Create template</button>
       </div>
     </form>
   </div>
 </div>
 
-<style>
-.tag-chip {
-  background: var(--surface-card, #ffffff);
-  border: 1px solid var(--border, #cbd5e1);
-  border-radius: 999px;
-  padding: 3px 9px;
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--text, #334155);
-  cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-}
-.tag-chip:hover {
-  background: var(--brand-primary, #2563eb);
-  color: #ffffff;
-  border-color: var(--brand-primary, #2563eb);
-  transform: translateY(-1px);
-}
-</style>
 
 <script>
 // Mock employee data for instant live preview

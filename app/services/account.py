@@ -65,9 +65,9 @@ def issue_otp(storage: Storage, settings: Settings, user: dict[str, Any]) -> str
         try:
             previous = datetime.fromisoformat(last["created_at"].replace("Z", "+00:00"))
             if (now - previous).total_seconds() < settings.otp_cooldown_seconds:
-                raise ValueError("Please wait a minute before requesting another code.")
+                raise ValueError("Wait a minute before asking for another code.")
         except ValueError as exc:
-            if "wait a minute" in str(exc):
+            if "wait a minute" in str(exc).lower():
                 raise
             # unparseable timestamp: do not block the user
 
@@ -198,7 +198,7 @@ def submit_face_request(
 ) -> dict[str, Any]:
     """Keep a photo for HR to review. Nothing reaches the face gallery until HR approves."""
     if (sniff(photo) or ("",))[0] not in ("image/jpeg", "image/png", "image/webp"):
-        raise ValueError("Please send a JPEG, PNG or WebP photo.")
+        raise ValueError("Send the photo as JPEG, PNG or WebP.")
     stored = save_upload(settings, FACE_UPLOAD_KIND, photo, original_name="face.jpg")
     for row in storage.query(
         "SELECT id, new_value FROM profile_change_requests WHERE employee_id = ? AND field = ? AND status = 'pending'",

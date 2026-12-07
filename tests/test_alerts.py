@@ -11,6 +11,7 @@ from app import auth, notify, push
 from app.services import alerts, attendance as attendance_service, orgtime, wishes
 from tests.conftest import KIOSK_PASSWORD, KIOSK_USERNAME
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 # A Monday in a month with no holidays set up in these tests.
 NOW = datetime(2026, 6, 22, 10, 0)
@@ -375,6 +376,6 @@ def test_manual_housekeeping_route(hr_client):
     token = csrf_of(hr_client, "/settings")
     res = hr_client.post("/settings/housekeeping/run", data={"_csrf": token}, follow_redirects=False)
     assert res.status_code == 303
-    assert res.headers["location"].startswith("/settings?ok=")
+    assert (res.headers["location"].startswith("/settings") and "ok" in flash_of(res))
     assert res.headers["location"].endswith("#server-notes")
 

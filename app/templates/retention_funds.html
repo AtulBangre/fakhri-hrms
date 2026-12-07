@@ -4,60 +4,60 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>Salary Retention Funds</h1>
+    <h1>Salary retention funds</h1>
     <div class="sub">Company-wide holding ledger · Fixed Monthly Gross deductions refundable at Full &amp; Final (F&amp;F) Settlement</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/payroll">← Payroll Runs</a>
-    <a class="btn btn-primary" href="/employees/new">+ Enroll New Employee</a>
+    <a class="btn" href="/payroll">{{ icon('chevron-left') }} Payroll runs</a>
+    <a class="btn btn-primary" href="/employees/new">Add employee</a>
   </div>
 </div>
 
 {% if analytics.total_upcoming_disbursement > 0 %}
-<div class="card mb-3" style="background:#fff1f2;border:1px solid #fecdd3;padding:1rem;">
-  <div style="display:flex;align-items:center;gap:0.75rem;">
-    <span style="font-size:1.5rem;">⚠️</span>
-    <div style="flex:1;">
-      <strong style="color:#be123c;font-size:0.95rem;">Upcoming F&amp;F Disbursements Alert</strong>
-      <div class="small" style="color:#9f1239;">
+<div class="card mb-3 bg-danger-soft bordered bc-danger-soft p-lg">
+  <div class="d-flex items-center gap-md">
+    <span class="t-h1">{{ icon('alert') }}</span>
+    <div class="flex-1">
+      <strong class="c-danger t-body">Upcoming F&amp;F Disbursements Alert</strong>
+      <div class="small c-danger">
         <strong>{{ analytics.exiting_plans_count }}</strong> employee(s) currently in Resignation / Exit process have a total of 
         <strong>{{ analytics.total_upcoming_disbursement | money2 }}</strong> in accumulated retention funds scheduled for refund in upcoming Full &amp; Final settlements.
       </div>
     </div>
-    <a class="btn btn-sm btn-outline" href="/exits" style="border-color:#be123c;color:#be123c;">View Exits &amp; F&amp;F</a>
+    <a class="btn btn-sm" href="/exits">View exits &amp; F&amp;F</a>
   </div>
 </div>
 {% endif %}
 
 <!-- Top KPI Analytics Grid -->
-<div class="stats-grid mb-3" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:1rem;">
+<div class="stats-grid mb-3 d-grid gap-lg grid-fit-md">
   <div class="stat-card card">
-    <div class="stat-label muted small">Currently Held (Actual Pool)</div>
-    <div class="stat-val font-bold" style="font-size:1.6rem;color:var(--primary);margin:0.25rem 0;">
+    <div class="stat-label muted small">Currently held (actual pool)</div>
+    <div class="stat-val font-bold t-fig c-primary my-xs mx-0">
       {{ analytics.total_currently_held | money2 }}
     </div>
     <div class="stat-foot muted small">Safe in company custody ({{ analytics.total_enrolled }} employees)</div>
   </div>
 
   <div class="stat-card card">
-    <div class="stat-label muted small">Upcoming to be Held (Future Inflow)</div>
-    <div class="stat-val font-bold" style="font-size:1.6rem;color:#d97706;margin:0.25rem 0;">
+    <div class="stat-label muted small">Upcoming to be held (future inflow)</div>
+    <div class="stat-val font-bold t-fig c-warn my-xs mx-0">
       {{ analytics.total_upcoming_held | money2 }}
     </div>
     <div class="stat-foot muted small">Remaining deductions from {{ analytics.active_plans_count }} active plan(s)</div>
   </div>
 
   <div class="stat-card card">
-    <div class="stat-label muted small">Total Target Commitment</div>
-    <div class="stat-val font-bold" style="font-size:1.6rem;color:var(--ink);margin:0.25rem 0;">
+    <div class="stat-label muted small">Total target commitment</div>
+    <div class="stat-val font-bold t-fig ink my-xs mx-0">
       {{ analytics.total_target_pool | money2 }}
     </div>
     <div class="stat-foot muted small">Currently Held + Upcoming to be Held</div>
   </div>
 
   <div class="stat-card card">
-    <div class="stat-label muted small">Upcoming F&amp;F Payouts</div>
-    <div class="stat-val font-bold" style="font-size:1.6rem;color:#dc2626;margin:0.25rem 0;">
+    <div class="stat-label muted small">Upcoming F&amp;F payouts</div>
+    <div class="stat-val font-bold t-fig c-danger my-xs mx-0">
       {{ analytics.total_upcoming_disbursement | money2 }}
     </div>
     <div class="stat-foot muted small">{{ analytics.exiting_plans_count }} employee(s) exiting service</div>
@@ -66,20 +66,20 @@
 
 <!-- Ledger Card & Table -->
 <div class="card flush">
-  <div class="card-head" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:0.75rem 1rem;">
-    <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-      <h2 style="margin:0;font-size:1.1rem;">Employee Retention Ledger ({{ analytics.records | length }})</h2>
-      <div class="btn-group" style="display:flex;gap:0.35rem;">
-        <button type="button" class="btn btn-sm btn-outline active-filter-btn" onclick="filterLedger('all', this)">All ({{ analytics.records | length }})</button>
-        <button type="button" class="btn btn-sm btn-outline" onclick="filterLedger('active', this)">Active ({{ analytics.active_plans_count }})</button>
-        <button type="button" class="btn btn-sm btn-outline" onclick="filterLedger('matured', this)">Matured ({{ analytics.matured_plans_count }})</button>
+  <div class="card-head d-flex items-center justify-between gap-lg wrap py-md px-lg">
+    <div class="d-flex items-center gap-md wrap">
+      <h2 class="m-0 t-h2">Employee retention ledger ({{ analytics.records | length }})</h2>
+      <div class="btn-group d-flex gap-xs">
+        <button type="button" class="btn btn-sm btn-outline active-filter-btn" aria-pressed="true" data-onclick="filterLedger" data-args='["all", "$this"]'>All ({{ analytics.records | length }})</button>
+        <button type="button" class="btn btn-sm btn-outline" data-onclick="filterLedger" data-args='["active", "$this"]'>Active ({{ analytics.active_plans_count }})</button>
+        <button type="button" class="btn btn-sm btn-outline" data-onclick="filterLedger" data-args='["matured", "$this"]'>Matured ({{ analytics.matured_plans_count }})</button>
         {% if analytics.exiting_plans_count > 0 %}
-        <button type="button" class="btn btn-sm btn-outline" onclick="filterLedger('exiting', this)">Exiting ({{ analytics.exiting_plans_count }})</button>
+        <button type="button" class="btn btn-sm btn-outline" data-onclick="filterLedger" data-args='["exiting", "$this"]'>Exiting ({{ analytics.exiting_plans_count }})</button>
         {% endif %}
       </div>
     </div>
     <div>
-      <input type="text" id="ledgerSearchInput" placeholder="Quick search employee..." class="form-control" style="width:220px;padding:0.35rem 0.6rem;font-size:0.85rem;" oninput="searchLedger(this.value)">
+      <input type="text" id="ledgerSearchInput" placeholder="Quick search employee…" class="form-control py-xs px-sm t-cap w-220" data-oninput="searchLedger" data-args='["$value"]'>
     </div>
   </div>
 
@@ -89,12 +89,12 @@
         <tr>
           <th>Employee</th>
           <th>Department</th>
-          <th class="num">Monthly Gross</th>
-          <th>Holding Plan</th>
-          <th style="min-width:140px;">Progress</th>
-          <th class="num" style="color:var(--primary);">Currently Held</th>
-          <th class="num" style="color:#d97706;">Upcoming Held</th>
-          <th class="num">Target Total</th>
+          <th class="num">Monthly gross</th>
+          <th>Holding plan</th>
+          <th class="minw-sm">Progress</th>
+          <th class="num c-primary">Currently held</th>
+          <th class="num c-warn">Upcoming held</th>
+          <th class="num">Target total</th>
           <th>Status</th>
           <th class="actions-cell"></th>
         </tr>
@@ -105,46 +105,46 @@
             data-search="{{ r.name | lower }} {{ r.code | lower }} {{ r.department | lower }}"
             data-category="{% if r.is_exiting %}exiting{% elif r.is_settled %}settled{% elif r.months_completed >= r.retention_months %}matured{% else %}active{% endif %}">
           <td data-label="Employee">
-            <a href="/employees/{{ r.employee_id }}" style="font-weight:600;color:var(--ink);text-decoration:none;">
+            <a class="w-600 ink no-underline" href="/employees/{{ r.employee_id }}">
               {{ r.name }}
             </a>
-            <span class="mono muted small" style="display:block;font-size:0.75rem;">{{ r.code }}</span>
+            <span class="mono muted small d-block t-cap">{{ r.code }}</span>
           </td>
           <td data-label="Department">{{ r.department }}</td>
-          <td data-label="Monthly Gross" class="num font-bold">{{ r.monthly_gross | money2 }}</td>
-          <td data-label="Holding Plan">
-            <span style="font-weight:600;">{{ r.retention_percent | round(0) | int }}%</span>
+          <td data-label="Monthly gross" class="num font-bold">{{ r.monthly_gross | money2 }}</td>
+          <td data-label="Holding plan">
+            <span class="w-600">{{ r.retention_percent | round(0) | int }}%</span>
             <span class="muted small">for {{ r.retention_months }} mo</span>
-            <span class="sub muted" style="display:block;font-size:0.75rem;">{{ r.monthly_deduct | money }}/month</span>
+            <span class="sub muted d-block t-cap">{{ r.monthly_deduct | money }}/month</span>
           </td>
           <td data-label="Progress">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;margin-bottom:2px;">
+            <div class="d-flex justify-between items-center t-cap mb-2xs">
               <span><strong>{{ r.months_completed }}</strong> of {{ r.retention_months }} mo</span>
               <span class="muted">{{ r.progress_percent }}%</span>
             </div>
-            <div style="background:var(--subtle);border-radius:4px;height:6px;width:100%;overflow:hidden;border:1px solid var(--border);">
-              <div style="background:{% if r.progress_percent >= 100 %}var(--success, #16a34a){% else %}var(--primary){% endif %};height:100%;width:{{ r.progress_percent }}%;"></div>
+            <div class="progress-track">
+              <div class="progress-fill{{ ' is-full' if r.progress_percent >= 100 }}" style="width: {{ r.progress_percent }}%"></div>
             </div>
           </td>
-          <td data-label="Currently Held" class="num" style="font-weight:700;color:var(--primary);">
+          <td data-label="Currently held" class="num w-700 c-primary">
             {{ r.held_so_far | money2 }}
           </td>
-          <td data-label="Upcoming Held" class="num" style="font-weight:700;color:#d97706;">
+          <td data-label="Upcoming held" class="num w-700 c-warn">
             {% if r.upcoming_held > 0 %}
               {{ r.upcoming_held | money2 }}
             {% else %}
-              <span class="muted" style="font-weight:normal;">₹0.00</span>
+              <span class="muted w-400">₹0.00</span>
             {% endif %}
           </td>
-          <td data-label="Target Total" class="num font-bold">
+          <td data-label="Target total" class="num font-bold">
             {{ r.target_total | money2 }}
           </td>
           <td data-label="Status">
-            <span class="chip {{ r.status_chip }}" style="font-size:0.75rem;">
+            <span class="chip {{ r.status_chip }} t-cap">
               {{ r.status_label }}
             </span>
             {% if r.last_working_day %}
-              <span class="sub muted" style="display:block;font-size:0.72rem;">LWD: {{ r.last_working_day }}</span>
+              <span class="sub muted d-block t-cap">LWD: {{ r.last_working_day }}</span>
             {% endif %}
           </td>
           <td class="actions-cell">
@@ -153,7 +153,7 @@
         </tr>
       {% else %}
         <tr>
-          <td colspan="10" class="empty-state" style="padding:2rem;">
+          <td colspan="10" class="empty-state p-3xl">
             No employees enrolled in Salary Retention Funds yet. When you onboard new employees with retention enabled, they will appear here automatically.
           </td>
         </tr>
@@ -171,11 +171,9 @@
     currentCategory = cat;
     document.querySelectorAll('.active-filter-btn').forEach(function(b) {
       b.classList.remove('active-filter-btn');
-      b.style.fontWeight = 'normal';
     });
     if (btn) {
       btn.classList.add('active-filter-btn');
-      btn.style.fontWeight = 'bold';
     }
     applyLedgerFilters();
   }

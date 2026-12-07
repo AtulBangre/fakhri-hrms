@@ -382,6 +382,9 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "0 disables the rule; otherwise every N late marks deduct half a day."),
     ("missing_punch_policy", "absent", "Missing punch policy (incomplete punch-in or punch-out)", "select:absent|half_day_lop|none",
      "absent = a past day with only punch-in or only punch-out is treated as Absent (1.0 LOP) until regularized by HR · half_day_lop = treated as Half Day (0.5 LOP) · none = keep marked present."),
+    ("checkout_only_window_minutes", "120", "Late first scan counts as check-out (minutes before shift end)", "number",
+     "A first scan this close to shift end, or after it, is recorded as check-out with no check-in, and HR adds "
+     "the check-in through a correction. 0 = every first scan is a check-in."),
     ("on_leave_punch_policy", "auto_reverse", "Punch-in on approved leave day", "select:auto_reverse|block",
      "auto_reverse = mark Present and automatically return the leave day to the employee's balance · block = refuse the scan until HR cancels the leave."),
     ("currency_symbol", "₹", "Currency symbol", "text", "Used on payroll screens and payslips."),

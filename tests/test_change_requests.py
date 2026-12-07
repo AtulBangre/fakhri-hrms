@@ -10,6 +10,7 @@ from app.db import Storage
 from app.services import attendance as attendance_service
 from app.services import orgtime, records
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 PDF = b"%PDF-1.4 test document\n%%EOF\n"
 
@@ -33,7 +34,7 @@ def test_a1_no_per_row_fix_but_one_request_button(ess_client: TestClient, storag
         "_csrf": token, "work_date": day.isoformat(), "requested_status": "present",
         "check_in": "09:40", "check_out": "18:30", "reason": "Scanner did not detect me",
     }, follow_redirects=False)
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
     assert "correction pending" in ess_client.get(f"/me/attendance?period={day.isoformat()[:7]}").text
 
 
@@ -43,7 +44,11 @@ def test_a1_failed_request_reopens_the_form(ess_client: TestClient, settings):
     response = ess_client.post("/me/attendance/regularize", data={
         "_csrf": token, "work_date": future, "check_in": "09:30", "reason": "too early to ask",
     }, follow_redirects=False)
-    assert "request=1" in response.headers["location"]
+    # Re-rendered in place (ui-ux.md 7.1): the form stays open with what was typed.
+    assert response.status_code == 422
+    assert 'class="card mb-3 " id="request-correction"' in response.text
+    assert 'id="form-errors-correction"' in response.text and "too early to ask" in response.text
+    assert '<meta name="hrms-page" content="/me/attendance?period=' in response.text
 
 
 # ----------------------------------------------------------------- A2
@@ -134,8 +139,8 @@ def test_c2_c3_onboarding_with_documents_and_email_link(hr_client: TestClient, s
         "doc_aadhaar": ("bad.exe", b"MZ not a document", "application/octet-stream"),
     })
     assert response.status_code == 303
-    location = response.headers["location"]
-    assert "2+document" in location and "bad.exe" in location  # saved anyway, failure reported
+    message = flash_of(response).get("ok", "") + flash_of(response).get("err", "")
+    assert "2 document" in message and "bad.exe" in message  # saved anyway, failure reported
     employee = employees_service.get_employee_by_code(storage, "NJ001")
     assert {d["category"] for d in records.list_documents(storage, employee_id=employee["id"])} == {"pan", "resume"}
     user = auth.get_user_for_employee(storage, employee["id"])
@@ -185,10 +190,10 @@ def test_c3_login_with_email_and_change_password(client: TestClient, storage: St
     token = csrf_of(client, "/me/password")
     wrong = client.post("/me/password", data={"_csrf": token, "current": "nope", "password": "second-pass-2",
                                               "confirm": "second-pass-2"}, follow_redirects=False)
-    assert "err=" in wrong.headers["location"]
+    assert "err" in flash_of(wrong)
     done = client.post("/me/password", data={"_csrf": token, "current": "first-pass-1", "password": "second-pass-2",
                                              "confirm": "second-pass-2"}, follow_redirects=False)
-    assert "ok=" in done.headers["location"]
+    assert "ok" in flash_of(done)
     assert client.get("/me", follow_redirects=False).status_code == 200  # still signed in here
     assert auth.authenticate(storage, user["username"], "second-pass-2")
 
@@ -246,7 +251,7 @@ def test_f3_overwriting_a_leave_day_needs_confirmation(hr_client: TestClient, st
     form = {"_csrf": token, "employee_id": staff[0]["id"], "work_date": day.isoformat(), "status": "present",
             "check_in": "09:30", "check_out": "18:30"}
     refused = hr_client.post("/attendance/mark", data=form, follow_redirects=False)
-    assert "err=" in refused.headers["location"]
+    assert "err" in flash_of(refused)
     assert attendance_service.get_row(storage, staff[0]["id"], day)["status"] == "leave"
     hr_client.post("/attendance/mark", data={**form, "release_leave": "1"})
     assert attendance_service.get_row(storage, staff[0]["id"], day)["status"] == "present"

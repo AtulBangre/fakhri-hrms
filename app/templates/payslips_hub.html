@@ -4,30 +4,30 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>All Payslips</h1>
+    <h1>All payslips</h1>
     <div class="sub">Central archive of all generated payslips, templates, numbering sequence &amp; verification</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/verify-payslip">{{ icon('shield') }} Verify Payslip</a>
-    <a class="btn btn-primary" href="/payroll">{{ icon('wallet') }} Payroll Runs</a>
+    <a class="btn" href="/verify-payslip">{{ icon('shield') }} Verify payslip</a>
+    <a class="btn btn-primary" href="/payroll">{{ icon('wallet') }} Payroll runs</a>
   </div>
 </div>
 
 {% if ok %}<div class="alert alert-ok">{{ ok }}</div>{% endif %}
 {% if err %}<div class="alert alert-err">{{ err }}</div>{% endif %}
 
-<div class="ios-segmented-control" style="margin-bottom:1rem;display:inline-flex;flex-wrap:wrap">
+<div class="ios-segmented-control mb-lg d-iflex wrap">
   <a class="seg-btn{% if tab == 'list' %} active{% endif %}" href="/payslips?tab=list">
-    All Payslips <span class="chip">{{ hub.total }}</span>
+    All payslips <span class="chip">{{ hub.total }}</span>
   </a>
   <a class="seg-btn{% if tab == 'settings' %} active{% endif %}" href="/payslips?tab=settings">
-    Payslip Settings &amp; Templates <span class="chip">{{ templates | length }}</span>
+    Payslip settings &amp; templates <span class="chip">{{ templates | length }}</span>
   </a>
 </div>
 
 {% if tab == 'list' %}
-<div class="card" style="margin-bottom:1rem">
-  <form method="get" action="/payslips" class="filter-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.75rem;align-items:end">
+<div class="card mb-lg">
+  <form method="get" action="/payslips" class="filter-row d-grid gap-md items-end grid-fit-xs">
     <input type="hidden" name="tab" value="list">
     <label>
       <span class="lbl">Search</span>
@@ -58,7 +58,7 @@
         <option value="draft"{% if filters.status == 'draft' %} selected{% endif %}>Draft</option>
         <option value="finalized"{% if filters.status == 'finalized' %} selected{% endif %}>Finalized</option>
         <option value="paid"{% if filters.status == 'paid' %} selected{% endif %}>Paid</option>
-        <option value="on_hold"{% if filters.status == 'on_hold' %} selected{% endif %}>On Hold</option>
+        <option value="on_hold"{% if filters.status == 'on_hold' %} selected{% endif %}>On hold</option>
       </select>
     </label>
     <label>
@@ -74,18 +74,18 @@
       <span class="lbl">Sort by</span>
       <select name="sort">
         <option value="period"{% if filters.sort == 'period' %} selected{% endif %}>Period</option>
-        <option value="payslip_number"{% if filters.sort == 'payslip_number' %} selected{% endif %}>Payslip No.</option>
+        <option value="payslip_number"{% if filters.sort == 'payslip_number' %} selected{% endif %}>Payslip no.</option>
         <option value="employee"{% if filters.sort == 'employee' %} selected{% endif %}>Employee</option>
-        <option value="net_pay"{% if filters.sort == 'net_pay' %} selected{% endif %}>Net Pay</option>
+        <option value="net_pay"{% if filters.sort == 'net_pay' %} selected{% endif %}>Net pay</option>
         <option value="status"{% if filters.sort == 'status' %} selected{% endif %}>Status</option>
-        <option value="generated"{% if filters.sort == 'generated' %} selected{% endif %}>Generated Date</option>
+        <option value="generated"{% if filters.sort == 'generated' %} selected{% endif %}>Generated date</option>
       </select>
     </label>
     <label>
       <span class="lbl">Order</span>
       <select name="dir">
-        <option value="desc"{% if filters.dir == 'desc' %} selected{% endif %}>Newest / High → Low</option>
-        <option value="asc"{% if filters.dir == 'asc' %} selected{% endif %}>Oldest / Low → High</option>
+        <option value="desc"{% if filters.dir == 'desc' %} selected{% endif %}>Newest first, highest first</option>
+        <option value="asc"{% if filters.dir == 'asc' %} selected{% endif %}>Oldest first, lowest first</option>
       </select>
     </label>
     <label>
@@ -96,7 +96,7 @@
         {% endfor %}
       </select>
     </label>
-    <div style="display:flex;gap:.5rem">
+    <div class="d-flex gap-sm">
       <button type="submit" class="btn btn-primary">Apply</button>
       <a href="/payslips?tab=list" class="btn">Reset</a>
     </div>
@@ -109,13 +109,13 @@
     <table class="data stack">
       <thead>
         <tr>
-          <th>Payslip No.</th>
+          <th>Payslip no.</th>
           <th>Employee</th>
           <th>Period</th>
           <th>Template</th>
           <th class="num">Gross</th>
           <th class="num">Deductions</th>
-          <th class="num">Net Pay</th>
+          <th class="num">Net pay</th>
           <th>Status</th>
           <th>Actions</th>
         </tr>
@@ -123,21 +123,21 @@
       <tbody>
         {% for row in hub['items'] %}
         <tr>
-          <td data-label="Payslip No.">
+          <td data-label="Payslip no.">
             <strong>{{ row.payslip_number or row.id }}</strong>
-            <div class="muted" style="font-size:.78rem">{{ (row.finalized_at or row.updated_at or row.created_at or '')[:10] }}</div>
+            <div class="muted t-cap">{{ (row.finalized_at or row.updated_at or row.created_at or '')[:10] }}</div>
           </td>
           <td data-label="Employee">
             <a href="/employees/{{ row.employee_id }}"><strong>{{ row.emp_name }}</strong></a>
-            <div class="muted" style="font-size:.78rem">{{ row.emp_code }} · {{ row.department or '—' }}</div>
+            <div class="muted t-cap">{{ row.emp_code }} · {{ row.department or '—' }}</div>
           </td>
           <td data-label="Period">{{ row.period }}</td>
           <td data-label="Template"><span class="chip">{{ row.template_name or 'Standard Corporate' }}</span></td>
           <td data-label="Gross" class="num">{{ row.earned_gross | money }}</td>
           <td data-label="Deductions" class="num">{{ row.total_deductions | money }}</td>
-          <td data-label="Net Pay" class="num"><strong>{{ row.net_pay | money }}</strong></td>
+          <td data-label="Net pay" class="num"><strong>{{ row.net_pay | money }}</strong></td>
           <td data-label="Status"><span class="chip {{ 'ok' if row.status in ('finalized','paid') else ('bad' if row.status == 'on_hold' else 'warn') }}">{{ row.status | status_label }}</span></td>
-          <td data-label="Actions" style="white-space:nowrap">
+          <td class="nowrap" data-label="Actions">
             <a class="btn btn-sm" href="/payroll/slip/{{ row.id }}">View</a>
             <a class="btn btn-sm btn-primary" href="/payroll/slip/{{ row.id }}.pdf" download>PDF</a>
             <a class="btn btn-sm" href="/verify-payslip?number={{ row.payslip_number or row.id }}" title="Verify">Verify</a>
@@ -148,22 +148,22 @@
     </table>
   </div>
 
-  <div class="pagination-bar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.75rem;margin-top:1rem">
-    <div class="muted" style="font-size:.85rem">
+  <div class="pagination-bar d-flex justify-between items-center wrap gap-md mt-lg">
+    <div class="muted t-cap">
       Showing page {{ hub.page }} of {{ hub.pages }} ({{ hub.total }} payslips)
     </div>
-    <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+    <div class="d-flex gap-sm wrap">
       {% set base_qs = "tab=list&q=" ~ (filters.q | urlencode) ~ "&period=" ~ (filters.period | urlencode) ~ "&department=" ~ (filters.department | urlencode) ~ "&status=" ~ (filters.status | urlencode) ~ "&template_id=" ~ (filters.template_id | urlencode) ~ "&sort=" ~ filters.sort ~ "&dir=" ~ filters.dir ~ "&per_page=" ~ filters.per_page %}
       {% if hub.page > 1 %}
-        <a class="btn btn-sm" href="/payslips?{{ base_qs }}&page={{ hub.page - 1 }}">← Prev</a>
+        <a class="btn btn-sm" href="/payslips?{{ base_qs }}&page={{ hub.page - 1 }}">{{ icon('chevron-left') }} Prev</a>
       {% endif %}
       {% if hub.page < hub.pages %}
-        <a class="btn btn-sm" href="/payslips?{{ base_qs }}&page={{ hub.page + 1 }}">Next →</a>
+        <a class="btn btn-sm" href="/payslips?{{ base_qs }}&page={{ hub.page + 1 }}">Next {{ icon('chevron-right') }}</a>
       {% endif %}
     </div>
   </div>
   {% else %}
-    <div class="empty-state" style="padding:2rem;text-align:center">
+    <div class="empty-state p-3xl center">
       <p class="muted">No payslips match the current filters.</p>
     </div>
   {% endif %}
@@ -172,37 +172,37 @@
 {% else %}
 <div class="payslip-settings-grid">
   <div>
-    <div class="card" style="margin-bottom:1rem">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.35rem">
-        <h2 style="margin:0">Payslip Templates</h2>
+    <div class="card mb-lg">
+      <div class="d-flex justify-between items-center gap-sm mb-xs">
+        <h2 class="m-0">Payslip templates</h2>
       </div>
-      <p class="muted" style="font-size:.84rem;margin:0 0 .75rem">New payroll runs automatically use the <strong>Default</strong> template.</p>
-      <div style="display:flex;flex-direction:column;gap:.55rem">
+      <p class="muted t-cap mt-0 mr-0 mb-md ml-0">New payroll runs automatically use the <strong>Default</strong> template.</p>
+      <div class="d-flex col gap-sm">
         {% for t in templates %}
           <div class="tpl-card-item {{ 'is-selected' if selected_tpl and selected_tpl.id == t.id }}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
-              <a href="/payslips?tab=settings&edit_template={{ t.id }}" style="font-weight:700;text-decoration:none;color:inherit;display:flex;align-items:center;gap:.45rem">
-                <span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:{{ t.brand_color }};flex-shrink:0"></span>
+            <div class="d-flex justify-between items-center gap-sm">
+              <a class="w-700 no-underline c-inherit d-flex items-center gap-sm" href="/payslips?tab=settings&edit_template={{ t.id }}">
+                <span class="d-iblock r-full shrink-0 w-dot h-dot" style="background:{{ t.brand_color }}"></span>
                 <span>{{ t.name }}</span>
               </a>
               {% if t.is_default %}
                 <span class="chip ok">Default</span>
               {% endif %}
             </div>
-            <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.6rem">
+            <div class="d-flex gap-sm wrap mt-sm">
               <a class="btn btn-sm {{ 'btn-primary' if selected_tpl and selected_tpl.id == t.id else '' }}" href="/payslips?tab=settings&edit_template={{ t.id }}">{{ 'Editing' if selected_tpl and selected_tpl.id == t.id else 'Edit' }}</a>
               {% if not t.is_default %}
-                <form method="post" action="/payslips/templates/{{ t.id }}/default" style="display:inline">
+                <form class="d-inline" method="post" action="/payslips/templates/{{ t.id }}/default">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button type="submit" class="btn btn-sm btn-primary">Set Default</button>
+                  <button type="submit" class="btn btn-sm btn-primary">Set default</button>
                 </form>
               {% endif %}
-              <form method="post" action="/payslips/templates/{{ t.id }}/duplicate" style="display:inline">
+              <form class="d-inline" method="post" action="/payslips/templates/{{ t.id }}/duplicate">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm">Duplicate</button>
               </form>
               {% if not t.is_default %}
-                <form method="post" action="/payslips/templates/{{ t.id }}/delete" style="display:inline" onsubmit="return confirm('Delete this template?');">
+                <form class="d-inline" method="post" action="/payslips/templates/{{ t.id }}/delete" data-confirm="Delete this payslip template?" data-confirm-action="Delete template">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                   <button type="submit" class="btn btn-sm btn-danger">Delete</button>
                 </form>
@@ -212,13 +212,13 @@
         {% endfor %}
       </div>
 
-      <hr style="margin:1rem 0;border:0;border-top:1px solid var(--border)">
+      <hr class="my-lg mx-0 b-0 bt">
       <details class="tpl-create-box">
-        <summary class="btn" style="width:100%;justify-content:center">+ Create New Template</summary>
-        <form method="post" action="/payslips/templates/create" style="display:flex;flex-direction:column;gap:.55rem;margin-top:.85rem">
+        <summary class="btn w-full justify-center">+ Create new template</summary>
+        <form class="d-flex col gap-sm mt-md" method="post" action="/payslips/templates/create">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <label>
-            <span class="lbl">Template Name</span>
+            <span class="lbl">Template name</span>
             <input type="text" name="name" required placeholder="e.g. Executive / Compact">
           </label>
           <label>
@@ -226,44 +226,44 @@
             <input type="text" name="subtitle" value="Salary slip (computer-generated)">
           </label>
           <label>
-            <span class="lbl">Brand Color</span>
-            <input type="color" name="brand_color" value="#991b1b" style="height:36px;padding:2px">
+            <span class="lbl">Brand colour</span>
+            <input class="p-2xs h-36" type="color" name="brand_color" value="#991b1b">
           </label>
-          <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem">
+          <label class="d-flex items-center gap-sm t-cap">
             <input type="checkbox" name="make_default" value="1"> Set as default immediately
           </label>
-          <button type="submit" class="btn btn-primary">Create Template</button>
+          <button type="submit" class="btn btn-primary">Create template</button>
         </form>
       </details>
     </div>
 
     <div class="card">
-      <h2 style="margin-top:0">Payslip Numbering &amp; Sequence</h2>
-      <p class="muted" style="font-size:.83rem">
+      <h2 class="mt-0">Payslip numbering &amp; sequence</h2>
+      <p class="muted t-cap">
         Tokens: <code>{SEQ}</code>, <code>{SEQ:4}</code> (zero-padded), <code>{YYYY}</code>, <code>{YY}</code>, <code>{MM}</code>, <code>{FY}</code>, <code>{EMP}</code>.
       </p>
-      <form method="post" action="/payslips/numbering" style="display:flex;flex-direction:column;gap:.65rem" id="numbering-form">
+      <form class="d-flex col gap-sm" method="post" action="/payslips/numbering" id="numbering-form">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <label>
-          <span class="lbl">Number Format</span>
+          <span class="lbl">Number format</span>
           <input type="text" name="payslip_number_format" id="num-fmt-input" value="{{ numbering.format }}" required placeholder="e.g. FIS-{YYYY}-{SEQ:4}">
         </label>
         <label>
-          <span class="lbl">Next Sequence Number</span>
+          <span class="lbl">Next sequence number</span>
           <input type="number" min="1" name="payslip_number_next_seq" id="num-seq-input" value="{{ numbering.next_seq }}" required>
         </label>
-        <div class="muted" style="font-size:.83rem">Next preview: <strong id="num-sample-preview">{{ sample_number }}</strong></div>
-        <button type="submit" class="btn btn-primary">Save Numbering</button>
+        <div class="muted t-cap">Next preview: <strong id="num-sample-preview">{{ sample_number }}</strong></div>
+        <button type="submit" class="btn btn-primary">Save numbering</button>
       </form>
     </div>
   </div>
 
   <div>
     {% if selected_tpl %}
-    <div class="card" style="margin-bottom:1rem">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.85rem">
+    <div class="card mb-lg">
+      <div class="d-flex justify-between items-center wrap gap-sm mb-md">
         <div>
-          <h2 style="margin:0">Editing: {{ selected_tpl.name }}</h2>
+          <h2 class="m-0">Editing: {{ selected_tpl.name }}</h2>
           <div class="small muted">Changes update the live preview below automatically. Click Save to apply.</div>
         </div>
         {% if selected_tpl.is_default %}
@@ -272,9 +272,9 @@
       </div>
       <form id="tpl-editor-form" method="post" action="/payslips/templates/{{ selected_tpl.id }}/update" enctype="multipart/form-data">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem">
+        <div class="d-grid gap-md grid-fit-sm">
           <label>
-            <span class="lbl">Template Name</span>
+            <span class="lbl">Template name</span>
             <input type="text" name="name" value="{{ selected_tpl.name }}" required>
           </label>
           <label>
@@ -282,24 +282,24 @@
             <input type="text" name="subtitle" value="{{ selected_tpl.subtitle }}">
           </label>
           <label>
-            <span class="lbl">Brand Color</span>
-            <input type="color" name="brand_color" value="{{ selected_tpl.brand_color }}" style="height:38px;padding:2px;width:100%">
+            <span class="lbl">Brand colour</span>
+            <input class="p-2xs w-full h-36" type="color" name="brand_color" value="{{ selected_tpl.brand_color }}">
           </label>
         </div>
 
-        <div style="margin-top:.85rem">
-          <span class="lbl" style="display:block;margin-bottom:.35rem">Company Logo (PNG / JPG / WEBP · updates live in preview)</span>
+        <div class="mt-md">
+          <span class="lbl d-block mb-xs">Company logo (PNG / JPG / WEBP · updates live in preview)</span>
           <div class="tpl-logo-box">
             {% if selected_tpl.logo_filename %}
               <img id="tpl-logo-thumb" class="tpl-logo-thumb" src="/payslips/logo/{{ selected_tpl.logo_filename }}" data-saved-src="/payslips/logo/{{ selected_tpl.logo_filename }}" alt="Logo">
-              <span id="tpl-logo-placeholder" class="tpl-logo-placeholder" style="display:none">LOGO</span>
+              <span id="tpl-logo-placeholder" class="tpl-logo-placeholder" style="display: none">LOGO</span>
             {% else %}
-              <img id="tpl-logo-thumb" class="tpl-logo-thumb" src="" data-saved-src="" alt="Logo" style="display:none">
+              <img id="tpl-logo-thumb" class="tpl-logo-thumb" src="" data-saved-src="" alt="Logo" style="display: none">
               <span id="tpl-logo-placeholder" class="tpl-logo-placeholder">LOGO</span>
             {% endif %}
-            <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;flex:1;min-width:180px">
-              <input id="tpl-logo-input" type="file" name="logo" accept=".png,.jpg,.jpeg,.webp" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">
-              <label for="tpl-logo-input" class="btn btn-sm">Choose Logo</label>
+            <div class="d-flex items-center gap-sm wrap flex-1 minw-md">
+              <input class="no-pointer offscreen" id="tpl-logo-input" type="file" name="logo" accept=".png,.jpg,.jpeg,.webp">
+              <label for="tpl-logo-input" class="btn btn-sm">Choose logo</label>
               <span id="tpl-logo-name" class="small muted">{{ selected_tpl.logo_filename or 'No logo uploaded' }}</span>
             </div>
             <label id="tpl-clear-logo-wrap" style="display:{{ 'flex' if selected_tpl.logo_filename else 'none' }};align-items:center;gap:.35rem;font-size:.83rem;color:var(--danger);cursor:pointer">
@@ -308,13 +308,13 @@
           </div>
         </div>
 
-        <label style="display:block;margin-top:.85rem">
-          <span class="lbl">Footer Note (leave blank for standard note)</span>
-          <input type="text" name="footer_note" value="{{ selected_tpl.footer_note or '' }}" placeholder="Computer-generated payslip...">
+        <label class="d-block mt-md">
+          <span class="lbl">Footer note (leave blank for standard note)</span>
+          <input type="text" name="footer_note" value="{{ selected_tpl.footer_note or '' }}" placeholder="Computer-generated payslip…">
         </label>
 
-        <h3 style="margin:1rem 0 .5rem;font-size:.95rem">Visibility &amp; Section Toggles</h3>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.5rem">
+        <h3 class="mt-lg mr-0 mb-sm ml-0 t-body">Visibility &amp; section toggles</h3>
+        <div class="d-grid gap-sm grid-fit-md">
           {% set toggles = [
             ('show_logo', 'Show company logo'),
             ('show_org_name', 'Show company name'),
@@ -337,20 +337,20 @@
           {% endfor %}
         </div>
 
-        <div style="display:flex;gap:.6rem;margin-top:1.1rem;flex-wrap:wrap;align-items:center">
-          <button type="submit" class="btn btn-primary">Save Template Settings</button>
-          <a class="btn" href="/payslips?tab=settings&edit_template={{ selected_tpl.id }}">Reset Changes</a>
+        <div class="d-flex gap-sm mt-lg wrap items-center">
+          <button type="submit" class="btn btn-primary">Save template settings</button>
+          <a class="btn" href="/payslips?tab=settings&edit_template={{ selected_tpl.id }}">Reset changes</a>
         </div>
       </form>
     </div>
 
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.75rem">
-        <h3 style="margin:0">Live Template Preview</h3>
-        <div style="display:flex;gap:.45rem;flex-wrap:wrap">
-          <button type="button" class="btn btn-sm" id="refresh-preview-btn">Refresh Preview</button>
-          <a class="btn btn-sm" id="open-preview-html-btn" target="_blank" href="/payslips/preview?template_id={{ selected_tpl.id }}">Full View</a>
-          <a class="btn btn-sm btn-primary" id="open-preview-pdf-btn" target="_blank" href="/payslips/preview.pdf?template_id={{ selected_tpl.id }}">Download Sample PDF</a>
+      <div class="d-flex justify-between items-center wrap gap-sm mb-md">
+        <h3 class="m-0">Live template preview</h3>
+        <div class="d-flex gap-sm wrap">
+          <button type="button" class="btn btn-sm" id="refresh-preview-btn">Refresh preview</button>
+          <a class="btn btn-sm" id="open-preview-html-btn" target="_blank" href="/payslips/preview?template_id={{ selected_tpl.id }}">Full view</a>
+          <a class="btn btn-sm btn-primary" id="open-preview-pdf-btn" target="_blank" href="/payslips/preview.pdf?template_id={{ selected_tpl.id }}">Download sample PDF</a>
         </div>
       </div>
       <iframe id="tpl-preview-frame"

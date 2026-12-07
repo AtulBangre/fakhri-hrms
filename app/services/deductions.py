@@ -314,7 +314,7 @@ def sync_attendance_fines(storage: Storage, period: str, *, actor: str | None = 
                 (r["employee_id"], r["work_date"]),
             )
             if not existing:
-                reason = f"Late arrival on {r['work_date']}" + (f" ({r['note']})" if r.get("note") else "")
+                reason = f"Late arrival on {orgtime.human_date(r['work_date'])}" + (f" ({r['note']})" if r.get("note") else "")
                 storage.execute_tx(
                     """
                     INSERT INTO monthly_deductions (employee_id, period, work_date, category, amount, reason, status, created_by, created_at, updated_at)

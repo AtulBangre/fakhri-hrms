@@ -65,7 +65,7 @@ def test_recognition_api_and_dashboard_integration(hr_client, storage, settings,
     assert dash_res.status_code == 200
     assert "recognitionCard" in dash_res.text
     assert "recogPeriodSelect" in dash_res.text
-    assert "scorecardModalOverlay" in dash_res.text
+    assert "scorecard-dialog" in dash_res.text  # Phase 3: a <dialog>, not an overlay div
 
 
 def test_employee_portal_recognition_view(ess_client, storage, settings, ess_credentials):

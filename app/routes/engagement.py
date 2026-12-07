@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Form, Request
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
-from ..deps import get_settings_dep, get_storage, redirect, render
+from ..deps import get_settings_dep, get_storage, redirect, render, return_target
 from ..services import announcements as announcement_service
 from ..services import employees as employees_service
 from ..services import orgtime
@@ -110,7 +110,8 @@ def toggle_announcement(
 ):
     verify_form_csrf(user, csrf)
     row = announcement_service.toggle(storage, announcement_id, actor=user.username)
-    return redirect("/announcements", ok="Shown on dashboards." if row["active"] else "Hidden from dashboards.")
+    return redirect("/announcements", ok="Shown on dashboards." if row["active"] else "Hidden from dashboards.",
+                    undo=f"/announcements/{announcement_id}/toggle")
 
 
 @router.post("/announcements/{announcement_id}/delete")
@@ -190,7 +191,7 @@ def send_test(
     return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
-    back = "/settings" if return_to == "/settings" else "/notifications"
+    back = return_target(return_to, "/notifications")
     body = (
         f"<p>This is a test message from {settings.org_name} HRMS, sent at "
         f"{orgtime.local_now(settings).strftime('%H:%M on %d %b %Y')}.</p>"

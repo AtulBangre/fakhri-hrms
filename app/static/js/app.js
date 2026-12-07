@@ -12,6 +12,21 @@
   function $$(selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); }
 
   /* ---------------------------------------------------------------- printing */
+  // <details class="menu">: one open at a time; a click outside or Escape closes it.
+  document.addEventListener("click", function (event) {
+    document.querySelectorAll("details.menu[open]").forEach(function (menu) {
+      if (!menu.contains(event.target) || event.target.closest(".menu-list a, .menu-list button")) menu.open = false;
+    });
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    document.querySelectorAll("details.menu[open]").forEach(function (menu) {
+      menu.open = false;
+      var summary = menu.querySelector("summary");
+      if (summary) summary.focus();
+    });
+  });
+
   // <button data-print> prints the page (payslips, statements, Form 16). Waits for the
   // document font so the printout uses the same typeface as the downloaded PDF.
   document.addEventListener("click", function (event) {
@@ -70,11 +85,14 @@
   /* ------------------------------------------------------------ flash/errors */
   function initAlerts() {
     $$(".alert-ok").forEach(function (node) {
+      // A message with an Undo button stays longer, and while the button has focus.
+      var undo = node.classList.contains("has-undo");
       window.setTimeout(function () {
+        if (undo && node.contains(document.activeElement)) return;
         node.style.transition = "opacity .4s ease";
         node.style.opacity = "0";
         window.setTimeout(function () { node.remove(); }, 450);
-      }, 7000);
+      }, undo ? 15000 : 7000);
     });
   }
 
@@ -148,15 +166,268 @@
     }, true);
   }
 
+  /* Styled confirm instead of window.confirm(): the title names the action and the
+     button repeats the verb ("Delete document"), so nobody has to read "OK" twice.
+     askConfirm({title, body, action, cancel, danger}, function () { ... })          */
+  var confirmCount = 0;
+  function askConfirm(options, done, onCancel) {
+    options = options || {};
+    if (typeof HTMLDialogElement === "undefined") {  // very old browsers
+      if (window.confirm([options.title, options.body].filter(Boolean).join("\n\n"))) done();
+      else if (onCancel) onCancel();
+      return;
+    }
+    confirmCount += 1;
+    var titleId = "confirm-title-" + confirmCount;
+    var bodyId = "confirm-body-" + confirmCount;
+    var dialog = document.createElement("dialog");
+    dialog.className = "modal-dialog confirm-dialog";
+    dialog.setAttribute("aria-labelledby", titleId);
+    dialog.innerHTML =
+      '<form method="dialog">' +
+        '<div class="modal-head"><h3></h3></div>' +
+        '<div class="modal-body"><p class="confirm-body"></p></div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn" data-cancel></button>' +
+          '<button type="submit" class="btn" data-ok></button>' +
+        '</div>' +
+      '</form>';
+    var title = $("h3", dialog);
+    title.id = titleId;
+    title.textContent = options.title || "Are you sure?";
+    var body = $(".confirm-body", dialog);
+    if (options.body) {
+      body.id = bodyId;
+      body.textContent = options.body;
+      dialog.setAttribute("aria-describedby", bodyId);
+    } else {
+      $(".modal-body", dialog).remove();
+    }
+    var cancel = $("[data-cancel]", dialog);
+    cancel.textContent = options.cancel || "Cancel";
+    var ok = $("[data-ok]", dialog);
+    ok.textContent = options.action || "Continue";
+    ok.classList.add(options.danger ? "btn-danger" : "btn-primary");
+    var answered = false;
+    cancel.addEventListener("click", function () { dialog.close(); });
+    $("form", dialog).addEventListener("submit", function () { answered = true; });
+    dialog.addEventListener("close", function () {
+      dialog.remove();
+      if (answered) done();
+      else if (onCancel) onCancel();
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    // A destructive choice is never the default: Enter on a stray keypress cancels.
+    (options.danger ? cancel : ok).focus();
+  }
+  window.askConfirm = askConfirm;
+
+  var DANGER_WORDS = /\b(delete|remove|reject|disable|revoke|withdraw|unlink|cancel|sign out|write off|close|reset|clear|discard|lock|deactivate|run housekeeping)\b/i;
+
+  function buttonLabel(button) {
+    if (!button) return "";
+    var text = (button.getAttribute("aria-label") || button.textContent || button.value || "").replace(/\s+/g, " ").trim();
+    if (!/[A-Za-z]{2}/.test(text)) text = (button.getAttribute("title") || "").trim();  // icon-only buttons
+    return /[A-Za-z]{2}/.test(text) ? text : "";
+  }
+
+  /* <form data-confirm="Delete this document?"
+           data-confirm-body="The file is removed for good."   (optional)
+           data-confirm-action="Delete document">              (optional, else the button's words) */
   function initConfirm() {
     document.addEventListener("submit", function (event) {
       var form = event.target;
-      if (!form || !form.dataset || !form.dataset.confirm) return;
-      if (!window.confirm(form.dataset.confirm)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
+      if (!form || !form.dataset || !form.dataset.confirm || form.dataset.confirmed) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      var submitter = event.submitter && event.submitter.form === form ? event.submitter : null;
+      // "Run housekeeping now? This will remove …" becomes a title and a sentence.
+      var text = form.dataset.confirm;
+      var split = text.match(/^(.+?\?)\s+(.+)$/);
+      var title = form.dataset.confirmTitle || (split ? split[1] : text);
+      var body = form.dataset.confirmBody || (form.dataset.confirmTitle ? text : (split ? split[2] : ""));
+      var action = form.dataset.confirmAction || buttonLabel(submitter || $("button[type=submit], button:not([type])", form)) || "Continue";
+      var danger = form.hasAttribute("data-confirm-danger") ||
+        !!(submitter && submitter.classList.contains("btn-danger")) || DANGER_WORDS.test(action + " " + title);
+      askConfirm({ title: title, body: body, action: action, danger: danger }, function () {
+        form.dataset.confirmed = "1";
+        if (typeof form.requestSubmit === "function") form.requestSubmit(submitter || undefined); else form.submit();
+        window.setTimeout(function () { delete form.dataset.confirmed; }, 0);
+      });
     }, true);
+  }
+
+  /* ------------------------------------------------ refused forms (ui-ux.md 7.1)
+     The server re-renders the page with a .form-errors summary at the top of the
+     refused form. Here: put each message next to its field, refill what the template
+     did not, open the dialog or panel the form sits in, and move focus to the summary. */
+  function fieldNamed(form, name) {
+    var el = form.elements[name];
+    if (el && !el.tagName && el.length) el = el[0];  // radio group
+    return el || null;
+  }
+
+  function refill(form, values) {
+    var used = {};  // several text boxes may share a name: fill them in order
+    $$("input, select, textarea", form).forEach(function (el) {
+      if (!el.name || el.type === "hidden" || el.type === "file" || el.type === "password" ||
+          el.type === "submit" || el.type === "button") return;
+      var list = values[el.name];
+      if (el.type === "checkbox" || el.type === "radio") {
+        // a box left unticked is simply absent from the submission
+        el.checked = !!list && list.indexOf(el.value) !== -1;
+        return;
+      }
+      if (!list) return;
+      if (el.tagName === "SELECT" && el.multiple) {
+        $$("option", el).forEach(function (option) { option.selected = list.indexOf(option.value) !== -1; });
+        return;
+      }
+      var index = used[el.name] || 0;
+      if (index < list.length) el.value = list[index];
+      used[el.name] = index + 1;
+    });
+  }
+
+  function reveal(el) {
+    for (var node = el; node && node !== document.body; node = node.parentElement) {
+      if (node.tagName === "DIALOG" && !node.open && typeof node.showModal === "function") node.showModal();
+      if (node.tagName === "DETAILS") node.open = true;
+      if (node.classList && node.classList.contains("hidden")) node.classList.remove("hidden");
+    }
+  }
+
+  function markErrors(form, errors) {
+    Object.keys(errors).forEach(function (name) {
+      var el = fieldNamed(form, name);
+      if (!el) return;
+      var id = "error-" + name.replace(/[^\w-]/g, "_");
+      var note = document.getElementById(id) || document.createElement("p");
+      note.id = id;
+      note.className = "field-error";
+      note.textContent = errors[name];
+      var host = el.closest(".field") || el.parentNode;
+      host.classList.add("has-error");
+      host.appendChild(note);
+      el.setAttribute("aria-invalid", "true");
+      var described = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+      if (described.indexOf(id) === -1) described.push(id);
+      el.setAttribute("aria-describedby", described.join(" "));
+      el.addEventListener("input", function () {
+        el.removeAttribute("aria-invalid");
+        host.classList.remove("has-error");
+        note.remove();
+      }, { once: true });
+    });
+  }
+
+  function initFormFeedback() {
+    var page = $('meta[name="hrms-page"]');
+    if (page && page.content && window.history && window.history.replaceState) {
+      // This page answered a POST. Show the page's own address, so a reload opens the
+      // page instead of asking to send the form again, and return_to points at it.
+      window.history.replaceState(null, "", page.content + window.location.hash);
+    }
+    $$(".form-errors[data-form-state]").forEach(function (box) {
+      var form = box.closest("form");
+      var state = {};
+      try { state = JSON.parse(box.getAttribute("data-form-state")) || {}; } catch (e) { state = {}; }
+      if (form) {
+        if (form.dataset.serverFilled === undefined) refill(form, state.values || {});
+        markErrors(form, state.errors || {});
+      }
+      reveal(box);
+      box.focus({ preventScroll: true });
+      box.scrollIntoView({ block: "center" });
+      $$("a[data-field]", box).forEach(function (link) {
+        link.addEventListener("click", function (event) {
+          var field = form && fieldNamed(form, link.dataset.field);
+          if (!field) return;
+          event.preventDefault();
+          reveal(field);
+          field.focus();
+        });
+      });
+    });
+  }
+
+  /* --------------------------------------------- unsaved changes (ui-ux.md 7.2)
+     <form data-guard>: leaving with changes that were not saved asks first.        */
+  function formSnapshot(form) {
+    return $$("input, select, textarea", form).map(function (el) {
+      if (!el.name || el.type === "hidden" || el.type === "file" || el.type === "password") return "";
+      if (el.type === "checkbox" || el.type === "radio") return el.name + "=" + el.checked;
+      if (el.tagName === "SELECT" && el.multiple) {
+        return el.name + "=" + $$("option", el).map(function (o) { return o.selected ? 1 : 0; }).join("");
+      }
+      return el.name + "=" + el.value;
+    }).join("\u0001");
+  }
+
+  function initUnsavedGuard() {
+    var forms = $$("form[data-guard]");
+    if (!forms.length) return;
+    var leaving = false;
+    forms.forEach(function (form) {
+      var initial = formSnapshot(form);
+      // A form shown again after an error holds work that is not saved yet.
+      var refused = !!$(".form-errors", form);
+      function check() { form.dataset.dirty = (refused || formSnapshot(form) !== initial) ? "1" : ""; }
+      if (refused) form.dataset.dirty = "1";
+      form.addEventListener("input", check);
+      form.addEventListener("change", check);
+      form.addEventListener("submit", function () { leaving = true; });
+    });
+    window.addEventListener("pageshow", function () { leaving = false; });
+    function dirty() {
+      return !leaving && forms.some(function (form) { return form.dataset.dirty === "1"; });
+    }
+    window.addEventListener("beforeunload", function (event) {
+      if (!dirty()) return;
+      event.preventDefault();
+      event.returnValue = "";
+    });
+    document.addEventListener("click", function (event) {
+      var link = event.target.closest ? event.target.closest("a[href]") : null;
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+          event.shiftKey || event.altKey || link.target === "_blank" || link.hasAttribute("download")) return;
+      var href = link.getAttribute("href") || "";
+      if (!href || href.charAt(0) === "#" || /^(javascript|mailto|tel):/i.test(href) || !dirty()) return;
+      event.preventDefault();
+      askConfirm({
+        title: "Leave without saving?",
+        body: "The changes on this page have not been saved.",
+        action: "Leave page",
+        cancel: "Keep editing",
+        danger: true,
+      }, function () {
+        leaving = true;
+        window.location.href = link.href;
+      });
+    }, true);
+  }
+
+  /* -------------------------------------------- filters apply on change (7.5)
+     Choosing a department or a date in a filter bar applies it straight away. The
+     Filter button stays only where there is free text to type (Enter also works).  */
+  function initAutoFilters() {
+    $$("form.filters, form[data-autofilter]").forEach(function (form) {
+      if ((form.getAttribute("method") || "get").toLowerCase() !== "get") return;
+      var hasText = !!$("input[type=search], input[type=text], input:not([type])", form);
+      if (!hasText) {
+        $$("button[type=submit], button:not([type])", form).forEach(function (button) {
+          button.classList.add("auto-hidden");
+        });
+      }
+      form.addEventListener("change", function (event) {
+        var el = event.target;
+        if (!el || !el.name) return;
+        if (el.tagName === "SELECT" || /^(date|month|week|checkbox|radio)$/.test(el.type)) {
+          if (typeof form.requestSubmit === "function") form.requestSubmit(); else form.submit();
+        }
+      });
+    });
   }
 
   /* A slow network must not turn one tap into two submissions. */
@@ -192,7 +463,11 @@
     banner.setAttribute("role", "status");
     banner.textContent = "You are offline. Changes cannot be saved until you reconnect.";
     document.body.appendChild(banner);
-    function update() { banner.classList.toggle("hidden", navigator.onLine !== false); }
+    function update() {
+      var online = navigator.onLine !== false;
+      banner.hidden = online;
+      banner.classList.toggle("hidden", online);
+    }
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     update();
@@ -384,7 +659,7 @@
       canvas.width = width;
       canvas.height = height;
       canvas.getContext("2d").drawImage(video, 0, 0, width, height);
-      setStatus("Processing and enrolling face… please wait");
+      setStatus("Enrolling face…");
 
       canvas.toBlob(function (blob) {
         if (!blob) {
@@ -395,6 +670,7 @@
         var data = new FormData();
         data.append("_csrf", options.csrf);
         data.append("image", blob, "enrolment.jpg");
+        data.append("return_to", window.location.pathname + window.location.search);
 
         fetch(options.endpoint, {
           method: "POST",
@@ -603,15 +879,40 @@
       'form.attendance-edit-form',
       'form[data-autosave]'
     ];
+    var DRAFT_PREFIX = 'hrms_draft_';
+    var SETTLE_MS = 10 * 60 * 1000;
+    settleSubmittedDrafts();
     var forms = $$(TARGET_FORMS.join(', '));
     if (!forms.length) return;
 
-    function getStorageKey(form) {
-      var id = form.id || form.getAttribute('action') || 'form';
-      return 'hrms_draft_' + window.location.pathname.replace(/\/$/, '') + '_' + id;
+    /* A draft is kept when its form is sent and settled on the page that answers:
+       a success message deletes it, an error keeps it to be restored (ui-ux.md 7.2). */
+    function settleSubmittedDrafts() {
+      var outcome = $('.form-errors, .alert-err') ? 'error' : ($('.alert-ok') ? 'ok' : '');
+      try {
+        for (var i = localStorage.length - 1; i >= 0; i--) {
+          var key = localStorage.key(i);
+          if (!key || key.indexOf(DRAFT_PREFIX) !== 0) continue;
+          var draft = JSON.parse(localStorage.getItem(key) || 'null');
+          if (!draft || !draft.submitted) continue;
+          var recent = Date.now() - draft.submitted < SETTLE_MS;
+          if (!recent || outcome === 'ok') {
+            localStorage.removeItem(key);
+          } else if (outcome === 'error') {
+            delete draft.submitted;
+            draft.refused = true;
+            localStorage.setItem(key, JSON.stringify(draft));
+          }
+        }
+      } catch (e) {}
     }
 
-    function saveDraft(form) {
+    function getStorageKey(form) {
+      var id = form.id || form.getAttribute('action') || 'form';
+      return DRAFT_PREFIX + window.location.pathname.replace(/\/$/, '') + '_' + id;
+    }
+
+    function saveDraft(form, submitted) {
       var key = getStorageKey(form);
       var data = {};
       var elements = form.elements;
@@ -630,8 +931,10 @@
         }
       }
       if (hasMeaningfulData) {
+        var payload = { ts: Date.now(), fields: data };
+        if (submitted) payload.submitted = Date.now();
         try {
-          localStorage.setItem(key, JSON.stringify({ ts: Date.now(), fields: data }));
+          localStorage.setItem(key, JSON.stringify(payload));
         } catch (e) {}
       } else {
         try { localStorage.removeItem(key); } catch (e) {}
@@ -664,6 +967,7 @@
       try {
         var payload = JSON.parse(raw);
         if (!payload || !payload.fields) return;
+        if (payload.submitted) return;  // sent moments ago and not refused: nothing to restore
         // Expire drafts older than 7 days
         if (Date.now() - (payload.ts || 0) > 7 * 86400 * 1000) {
           localStorage.removeItem(key);
@@ -694,7 +998,7 @@
           }
         }
         if (restoredCount > 0) {
-          showToast('Draft restored from your last visit');
+          showToast(payload.refused ? 'What you typed has been kept' : 'Draft restored from your last visit');
         }
       } catch (e) {}
     }
@@ -709,7 +1013,8 @@
       form.addEventListener('input', onInput);
       form.addEventListener('change', onInput);
       form.addEventListener('submit', function() {
-        try { localStorage.removeItem(getStorageKey(form)); } catch (e) {}
+        if (debounceTimer) clearTimeout(debounceTimer);
+        saveDraft(form, true);  // deleted once the next page confirms success
       });
     });
   }
@@ -893,7 +1198,229 @@
     });
   }
 
+  /* ------------------------------------------------------------ stay in place
+     Forms carry <input name="return_to" data-return-here> (see return_field()).
+     On submit it is set to the live address: the tab switched, the filters changed,
+     plus the row the action was on, so the server sends the person straight back.
+     <form data-row-leaves> (approve/reject in a queue): the row disappears, so the
+     anchor is the next row instead.  <form data-anchor="id"> picks one explicitly. */
+  function rowAnchor(form) {
+    if (form.dataset.anchor) return form.dataset.anchor;
+    // data-row-of: a form that lives outside its row (an expanded detail row, a drawer).
+    var row = form.dataset.rowOf ? document.getElementById(form.dataset.rowOf)
+                                 : form.closest("tr[id], [data-anchor-row][id]");
+    if (!row) {
+      var section = form.closest("[data-anchor-section][id]");
+      return section ? section.id : "";
+    }
+    if (!form.hasAttribute("data-row-leaves")) return row.id;
+    // The row is about to leave this list (approved, rejected): land on its neighbour.
+    // Expanded detail rows and hidden rows are not landing places.
+    function landable(el) {
+      return el.id && !el.classList.contains("detail-row") && !el.classList.contains("hidden") && !el.hidden;
+    }
+    var near = row.nextElementSibling;
+    while (near && !landable(near)) near = near.nextElementSibling;
+    if (!near) {
+      near = row.previousElementSibling;
+      while (near && !landable(near)) near = near.previousElementSibling;
+    }
+    if (near) return near.id;
+    var section = row.closest("[data-anchor-section][id]");
+    return section ? section.id : "";
+  }
+
+  function initReturnTo() {
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || !form.querySelectorAll) return;
+      var fields = $$("input[data-return-here]", form);
+      if (!fields.length) return;
+      var url = new URL(window.location.href);
+      url.searchParams.delete("ok");
+      url.searchParams.delete("err");
+      var anchor = rowAnchor(form);
+      var target = url.pathname + url.search + (anchor ? "#" + anchor : "");
+      fields.forEach(function (field) { field.value = target; });
+    }, true);
+  }
+
+  /* A row or panel reached by #anchor after an action: open the panel it sits in. */
+  function initTargetRow() {
+    if (!window.location.hash || window.location.hash.length < 2) return;
+    var el = null;
+    try { el = document.getElementById(decodeURIComponent(window.location.hash.slice(1))); } catch (e) { return; }
+    if (!el) return;
+    var details = el.closest("details");
+    if (details) details.open = true;
+    // A row whose actions live in a "Manage" disclosure (Settings logins) reopens it,
+    // so the next action is one click away.
+    var inner = el.querySelector("details[data-open-on-target]");
+    if (inner) inner.open = true;
+  }
+
+  /* Behaviour wired by data attributes instead of inline on*="" handlers
+     (ui-ux.md Phase 3), so the markup carries no script:
+       data-open-dialog="id" / data-close-dialog["=id"]   open or close a <dialog>
+       data-autosubmit                                    submit the form when the control changes
+       data-reload                                        reload the page
+       data-click="id"                                    click another element
+       data-toggle-hidden="id"                            a checkbox hides that element while ticked
+       data-busy-text="…"                                 a form's submit button says this while it works
+       data-onclick|data-onchange|data-oninput|data-onsubmit="fnName" [data-args='[…]'] [data-stop]
+         calls the page function window[fnName] with `this` set to the element. In data-args,
+         "$this", "$value" and "$event" stand for the element, its value and the event.
+         Returning false cancels the default action, as an inline handler did. */
+  /* --------------------------------------------------- focus (ui-ux.md 10)
+     Native <dialog>: the browser traps focus; on close, focus goes back to whatever
+     opened it. Older overlays (.modal-overlay.open, a shown .overlay-backdrop, the
+     Ask HR drawer): focus moves in when they open, Tab stays inside, and focus goes
+     back to the opener when they close. */
+  var FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  function visibleFocusables(root) {
+    return $$(FOCUSABLE, root).filter(function (el) { return el.getClientRects().length && getComputedStyle(el).visibility !== "hidden"; });
+  }
+
+  function overlayOpen(el) {
+    if (el.classList.contains("overlay-backdrop")) return getComputedStyle(el).display !== "none";
+    return el.classList.contains("open");
+  }
+
+  function initFocusManager() {
+    if (window.HTMLDialogElement && !HTMLDialogElement.prototype.__hrmsFocus) {
+      var showModal = HTMLDialogElement.prototype.showModal;
+      HTMLDialogElement.prototype.showModal = function () {
+        this.__returnFocus = document.activeElement;
+        return showModal.apply(this, arguments);
+      };
+      HTMLDialogElement.prototype.__hrmsFocus = true;
+      document.addEventListener("close", function (event) {
+        var d = event.target, back = d && d.__returnFocus;
+        if (!back || !back.isConnected || document.querySelector("dialog[open]")) return;
+        window.setTimeout(function () {
+          // an in-place action may already have moved focus to its message: leave it there
+          if (document.activeElement === document.body || document.activeElement === null) back.focus();
+        }, 0);
+      }, true);
+    }
+
+    var overlays = $$(".modal-overlay, .overlay-backdrop, .ask-hr-drawer");
+    if (!overlays.length) return;
+    var state = new Map();
+    function sync(el) {
+      var open = overlayOpen(el);
+      var was = state.get(el) || { open: false };
+      if (open && !was.open) {
+        state.set(el, { open: true, back: document.activeElement });
+        window.setTimeout(function () {
+          if (el.contains(document.activeElement)) return;
+          var first = visibleFocusables(el)[0];
+          if (first) first.focus();
+        }, 60);
+      } else if (!open && was.open) {
+        state.set(el, { open: false });
+        if (was.back && was.back.isConnected && (!document.activeElement || document.activeElement === document.body || el.contains(document.activeElement))) {
+          was.back.focus();
+        }
+      }
+    }
+    var watcher = new MutationObserver(function (records) {
+      records.forEach(function (r) { if (overlays.indexOf(r.target) !== -1) sync(r.target); });
+    });
+    overlays.forEach(function (el) {
+      state.set(el, { open: overlayOpen(el) });
+      watcher.observe(el, { attributes: true, attributeFilter: ["class", "style"] });
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Tab" || document.querySelector("dialog[open]")) return;
+      var open = overlays.filter(overlayOpen);
+      var top = open[open.length - 1];
+      if (!top) return;
+      var items = visibleFocusables(top);
+      if (!items.length) return;
+      var first = items[0], last = items[items.length - 1];
+      if (!top.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
+      else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    });
+  }
+
+  function initDelegatedHandlers() {
+    function callPage(el, event, name) {
+      var fn = window[name];
+      if (typeof fn !== "function") return;
+      var args = [];
+      try { args = JSON.parse(el.getAttribute("data-args") || "[]"); } catch (e) { args = []; }
+      args = args.map(function (a) {
+        return a === "$this" ? el : a === "$value" ? el.value : a === "$event" ? event : a;
+      });
+      if (el.hasAttribute("data-stop")) event.stopPropagation();
+      if (fn.apply(el, args) === false) event.preventDefault();
+    }
+
+    document.addEventListener("click", function (event) {
+      var el = event.target.closest && event.target.closest(
+        "[data-open-dialog], [data-close-dialog], [data-reload], [data-click], [data-onclick]");
+      if (!el) return;
+      if (el.hasAttribute("data-onclick")) { callPage(el, event, el.getAttribute("data-onclick")); return; }
+      if (el.hasAttribute("data-open-dialog")) {
+        var opening = document.getElementById(el.getAttribute("data-open-dialog"));
+        if (opening && opening.showModal && !opening.open) { event.preventDefault(); opening.showModal(); }
+        return;
+      }
+      if (el.hasAttribute("data-close-dialog")) {
+        var id = el.getAttribute("data-close-dialog");
+        var closing = id ? document.getElementById(id) : el.closest("dialog");
+        if (closing && closing.close) { event.preventDefault(); closing.close(); }
+        return;
+      }
+      if (el.hasAttribute("data-reload")) { event.preventDefault(); window.location.reload(); return; }
+      var target = document.getElementById(el.getAttribute("data-click"));
+      if (target) { event.preventDefault(); target.click(); }
+    });
+
+    document.addEventListener("change", function (event) {
+      var el = event.target;
+      if (!el || !el.getAttribute) return;
+      if (el.hasAttribute("data-onchange")) callPage(el, event, el.getAttribute("data-onchange"));
+      if (el.hasAttribute("data-toggle-hidden")) {
+        var box = document.getElementById(el.getAttribute("data-toggle-hidden"));
+        if (box) box.hidden = !!el.checked;
+      }
+      if (el.hasAttribute("data-autosubmit") && el.form) {
+        // filter forms already apply themselves on change (initAutoFilters)
+        var form = el.form;
+        var autoFilter = form.matches("form.filters, form[data-autofilter]") &&
+          (form.getAttribute("method") || "get").toLowerCase() === "get";
+        if (!autoFilter) form.submit();
+      }
+    });
+
+    document.addEventListener("input", function (event) {
+      var el = event.target;
+      if (el && el.getAttribute && el.hasAttribute("data-oninput")) callPage(el, event, el.getAttribute("data-oninput"));
+    });
+
+    // Capture, so a form's own check runs before the confirm, busy and in-place handlers see the submit.
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || !form.getAttribute) return;
+      if (form.hasAttribute("data-onsubmit")) callPage(form, event, form.getAttribute("data-onsubmit"));
+      if (!event.defaultPrevented && form.hasAttribute("data-busy-text")) {
+        var button = form.querySelector("button[type=submit]");
+        var text = form.getAttribute("data-busy-text");
+        if (button) window.setTimeout(function () { button.disabled = true; button.textContent = text; }, 0);
+      }
+    }, true);
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
+    initDelegatedHandlers();
+    initFocusManager();
+    initFormFeedback();
+    initReturnTo();
+    initTargetRow();
     initDrawer();
     initCommandPalette();
     initSalaryPrivacyToggle();
@@ -906,6 +1433,8 @@
     initImageDownscale();
     initSubmitFeedback();
     initAutoDraftSaver();
+    initUnsavedGuard();
+    initAutoFilters();
     initOfflineNotice();
     initFloatingButton();
     initPasswordHelpers();

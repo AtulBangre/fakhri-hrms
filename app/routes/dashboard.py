@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request
 
 from .. import notify
 from ..auth import SessionUser, require_hr
-from ..deps import get_face, get_settings_dep, get_storage, paginate, render
+from ..deps import _pending_counts, get_face, get_settings_dep, get_storage, paginate, render
 from ..services import alerts
 from ..services import announcements as announcement_service
 from ..services import attendance as attendance_service
@@ -16,6 +16,32 @@ from ..services import orgtime, payroll
 from ..services import recognition as recognition_service
 
 router = APIRouter(tags=["dashboard"])
+
+#: "Waiting for you" on the dashboard (ui-ux.md 9.1): one inline link per kind of approval,
+#: in the order HR usually clears them. (count key, singular, plural, where it opens)
+WAITING = (
+    ("leave", "leave request", "leave requests", "/leave?tab=pending"),
+    ("regularizations", "attendance correction", "attendance corrections", "/attendance/regularizations"),
+    ("expenses", "expense claim", "expense claims", "/expenses?status=pending"),
+    ("profile", "profile change", "profile changes", "/profile-requests"),
+    ("exits", "resignation", "resignations", "/exits"),
+    ("appraisals", "appraisal to review", "appraisals to review", "/appraisals"),
+    ("documents", "document to verify", "documents to verify", "/documents"),
+)
+
+
+def waiting_items(counts: dict) -> list[dict]:
+    """``{"leave": 4}`` → ``[{"count": 4, "label": "leave requests", "href": "/leave?tab=pending"}]``."""
+    items = []
+    for key, one, many, href in WAITING:
+        n = int(counts.get(key) or 0)
+        if n:
+            items.append({"key": key, "count": n, "label": one if n == 1 else many, "href": href})
+    return items
+
+
+def greeting(hour: int) -> str:
+    return "Good morning" if hour < 12 else ("Good afternoon" if hour < 17 else "Good evening")
 
 AUDIT_SORTS = {"at": "id", "actor": "actor COLLATE NOCASE", "action": "action", "entity": "entity",
                "detail": "detail COLLATE NOCASE", "ip": "ip"}
@@ -41,11 +67,15 @@ def dashboard(
         "estimated_cost": employees_service.stats(storage)["monthly_payroll"],
     }
 
+    now = orgtime.local_now(settings)
     return render(
         request,
         "dashboard.html",
         active="dashboard",
         user=user,
+        greeting=greeting(now.hour),
+        today_label=f"{now:%A}, {now.day} {now:%B %Y}",
+        waiting=waiting_items(_pending_counts(storage)),
         board=board,
         payroll_overview=payroll_overview,
         pending_face=employees_service.employees_missing_face(storage)[:5],
@@ -59,6 +89,22 @@ def dashboard(
         face_ok=bool(face.health().get("ok")),
         recognition=recognition_service.get_monthly_recognition(storage, settings, period=current_period),
     )
+
+
+@router.get("/approvals")
+def approvals(
+    request: Request,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+):
+    """Every approval queue with its count: the phone's Approvals tab (ui-ux.md 9.1)."""
+    counts = _pending_counts(storage)
+    queues = [
+        {"key": key, "count": int(counts.get(key) or 0), "label": many[:1].upper() + many[1:], "href": href}
+        for key, _one, many, href in WAITING
+    ]
+    return render(request, "approvals.html", active="approvals", user=user, queues=queues,
+                  total=sum(q["count"] for q in queues))
 
 
 @router.get("/api/dashboard/recognition")

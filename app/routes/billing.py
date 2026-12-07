@@ -29,7 +29,7 @@ GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 #: Razorpay Checkout runs a script and an iframe from these hosts on this page only.
 CHECKOUT_CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+    "style-src 'self' 'unsafe-inline'; font-src 'self'; "
     "img-src 'self' data: blob: https://*.razorpay.com; connect-src 'self' https://*.razorpay.com; "
     "frame-src https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; "
     "base-uri 'self'; form-action 'self'; frame-ancestors 'self'"

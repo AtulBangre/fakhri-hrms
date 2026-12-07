@@ -206,7 +206,7 @@ def test_all_payslips_hub_and_verification(hr_client: TestClient, storage, staff
     anon = TestClient(hr_client.app)
     ver_valid = anon.get(f"/verify-payslip?number={slip_no}")
     assert ver_valid.status_code == 200
-    assert "Valid" in ver_valid.text and "Finalized" in ver_valid.text
+    assert "Valid" in ver_valid.text and "finalised" in ver_valid.text
     assert slips[0]["name"] in ver_valid.text
     # Must not leak salary figures on verification page
     assert "60,000" not in ver_valid.text
@@ -218,7 +218,7 @@ def test_all_payslips_hub_and_verification(hr_client: TestClient, storage, staff
 
     # Employees page has Verify Payslip quick search button & modal
     emp_page = hr_client.get("/employees").text
-    assert "Verify Payslip" in emp_page and "verifyPayslipModal" in emp_page
+    assert "Verify payslip" in emp_page and "verifyPayslipModal" in emp_page
 
 
 def test_wide_logo_pdf_renders_cleanly(tmp_path):

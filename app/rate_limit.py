@@ -21,7 +21,7 @@ class TenantRateLimiter:
         if not store().allow(f"tenant_rl:{key}", limit=limit, window_seconds=window_seconds):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many requests for this organisation. Please wait a minute and try again.",
+                detail="Too many requests for this organisation. Wait a minute and try again.",
             )
 
 

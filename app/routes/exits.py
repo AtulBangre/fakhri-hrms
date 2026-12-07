@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Form, Request, Response
 
 from .. import notify
 from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
-from ..deps import get_settings_dep, get_storage, redirect, render
+from ..deps import get_settings_dep, get_storage, redirect, render, return_target
 from ..pdf import fnf_document, render_fnf
 from ..services import employees as employees_service
 from ..services import exits, orgtime
@@ -178,12 +178,14 @@ def approve(
     last_working_day: str = Form(...),
     notice_days: str = Form("30"),
     notice_waived: str = Form(""),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, f"/exits/{exit_id}")
     verify_form_csrf(user, csrf)
     try:
         target_row = exits.get(storage, exit_id)
     except exits.ValidationError as exc:
-        return redirect(f"/exits/{exit_id}", err=str(exc))
+        return redirect(back, err=str(exc))
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(target_row["employee_id"]))
     try:
@@ -191,11 +193,11 @@ def approve(
                       notice_days=_as_int(notice_days, 30), notice_waived=bool(notice_waived),
                       actor=user.username)
     except exits.ValidationError as exc:
-        return redirect(f"/exits/{exit_id}", err=str(exc))
+        return redirect(back, err=str(exc))
     row = exits.get(storage, exit_id)
     notify.push_employee(storage, settings, row["employee_id"], "Your resignation was approved",
                          f"Your last working day is {row['last_working_day']}.", "/me/exit", category="exit")
-    return redirect(f"/exits/{exit_id}", ok="Exit approved. Clearance checklist created.")
+    return redirect(back, ok="Exit approved. Clearance checklist created.")
 
 
 @router.post("/exits/{exit_id}/{action}")
@@ -211,9 +213,10 @@ def act(
     extra_deductions: str = Form("0"),
     recover_assets: str = Form(""),
     note: str = Form(""),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
-    back = f"/exits/{exit_id}"
+    back = return_target(return_to, f"/exits/{exit_id}")
     try:
         if action == "reject":
             exits.reject(storage, exit_id, actor=user.username)
@@ -246,13 +249,14 @@ def toggle_item(
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
     done: str = Form(""),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     try:
         exit_id = exits.toggle_item(storage, item_id, done=bool(done), actor=user.username)
     except exits.ValidationError as exc:
         return redirect("/exits", err=str(exc))
-    return redirect(f"/exits/{exit_id}")
+    return redirect(return_target(return_to, f"/exits/{exit_id}"))
 
 
 # ===================================================================== ESS

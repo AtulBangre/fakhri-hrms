@@ -230,7 +230,7 @@ def download_letter(
         )
     else:
         if not emp_id:
-            return redirect(f"/letters/generate?slug={slug}&target_type=employee", err="Please select an employee.")
+            return redirect(f"/letters/generate?slug={slug}&target_type=employee", err="Choose an employee to generate the letter for.")
         emp = employees_service.require_employee(storage, emp_id)
         ref_no = f"FITS/HR/{slug.upper()}/{cur_year}/{emp['code']}"
         filename = f"{emp['code']}_{slug}_{orgtime.today(settings).isoformat()}.pdf"
@@ -411,7 +411,7 @@ def create_template_action(
         entity_id=0,
         detail=f"Template '{slug}' ({title}) created by {user.username}",
     )
-    return redirect(f"/letters/templates?slug={slug}&tab=letters", msg=f"Template '{title}' created successfully.")
+    return redirect(f"/letters/templates?slug={slug}&tab=letters", msg=f"Template '{title}' created.")
 
 
 @router.post("/templates/{slug}")
@@ -434,7 +434,7 @@ def update_template_action(
         entity_id=0,
         detail=f"Template '{slug}' updated by {user.username}",
     )
-    return redirect(f"/letters/templates?slug={slug}&tab=letters", msg=f"Template '{title}' updated successfully.")
+    return redirect(f"/letters/templates?slug={slug}&tab=letters", msg=f"Template '{title}' saved.")
 
 
 @router.post("/templates/{slug}/delete")
@@ -456,7 +456,7 @@ def delete_template_action(
         entity_id=0,
         detail=f"Template '{slug}' deleted by {user.username}",
     )
-    return redirect("/letters/templates?tab=letters", msg=f"Template '{slug}' deleted successfully.")
+    return redirect("/letters/templates?tab=letters", msg=f"Template '{slug}' deleted.")
 
 
 @router.post("/templates/payslip/update")
@@ -501,4 +501,4 @@ def update_payslip_template_action(
         entity_id=0,
         detail=f"Payslip format & colour ({payslip_brand_color}) updated by {user.username}",
     )
-    return redirect("/letters/templates?tab=payslip", msg="Payslip template & format saved successfully.")
+    return redirect("/letters/templates?tab=payslip", msg="Payslip template and format saved.")

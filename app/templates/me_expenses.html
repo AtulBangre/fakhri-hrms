@@ -8,7 +8,7 @@
     <h1>My expenses</h1>
     <div class="sub">Submit a travel/food bill with a photo of the receipt. HR approves, then it is reimbursed.</div>
   </div>
-  <div class="page-actions"><a class="btn" href="/me">← My day</a></div>
+  <div class="page-actions"><a class="btn home-back" href="/me">{{ icon('chevron-left') }} My day</a></div>
 </div>
 
 <div class="grid grid-sidebar">
@@ -16,8 +16,9 @@
     <div class="card mb-3">
       <div class="card-head"><h2>New claim</h2></div>
       <div class="card-body">
-        <form method="post" action="/me/expenses" enctype="multipart/form-data">
+        <form method="post" action="/me/expenses" enctype="multipart/form-data" data-autosave="1">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          {{ form_errors(request, 'expense-claim') }}
           <div class="form-row cols-3">
             <div class="field"><label for="category">Type</label>
               <select id="category" name="category">
@@ -60,7 +61,7 @@
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="5" class="empty-state">No claims yet.</td></tr>
+            <tr><td colspan="5" class="empty-state">Money you spent for work and want back appears here. Send your first claim with <strong>New claim</strong>.</td></tr>
           {% endfor %}
           </tbody>
         </table>

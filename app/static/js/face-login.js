@@ -69,7 +69,7 @@
 
   function startCamera() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setStatus("This browser cannot open the camera. Please use your password.", "bad");
+      setStatus("This browser cannot open the camera. Sign in with your password.", "bad");
       return;
     }
 
@@ -95,9 +95,9 @@
     }).catch(function (error) {
       setOval("bad");
       if (error && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError")) {
-        setStatus("Camera permission denied. Please allow camera access in your browser or sign in with password.", "bad");
+        setStatus("Camera access is blocked. Allow the camera in your browser settings, or sign in with your password.", "bad");
       } else {
-        setStatus("Cannot open camera (" + (error ? error.name : "error") + "). Please use your password.", "bad");
+        setStatus("Cannot open camera (" + (error ? error.name : "error") + "). Sign in with your password.", "bad");
       }
       if (scanBtn) scanBtn.disabled = false;
     });
@@ -156,7 +156,7 @@
             window.location.assign(res.data.redirect || "/me");
           }, 600);
         } else {
-          var detail = (res.data && res.data.detail) || "Face not recognised. Please try again.";
+          var detail = (res.data && res.data.detail) || "Face not recognised. Face the camera in good light and try again.";
           setOval("warn");
           setStatus(detail, "warn");
         }
@@ -164,7 +164,7 @@
         busy = false;
         if (scanBtn) scanBtn.disabled = false;
         setOval("bad");
-        setStatus("Network error. Please try again or use your password.", "bad");
+        setStatus("No connection to the server. Try again or sign in with your password.", "bad");
       });
     }, "image/jpeg", 0.92);
   }

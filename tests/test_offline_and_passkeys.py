@@ -13,6 +13,7 @@ from app.face import FaceServiceUnavailable, IdentificationResult
 from app.services import alerts, attendance as attendance_service, orgtime
 from tests.conftest import KIOSK_PASSWORD, KIOSK_USERNAME
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 SCAN_ID = "a1b2c3d4e5f60718"
 
@@ -234,7 +235,7 @@ def test_hr_approval_enrols_the_face_and_deletes_the_photo(hr_client, storage, s
 
     response = hr_client.post(f"/profile-requests/{row['id']}/approve",
                               data={"_csrf": csrf_of(hr_client, "/profile-requests")}, follow_redirects=False)
-    assert "ok=" in response.headers["location"]
+    assert "ok" in flash_of(response)
     assert storage.query_one("SELECT face_id FROM employees WHERE id = ?", (staff[0]["id"],))["face_id"]
     assert _face_request(storage)["status"] == "approved"
     assert not _photo_path(settings, stored).exists() and stored not in _face_request(storage)["new_value"]
@@ -266,7 +267,7 @@ def test_a_failed_enrol_leaves_the_request_pending_for_hr(hr_client, storage, se
     monkeypatch.setattr(employees_service, "enrol_face", clash)
     response = hr_client.post(f"/profile-requests/{row['id']}/approve",
                               data={"_csrf": csrf_of(hr_client, "/profile-requests")}, follow_redirects=False)
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert _face_request(storage)["status"] == "pending" and _photo_path(settings, row["new_value"]).exists()
 
 
@@ -289,12 +290,12 @@ def test_a_photo_with_no_clear_face_is_refused_at_once(ess_client, storage, fake
     fake_face.identify_result = IdentificationResult(
         matched=False, external_id=None, similarity=None, face_id=None, threshold=0.363, faces_in_probe=0, gallery_size=0,
     )
-    assert "err=" in _send_face(ess_client, JPEG).headers["location"]
+    assert "err" in flash_of(_send_face(ess_client, JPEG))
     assert _face_request(storage) is None
 
 
 def test_a_file_that_is_not_a_photo_is_refused(ess_client, storage, face_clear):
-    assert "err=" in _send_face(ess_client, b"%PDF-1.7 not a photo").headers["location"]
+    assert "err" in flash_of(_send_face(ess_client, b"%PDF-1.7 not a photo"))
     assert _face_request(storage) is None
 
 
@@ -346,7 +347,7 @@ def test_exit_decisions_reach_the_employee(hr_client: TestClient, storage, setti
     response = hr_client.post(f"{page}/approve", data={
         "_csrf": csrf_of(hr_client, page), "last_working_day": "2026-12-31", "notice_days": "30",
     }, follow_redirects=False)
-    assert response.status_code == 303 and "err=" not in response.headers["location"]
+    assert response.status_code == 303 and "err" not in flash_of(response)
     rows = storage.query("SELECT subject, recipient FROM notifications WHERE category = 'exit'")
     assert [r["subject"] for r in rows] == ["Your resignation was approved"]
     assert rows[0]["recipient"] == f"user:{ess_credentials['user']['id']}"
@@ -371,7 +372,7 @@ def test_appraisal_launch_tells_people_and_a_finished_review_shows_no_rating(
     cycle_id = cycle["id"] if isinstance(cycle, dict) else cycle
     back = f"/appraisals/cycles/{cycle_id}"
     response = hr_client.post(f"{back}/launch", data={"_csrf": csrf_of(hr_client, back)}, follow_redirects=False)
-    assert response.status_code == 303 and "err=" not in response.headers["location"]
+    assert response.status_code == 303 and "err" not in flash_of(response)
     assert storage.scalar("SELECT COUNT(*) FROM notifications WHERE category = 'appraisal'") >= 1
 
     row = next(r for r in appraisal.cycle_appraisals(storage, cycle_id) if r["employee_id"] == staff[0]["id"])

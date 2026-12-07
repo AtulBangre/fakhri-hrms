@@ -8,13 +8,13 @@
     <h1>My profile</h1>
     <div class="sub">Changes to your details go to HR for approval — nothing updates silently.</div>
   </div>
-  <div class="page-actions"><a class="btn" href="/me">← My day</a></div>
+  <div class="page-actions"><a class="btn home-back" href="/me">{{ icon('chevron-left') }} My day</a></div>
 </div>
 
-<nav class="ios-segmented-control mb-3" role="tablist" style="max-width:360px">
+<nav class="ios-segmented-control mb-3 maxw-xs" role="tablist">
   <a class="ios-segmented-btn {{ 'active' if tab == 'details' }}" role="tab" href="/me/profile" aria-selected="{{ 'true' if tab == 'details' else 'false' }}">Details</a>
   <a class="ios-segmented-btn {{ 'active' if tab == 'documents' }}" role="tab" href="/me/profile?tab=documents" aria-selected="{{ 'true' if tab == 'documents' else 'false' }}">
-    Documents{% if doc_summary.missing_required %} <span class="badge-count" style="margin-left:4px">{{ doc_summary.missing_required | length }}</span>{% endif %}</a>
+    Documents{% if doc_summary.missing_required %} <span class="badge-count ml-xs">{{ doc_summary.missing_required | length }}</span>{% endif %}</a>
 </nav>
 
 {% if tab == 'documents' %}
@@ -28,6 +28,7 @@
       <div class="card-body">
         <form method="post" action="/me/profile" id="profile-change-form" data-autosave="1">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          {{ form_errors(request, 'profile-change') }}
 
           <div class="section-title">Contact</div>
           <div class="form-row cols-2">
@@ -73,7 +74,7 @@
             <div class="field">
               <label for="ifsc">IFSC</label>
               <input id="ifsc" name="ifsc" type="text" value="{{ employee.ifsc or '' }}" placeholder="HDFC0001234"
-                     style="text-transform:uppercase">
+                    >
             </div>
           </div>
 
@@ -92,20 +93,20 @@
         {% if pending %}
           {% for item in pending %}
             <div class="timeline-item mb-1">
-              <div style="flex:1;min-width:0">
+              <div class="flex-1 min-w-0">
                 <strong class="small">{{ item.field_label }}</strong>
-                <span class="sub muted" style="display:block">
-                  {{ item.old_value or '—' }} → {{ item.new_value if not item.masked else '•••• ' ~ item.new_value[-4:] }}
+                <span class="sub muted d-block">
+                  {{ item.old_value or '—' }} &rarr; {{ item.new_value if not item.masked else '•••• ' ~ item.new_value[-4:] }}
                 </span>
               </div>
               <form method="post" action="/me/profile/request/{{ item.id }}/cancel" data-confirm="Withdraw this profile change request?">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                <button class="btn btn-sm" type="submit">Withdraw</button>
+                <button class="btn btn-sm" type="submit">Withdraw request</button>
               </form>
             </div>
           {% endfor %}
         {% else %}
-          <div class="empty-state" style="padding:1rem">Nothing pending.</div>
+          <div class="empty-state p-lg">Changes you send to HR wait here until they are approved. Nothing is waiting.</div>
         {% endif %}
       </div>
     </div>
@@ -116,9 +117,9 @@
         <div class="timeline">
           {% for item in history %}
             <div class="timeline-item">
-              <div style="flex:1;min-width:0">
+              <div class="flex-1 min-w-0">
                 <strong class="small">{{ fields.get(item.field, item.field) }}</strong>
-                <span class="sub muted" style="display:block">{{ item.new_value }}</span>
+                <span class="sub muted d-block">{{ item.new_value }}</span>
               </div>
               <span class="chip {{ 'chip-ok' if item.status == 'approved' else 'chip-danger' }}">{{ item.status | status_label }}</span>
             </div>

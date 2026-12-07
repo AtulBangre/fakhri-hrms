@@ -14,6 +14,7 @@ from app.config import Settings
 from app.platform import billing
 from app.platform.bootstrap import bootstrap_saas
 from app.platform.master_db import MasterStorage
+from tests.conftest import flash_of
 
 
 def _master(tmp_path: Path) -> MasterStorage:
@@ -223,10 +224,10 @@ def test_tenant_billing_page_details_and_read_only_mode(tmp_path):
         csrf = re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
 
         bad = c.post("/billing/details", data={"_csrf": csrf, "gstin": "NOTAGSTIN"}, follow_redirects=False)
-        assert "err=" in bad.headers["location"]
+        assert "err" in flash_of(bad)
         good = c.post("/billing/details", data={"_csrf": csrf, "gstin": "27AAPFU0939F1ZV", "legal_name": "Acme Pvt Ltd",
                                                 "billing_email": "accounts@acme.test"}, follow_redirects=False)
-        assert "ok=" in good.headers["location"]
+        assert "ok" in flash_of(good)
         m = app.state.master_db.get_tenant_by_slug("acme")
         assert (m["gstin"], m["billing_state_code"], m["billing_legal_name"]) == ("27AAPFU0939F1ZV", "27", "Acme Pvt Ltd")
 
@@ -282,9 +283,9 @@ def test_data_export_and_closure_request(tmp_path):
 
         csrf = re.search(r'name="_csrf" value="([^"]+)"', c.get("/billing").text).group(1)
         wrong = c.post("/billing/close-account", data={"_csrf": csrf, "confirm_slug": "nope"}, follow_redirects=False)
-        assert "err=" in wrong.headers["location"]
+        assert "err" in flash_of(wrong)
         ok = c.post("/billing/close-account", data={"_csrf": csrf, "confirm_slug": "exp"}, follow_redirects=False)
-        assert "ok=" in ok.headers["location"]
+        assert "ok" in flash_of(ok)
         assert app.state.master_db.get_tenant_by_slug("exp")["deletion_requested_at"]
         c.post("/billing/close-account", data={"_csrf": csrf, "cancel": "1"})
         assert app.state.master_db.get_tenant_by_slug("exp")["deletion_requested_at"] is None

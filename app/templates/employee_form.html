@@ -13,13 +13,14 @@
 </div>
 
 {% set f = form or {} %}
-<form id="employeeForm" method="post" action="{{ '/employees/' ~ employee.id if employee else '/employees' }}" enctype="multipart/form-data">
+<form id="employeeForm" data-guard method="post" action="{{ '/employees/' ~ employee.id if employee else '/employees' }}" enctype="multipart/form-data">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="from_letter_id" value="{{ f.get('from_letter_id') or '' }}">
   <input type="hidden" name="recalculate_current_month" id="recalculate_current_month" value="0">
+  {{ form_errors(request, 'employee') }}
 
   {% if f.get('from_letter_id') %}
-    <div class="alert alert-info mb-3" style="display: flex; align-items: center; gap: 0.75rem; border-left: 4px solid var(--brand-maroon, #800000);">
+    <div class="alert alert-info mb-3 d-flex items-center gap-md accent-left">
       <div>
         <strong>Onboarding candidate from Offer Letter</strong> &mdash; Details and salary pre-filled from official letter. The offer letter will be automatically linked to this employee's Document Vault upon save.
       </div>
@@ -34,7 +35,7 @@
           <div class="form-row cols-2">
             <div class="field">
               <label for="name">Full name *</label>
-              <input id="name" name="name" type="text" required value="{{ f.get('name') or (employee.name if employee else '') }}" placeholder="Aarav Sharma">
+              <input id="name" name="name" type="text" required value="{{ f.get('name') or (employee.name if employee else '') or '' }}" placeholder="Aarav Sharma">
             </div>
             <div class="field">
               <label for="code">Employee code *</label>
@@ -47,7 +48,7 @@
             <div class="field">
               <label for="department">Department</label>
               <input id="department" name="department" type="text" list="dept-list"
-                     value="{{ f.get('department') or (employee.department if employee else '') }}" placeholder="Engineering">
+                     value="{{ f.get('department') or (employee.department if employee else '') or '' }}" placeholder="Engineering">
               <datalist id="dept-list">
                 {% for item in departments %}<option value="{{ item }}">{% endfor %}
               </datalist>
@@ -55,18 +56,18 @@
             <div class="field">
               <label for="designation">Designation</label>
               <input id="designation" name="designation" type="text"
-                     value="{{ f.get('designation') or (employee.designation if employee else '') }}" placeholder="Backend Developer">
+                     value="{{ f.get('designation') or (employee.designation if employee else '') or '' }}" placeholder="Backend Developer">
             </div>
           </div>
 
           <div class="form-row cols-2">
             <div class="field">
               <label for="email">Email</label>
-              <input id="email" name="email" type="email" value="{{ f.get('email') or (employee.email if employee else '') }}" placeholder="name@company.com">
+              <input id="email" name="email" type="email" value="{{ f.get('email') or (employee.email if employee else '') or '' }}" placeholder="name@company.com">
             </div>
             <div class="field">
               <label for="phone">Phone</label>
-              <input id="phone" name="phone" type="tel" value="{{ f.get('phone') or (employee.phone if employee else '') }}" placeholder="+91 90000 00000">
+              <input id="phone" name="phone" type="tel" value="{{ f.get('phone') or (employee.phone if employee else '') or '' }}" placeholder="+91 90000 00000">
             </div>
           </div>
 
@@ -74,7 +75,7 @@
             <div class="field">
               <label for="joined_on">Date of joining *</label>
               <input id="joined_on" name="joined_on" type="date" required
-                     value="{{ f.get('joined_on') or (employee.joined_on if employee else today.isoformat()) }}">
+                     value="{{ f.get('joined_on') or (employee.joined_on if employee else today.isoformat()) or '' }}">
             </div>
             <div class="field">
               <label for="employment_type">Employment type</label>
@@ -108,7 +109,7 @@
               <label for="shift_id">Work Shift</label>
               {% set cur_shift = f.get('shift_id') if ('shift_id' in f and f.get('shift_id') is not none) else (employee.shift_id if employee and employee.shift_id is not none else '') %}
               <select id="shift_id" name="shift_id" data-original="{{ cur_shift }}">
-                <option value="">Company Default Shift</option>
+                <option value="">Company default Shift</option>
                 {% for s in shifts %}
                   <option value="{{ s.id }}" {{ 'selected' if cur_shift != '' and (cur_shift | string) == (s.id | string) }}>
                     {{ s.name }} ({{ s.start_time }} – {{ s.end_time }}){% if s.is_default %} [Default]{% endif %}
@@ -119,10 +120,10 @@
             </div>
 
             <div class="field">
-              <label for="manager_id">Reporting Manager</label>
+              <label for="manager_id">Reporting manager</label>
               {% set cur_manager = f.get('manager_id') if ('manager_id' in f and f.get('manager_id') is not none) else (employee.manager_id if employee and employee.manager_id is not none else '') %}
               <select id="manager_id" name="manager_id">
-                <option value="" {{ 'selected' if not cur_manager }}>None (Reports directly to HR/Director)</option>
+                <option value="" {{ 'selected' if not cur_manager }}>None (reports directly to HR/director)</option>
                 {% for m in managers %}
                   {% if not employee or m.id != employee.id %}
                     <option value="{{ m.id }}" {{ 'selected' if cur_manager != '' and (cur_manager | string) == (m.id | string) }}>
@@ -136,34 +137,34 @@
           </div>
 
           <!-- Individual Shift & Grace Flexibility (Tarika 2) -->
-          <div style="background:var(--surface, #fcfcfd);border:1px solid var(--border);border-radius:var(--radius);padding:0.9rem 1rem;margin-bottom:1rem">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem">
-              <strong style="font-size:0.9rem;display:flex;align-items:center;gap:0.4rem;color:var(--ink)">
+          <div class="bg-ground bordered r-sm py-md px-lg mb-lg">
+            <div class="d-flex items-center justify-between mb-sm">
+              <strong class="t-cap d-flex items-center gap-sm ink">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                 Individual Shift &amp; Grace Flexibility
               </strong>
               <span class="small muted">optional individual override</span>
             </div>
-            <div class="hint mb-2" style="font-size:0.8rem">
+            <div class="hint mb-2 t-cap">
               Custom timings or grace period for this specific employee. Leave empty to use company/assigned shift default.
             </div>
             <div class="form-row cols-3">
               <div class="field">
-                <label for="custom_shift_start">Custom Shift Start</label>
+                <label for="custom_shift_start">Custom Shift start</label>
                 {% set cur_css = f.get('custom_shift_start') if ('custom_shift_start' in f) else (employee.custom_shift_start if employee else '') or '' %}
                 <input id="custom_shift_start" name="custom_shift_start" type="time" data-original="{{ cur_css }}"
                        value="{{ cur_css }}">
                 <div class="hint">Overrides shift start (e.g. 10:00)</div>
               </div>
               <div class="field">
-                <label for="custom_shift_end">Custom Shift End</label>
+                <label for="custom_shift_end">Custom Shift end</label>
                 {% set cur_cse = f.get('custom_shift_end') if ('custom_shift_end' in f) else (employee.custom_shift_end if employee else '') or '' %}
                 <input id="custom_shift_end" name="custom_shift_end" type="time" data-original="{{ cur_cse }}"
                        value="{{ cur_cse }}">
                 <div class="hint">Overrides shift end (e.g. 19:00)</div>
               </div>
               <div class="field">
-                <label for="custom_grace_minutes">Custom Grace Period (Mins)</label>
+                <label for="custom_grace_minutes">Custom grace period (mins)</label>
                 {% set cur_cgm = f.get('custom_grace_minutes') if ('custom_grace_minutes' in f) else (employee.custom_grace_minutes if employee and employee.custom_grace_minutes is not none else '') or '' %}
                 <input id="custom_grace_minutes" name="custom_grace_minutes" type="number" min="0" max="720" placeholder="e.g. 30" data-original="{{ cur_cgm }}"
                        value="{{ cur_cgm }}">
@@ -188,13 +189,13 @@
             <label class="checkline">
               {% set cur_remote = f.get('remote_work_enabled') if ('remote_work_enabled' in f) else (employee.remote_work_enabled if employee else 0) %}
               <input type="checkbox" name="remote_work_enabled" value="1" {{ 'checked' if cur_remote in (1, '1', True, 'true', 'on') }}>
-              <strong>Remote work (Work From Home)</strong>
+              <strong>Remote work (work from home)</strong>
             </label>
             <div class="hint">Allows employee to mark attendance via camera Kiosk scanner on their own portal / mobile device.</div>
           </div>
           <div class="field">
             <label for="notes">Notes</label>
-            <textarea id="notes" name="notes" placeholder="Anything HR should remember about this person">{{ f.get('notes') or (employee.notes if employee else '') }}</textarea>
+            <textarea id="notes" name="notes" placeholder="Anything HR should remember about this person">{{ f.get('notes') or (employee.notes if employee else '') or '' }}</textarea>
           </div>
         </div>
       </div>
@@ -219,23 +220,23 @@
               <input id="emergency_contact" name="emergency_contact" type="text" placeholder="Name · relation · phone"
                      value="{{ f.get('emergency_contact') or (employee.emergency_contact if employee else '') or '' }}"></div>
             <div class="field"><label for="pan">PAN</label>
-              <input id="pan" name="pan" type="text" maxlength="10" placeholder="ABCDE1234F" style="text-transform:uppercase"
+              <input id="pan" name="pan" type="text" maxlength="10" placeholder="ABCDE1234F"
                      value="{{ f.get('pan') or (employee.pan if employee else '') or '' }}"></div>
             <div class="field"><label for="aadhaar">Aadhaar</label>
               <input id="aadhaar" name="aadhaar" type="text" inputmode="numeric" maxlength="14" autocomplete="off"
                      placeholder="{{ masked_aadhaar or '12-digit number' }}">
               <div class="hint">Only the last 4 digits are stored{% if masked_aadhaar %} (on file: {{ masked_aadhaar }}){% endif %}.</div></div>
           </div>
-          <div id="unpaid_trainee_notice" style="display:none;background:#EFF6FF;border:1px solid #BFDBFE;padding:0.75rem 1rem;border-radius:8px;margin-bottom:1rem;color:#1E40AF;font-size:0.875rem">
+          <div class="bg-info-soft bordered bc-info-soft py-md px-lg r-lg mb-lg c-info t-cap" id="unpaid_trainee_notice" style="display: none">
             ℹ️ <strong>Unpaid Trainee:</strong> Stipend is ₹0. Bank details, EPFO, and ESIC are bypassed and not required.
           </div>
           <div id="bank_details_section">
             <div class="form-row cols-2">
-              <div class="field"><label for="uan">EPFO UAN (Universal Account Number)</label>
+              <div class="field"><label for="uan">EPFO UAN (universal account number)</label>
                 <input id="uan" name="uan" type="text" inputmode="numeric" maxlength="12" placeholder="12-digit UAN"
                        value="{{ f.get('uan') or (employee.uan if employee else '') or '' }}">
                 <div class="hint">Used for 1-click EPFO ECR filing</div></div>
-              <div class="field"><label for="esic_ip">ESIC Insurance Number (IP)</label>
+              <div class="field"><label for="esic_ip">ESIC insurance number (IP)</label>
                 <input id="esic_ip" name="esic_ip" type="text" inputmode="numeric" maxlength="17" placeholder="10–17 digit IP"
                        value="{{ f.get('esic_ip') or (employee.esic_ip if employee else '') or '' }}">
                 <div class="hint">Used for 1-click ESIC return export</div></div>
@@ -248,7 +249,7 @@
               <div class="field"><label for="account_number">Account number</label>
                 <input id="account_number" name="account_number" type="text" inputmode="numeric" value="{{ f.get('account_number') or (employee.account_number if employee else '') or '' }}"></div>
               <div class="field"><label for="ifsc">IFSC</label>
-                <input id="ifsc" name="ifsc" type="text" maxlength="11" placeholder="HDFC0001234" style="text-transform:uppercase"
+                <input id="ifsc" name="ifsc" type="text" maxlength="11" placeholder="HDFC0001234"
                        value="{{ f.get('ifsc') or (employee.ifsc if employee else '') or '' }}"></div>
             </div>
           </div>
@@ -256,19 +257,19 @@
       </div>
 
       <div class="card mb-3">
-        <div class="card-head"><h2>Custom Leave Quotas (Optional)</h2><span class="spacer"></span>
+        <div class="card-head"><h2>Custom leave quotas (optional)</h2><span class="spacer"></span>
           <span class="small muted">leave blank to follow company defaults</span></div>
         <div class="card-body">
-          <div class="alert alert-info mb-2" style="font-size:0.82rem;padding:0.5rem 0.8rem">
+          <div class="alert alert-info mb-2 t-cap py-sm px-md">
             <strong>Company defaults apply automatically.</strong> Leave these fields empty unless this specific employee has a special quota agreement.
           </div>
           <div class="form-row cols-3">
             <div class="field">
               <label for="custom_pl_accrual">
                 {% if pl_policy_mode == 'fixed' %}
-                  Paid Leave (PL) / Year
+                  Paid leave (PL) / year
                 {% else %}
-                  Paid Leave (PL) / Month
+                  Paid leave (PL) / month
                 {% endif %}
               </label>
               <input id="custom_pl_accrual" name="custom_pl_accrual" type="number" step="0.5" min="0" placeholder="Default: {{ pl_annual_default if pl_policy_mode == 'fixed' else pl_accrual_default }}"
@@ -282,13 +283,13 @@
               </div>
             </div>
             <div class="field">
-              <label for="custom_sl_quota">Sick Leave (SL) / Year</label>
+              <label for="custom_sl_quota">Sick leave (SL) / year</label>
               <input id="custom_sl_quota" name="custom_sl_quota" type="number" step="0.5" min="0" placeholder="Default: company setting"
                      value="{{ f.get('custom_sl_quota') or (employee.custom_sl_quota if employee else '') or '' }}">
               <div class="hint">Annual quota reset each financial year. Leave blank for default.</div>
             </div>
             <div class="field">
-              <label for="custom_cl_quota">Casual Leave (CL) / Year</label>
+              <label for="custom_cl_quota">Casual leave (CL) / year</label>
               <input id="custom_cl_quota" name="custom_cl_quota" type="number" step="0.5" min="0" placeholder="Default: company setting"
                      value="{{ f.get('custom_cl_quota') or (employee.custom_cl_quota if employee else '') or '' }}">
               <div class="hint">Annual quota reset each financial year. Leave blank for default.</div>
@@ -301,7 +302,7 @@
         <div class="card mb-3">
           <div class="card-head"><h2>KYC documents</h2><span class="spacer"></span>
             <label class="checkline small"><input type="checkbox" name="skip_documents" value="1" {{ 'checked' if f.get('skip_documents') }}
-              onchange="document.getElementById('kyc-files').hidden = this.checked"> Skip for now</label></div>
+              data-toggle-hidden="kyc-files"> Skip for now</label></div>
           <div class="card-body" id="kyc-files" {{ 'hidden' if f.get('skip_documents') }}>
             <div class="form-row cols-2">
               <div class="field"><label for="doc_aadhaar">Aadhaar card</label><input id="doc_aadhaar" name="doc_aadhaar" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></div>
@@ -310,7 +311,7 @@
             <div class="form-row cols-2">
               <div class="field"><label for="doc_resume">Resume / CV</label><input id="doc_resume" name="doc_resume" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></div>
               <div class="field"><label for="doc_extra">
-                <select name="doc_extra_category" aria-label="Document type" style="width:auto">
+                <select class="w-auto" name="doc_extra_category" aria-label="Document type">
                   <option value="photo">Photo</option><option value="offer_letter">Offer letter</option>
                 </select></label>
                 <input id="doc_extra" name="doc_extra" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></div>
@@ -322,7 +323,7 @@
         <div class="card mb-3">
           <div class="card-head"><h2>Portal login</h2></div>
           <div class="card-body">
-            <label class="checkline mb-2"><input type="checkbox" name="create_login" value="1" checked> Create a self-service login (Active by default)</label>
+            <label class="checkline mb-2"><input type="checkbox" name="create_login" value="1" checked> Create a self-service login (active by default)</label>
             <div class="form-row cols-2">
               <div class="field"><label for="portal_username">Username</label>
                 <input id="portal_username" name="portal_username" type="text" autocapitalize="none"
@@ -369,59 +370,59 @@
               <input id="professional_tax" name="professional_tax" type="number" min="0" step="any" value="{{ f.get('professional_tax') if (f.get('professional_tax') is not none and f.get('professional_tax') != '') else '0' }}" placeholder="0"></div>
             <div class="field"><label for="statutory_mode">PF / ESI</label>
               <select id="statutory_mode" name="statutory_mode">
-                <option value="fixed" {{ 'selected' if (f.get('statutory_mode') or 'fixed') != 'auto' }}>No automatic deduction (Use exact amounts above, default ₹0)</option>
+                <option value="fixed" {{ 'selected' if (f.get('statutory_mode') or 'fixed') != 'auto' }}>No automatic deduction (use exact amounts above, default ₹0)</option>
                 <option value="auto" {{ 'selected' if (f.get('statutory_mode') or 'fixed') == 'auto' }}>Calculate (12% PF on basic · 0.75% ESI up to ₹21,000)</option>
               </select>
               <div class="hint">Either way PF/ESI are reduced in loss-of-pay months.</div></div>
           </div>
 
           <!-- Salary Retention Fund (Security Deposit) -->
-          <div style="border-top:1px dashed var(--border-color, #e2e8f0);margin-top:1.25rem;padding-top:1.25rem;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+          <div class="bt b-dashed mt-xl pt-xl">
+            <div class="d-flex items-center justify-between gap-lg wrap">
               <div>
-                <strong style="font-size:0.95rem;color:var(--text, #1e293b);display:block;">Salary Retention Fund (Security Deposit)</strong>
+                <strong class="t-body ink d-block">Salary Retention Fund (Security Deposit)</strong>
                 <span class="small muted">Hold a fixed percentage of Monthly Gross for initial months, refunded during Full & Final (F&F) Settlement</span>
               </div>
-              <label class="checkline" style="margin-bottom:0;cursor:pointer;">
+              <label class="checkline mb-0 pointer">
                 <input type="checkbox" id="retentionToggle" name="retention_enabled" value="1" {{ 'checked' if f.get('retention_enabled') }}>
-                <strong>Enable Retention Hold</strong>
+                <strong>Enable retention hold</strong>
               </label>
             </div>
 
             <div id="retentionConfigPanel" style="display:{{ 'block' if f.get('retention_enabled') else 'none' }};margin-top:1rem;background:var(--subtle);padding:0.9rem;border-radius:var(--radius);border:1px solid var(--border);">
               <div class="form-row cols-2 mb-2">
-                <div class="field" style="margin-bottom:0;">
-                  <label for="retention_percent" style="font-size:0.85rem;font-weight:600;">Deduction Percentage (%)</label>
-                  <input id="retention_percent" name="retention_percent" type="number" min="1" max="100" step="any" value="{{ f.get('retention_percent') or '20' }}" style="font-weight:600;">
+                <div class="field mb-0">
+                  <label class="t-cap w-600" for="retention_percent">Deduction percentage (%)</label>
+                  <input class="w-600" id="retention_percent" name="retention_percent" type="number" min="1" max="100" step="any" value="{{ f.get('retention_percent') or '20' }}">
                   <div class="hint">Default 20% of Monthly Gross (CTC)</div>
                 </div>
-                <div class="field" style="margin-bottom:0;">
-                  <label for="retention_months" style="font-size:0.85rem;font-weight:600;">Holding Duration (Months)</label>
-                  <input id="retention_months" name="retention_months" type="number" min="1" max="24" step="1" value="{{ f.get('retention_months') or '3' }}" style="font-weight:600;">
+                <div class="field mb-0">
+                  <label class="t-cap w-600" for="retention_months">Holding duration (months)</label>
+                  <input class="w-600" id="retention_months" name="retention_months" type="number" min="1" max="24" step="1" value="{{ f.get('retention_months') or '3' }}">
                   <div class="hint">Default 3 consecutive payroll months</div>
                 </div>
               </div>
 
               <!-- Live Calculation Preview Card -->
-              <div style="background:var(--surface);border-radius:var(--radius);border:1px solid var(--border);padding:0.75rem;margin-top:0.75rem;">
-                <div style="font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:0.5rem;">
+              <div class="bg-ground r-sm bordered p-md mt-md">
+                <div class="t-cap w-700 muted mb-sm">
                   Expected Retention Schedule (Live Preview)
                 </div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));gap:0.75rem;font-size:0.85rem;">
+                <div class="d-grid gap-md t-cap grid-fit-xs">
                   <div>
-                    <span class="muted" style="display:block;font-size:0.75rem;">Monthly Gross (CTC):</span>
-                    <strong id="retentionGrossDisplay" style="color:var(--ink);">₹0</strong>
+                    <span class="muted d-block t-cap">Monthly Gross (CTC):</span>
+                    <strong class="ink" id="retentionGrossDisplay">₹0</strong>
                   </div>
                   <div>
-                    <span class="muted" style="display:block;font-size:0.75rem;">Monthly Deduction:</span>
-                    <strong id="retentionMonthlyDisplay" style="color:var(--danger);">- ₹0 / mo</strong>
+                    <span class="muted d-block t-cap">Monthly Deduction:</span>
+                    <strong class="c-danger" id="retentionMonthlyDisplay">- ₹0 / mo</strong>
                   </div>
                   <div>
-                    <span class="muted" style="display:block;font-size:0.75rem;">Total Held at F&F:</span>
-                    <strong id="retentionTotalDisplay" style="color:var(--success);">₹0</strong>
+                    <span class="muted d-block t-cap">Total Held at F&F:</span>
+                    <strong class="c-ok" id="retentionTotalDisplay">₹0</strong>
                   </div>
                 </div>
-                <div class="small muted mt-2" style="font-size:0.75rem;border-top:1px dashed var(--border);padding-top:0.4rem;">
+                <div class="small muted mt-2 t-cap bt b-dashed pt-sm">
                   ℹ️ Monthly deduction is fixed based on Monthly Gross. Month 4 onwards deduction will automatically stop.
                 </div>
               </div>
@@ -429,21 +430,21 @@
           </div>
 
           {% if employee %}
-          <div style="border-top:1px dashed var(--border-color, #e2e8f0);margin-top:1.25rem;padding-top:1.25rem;">
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem;">
+          <div class="bt b-dashed mt-xl pt-xl">
+            <div class="d-flex items-center justify-between wrap gap-sm mb-md">
               <div>
-                <strong style="font-size:0.95rem;color:var(--text, #1e293b);display:block;">Salary Revision Applicability</strong>
+                <strong class="t-body ink d-block">Salary Revision Applicability</strong>
                 <span class="small muted">Select which payroll cycle / month this salary change applies from:</span>
               </div>
-              <div class="btn-group" style="display:flex;gap:0.35rem;flex-wrap:wrap;">
-                <button type="button" class="btn btn-sm btn-outline" id="btn-form-cur" onclick="setFormEffectiveMonth('{{ month_presets.cur_month_iso }}', 'Current cycle ({{ month_presets.cur_month_label }}): Applies to current payroll calculations.')">
-                  Current Month ({{ month_presets.cur_month_label }})
+              <div class="btn-group d-flex gap-xs wrap">
+                <button type="button" class="btn btn-sm btn-outline" id="btn-form-cur" data-onclick="setFormEffectiveMonth" data-args='["{{ month_presets.cur_month_iso }}", "Current cycle ({{ month_presets.cur_month_label }}): Applies to current payroll calculations."]'>
+                  Current month ({{ month_presets.cur_month_label }})
                 </button>
-                <button type="button" class="btn btn-sm btn-outline" id="btn-form-next" onclick="setFormEffectiveMonth('{{ month_presets.next_month_iso }}', 'Upcoming cycle ({{ month_presets.next_month_label }}): Stays scheduled; current month payroll is untouched.')">
-                  Next Month ({{ month_presets.next_month_label }})
+                <button type="button" class="btn btn-sm btn-outline" id="btn-form-next" data-onclick="setFormEffectiveMonth" data-args='["{{ month_presets.next_month_iso }}", "Upcoming cycle ({{ month_presets.next_month_label }}): Stays scheduled; current month payroll is untouched."]'>
+                  Next month ({{ month_presets.next_month_label }})
                 </button>
-                <button type="button" class="btn btn-sm btn-outline" id="btn-form-prev" onclick="setFormEffectiveMonth('{{ month_presets.prev_month_iso }}', 'Retroactive ({{ month_presets.prev_month_label }}): Applies retroactively to previous month calculations.')">
-                  Previous Month ({{ month_presets.prev_month_label }})
+                <button type="button" class="btn btn-sm btn-outline" id="btn-form-prev" data-onclick="setFormEffectiveMonth" data-args='["{{ month_presets.prev_month_iso }}", "Retroactive ({{ month_presets.prev_month_label }}): Applies retroactively to previous month calculations."]'>
+                  Previous month ({{ month_presets.prev_month_label }})
                 </button>
               </div>
             </div>
@@ -451,13 +452,13 @@
             <div class="form-row cols-2">
               <div class="field">
                 <label for="effective_from">Effective date (1st of month or custom mid-month) *</label>
-                <input id="effective_from" name="effective_from" type="date" value="{{ f.get('effective_from') or month_presets.cur_month_iso }}" onchange="onFormDateChange(this.value)">
-                <div class="hint" id="form_eff_hint" style="color:var(--color-primary, #b91c1c);font-weight:500;">
+                <input id="effective_from" name="effective_from" type="date" value="{{ f.get('effective_from') or month_presets.cur_month_iso }}" data-onchange="onFormDateChange" data-args='["$value"]'>
+                <div class="hint w-400 c-primary" id="form_eff_hint">
                   Selected cycle: Applies from {{ f.get('effective_from') or month_presets.cur_month_iso }}.
                 </div>
               </div>
               <div class="field">
-                <label for="salary_note">Revision reason / Note</label>
+                <label for="salary_note">Revision reason / note</label>
                 <input id="salary_note" name="salary_note" type="text" value="{{ f.get('salary_note') or '' }}" placeholder="e.g. Annual Appraisal, Promotion, Increment">
                 <div class="hint">Saved in employee revision timeline and audit trail.</div>
               </div>
@@ -599,7 +600,8 @@ function onFormDateChange(val) {
   var shiftSelect = document.getElementById('shift_id');
   var recalcInput = document.getElementById('recalculate_current_month');
   if (form && recalcInput) {
-    form.addEventListener('submit', function() {
+    form.addEventListener('submit', function(event) {
+      if (form.dataset.recalcAsked) return;
       var origShift = shiftSelect ? (shiftSelect.getAttribute('data-original') || '') : '';
       var currShift = shiftSelect ? (shiftSelect.value || '') : '';
       var graceEl = document.getElementById('custom_grace_minutes');
@@ -613,14 +615,20 @@ function onFormDateChange(val) {
       var currEnd = endEl ? (endEl.value || '') : '';
 
       var timingChanged = (currShift !== origShift) || (currGrace !== origGrace) || (currStart !== origStart) || (currEnd !== origEnd);
-      if (timingChanged) {
-        var ok = confirm(
-          "You have changed this employee's shift or timing.\n\n" +
-          "Do you also want to recalculate their attendance for the earlier days of this month using the new timing and grace period?\n\n" +
-          "• OK: recalculate this month's attendance (late marks and fines are adjusted).\n" +
-          "• Cancel: apply the new timing only from today onwards (earlier records stay as they are)."
-        );
-        recalcInput.value = ok ? '1' : '0';
+      if (timingChanged && window.askConfirm) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        var send = function (recalc) {
+          recalcInput.value = recalc ? '1' : '0';
+          form.dataset.recalcAsked = '1';
+          if (form.requestSubmit) form.requestSubmit(); else form.submit();
+        };
+        window.askConfirm({
+          title: "Recalculate this month's attendance?",
+          body: "The shift or timing changed. Recalculating re-marks late arrivals and fines for the earlier days of this month. Otherwise the new timing applies from today.",
+          action: "Recalculate this month",
+          cancel: "From today only",
+        }, function () { send(true); }, function () { send(false); });
       }
     });
   }

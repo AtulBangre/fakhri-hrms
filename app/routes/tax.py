@@ -358,7 +358,7 @@ def my_tax(
     fy = _fy(settings, fy)
     employee = employees_service.get_employee(storage, int(user.employee_id or 0))
     if employee is None:
-        return redirect("/me", err="Your employee record is no longer available. Please ask HR.")
+        return redirect("/me", err="Your employee record is no longer available. Ask HR to restore it.")
     comparison = tax.compare_regimes(storage, settings, employee=employee, fy=fy)
     profile = tax.get_profile(storage, employee["id"], fy)
     return render(

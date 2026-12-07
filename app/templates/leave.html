@@ -2,135 +2,6 @@
 {% block title %}Leave · {{ org_name }} HRMS{% endblock %}
 
 {% block content %}
-<style>
-/* Leave Page Segmented Tabs & KPI Styling */
-.leave-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.85rem;
-  margin-bottom: 1.25rem;
-}
-.leave-kpi-card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.85rem 1rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  user-select: none;
-}
-.leave-kpi-card:hover {
-  border-color: var(--primary);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(0,0,0,0.04);
-}
-.leave-kpi-card.active {
-  border-color: var(--primary);
-  background: var(--subtle);
-}
-.leave-kpi-val {
-  font-size: 1.45rem;
-  font-weight: 800;
-  color: var(--text);
-  line-height: 1.2;
-}
-.leave-kpi-lbl {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  margin-top: 2px;
-}
-.leave-kpi-icon {
-  font-size: 1.6rem;
-  opacity: 0.85;
-}
-
-.leave-nav-tabs-bar {
-  display: flex;
-  gap: 0.4rem;
-  overflow-x: auto;
-  padding: 0.45rem 0.6rem;
-  background: var(--subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  margin-bottom: 1.25rem;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.leave-nav-tabs-bar::-webkit-scrollbar { display: none; }
-
-.leave-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.45rem 0.95rem;
-  border-radius: var(--radius);
-  font-size: 0.84rem;
-  font-weight: 600;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  white-space: nowrap;
-  flex: none;
-  transition: all 0.15s ease;
-}
-.leave-tab-btn:hover {
-  color: var(--text);
-  background: rgba(0,0,0,0.03);
-}
-.leave-tab-btn.active {
-  background: var(--card);
-  color: var(--primary);
-  border-color: var(--border);
-  box-shadow: 0 2px 4px rgba(0,0,0,0.04);
-}
-
-.tab-badge {
-  display: inline-block;
-  padding: 0.1rem 0.42rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  border-radius: 999px;
-  line-height: 1;
-}
-.tab-badge-warn {
-  background: #FEF3C7;
-  color: #B45309;
-  border: 1px solid #FDE68A;
-}
-
-.leave-tab-pane {
-  display: none;
-  animation: fadeInPane 0.15s ease-in-out;
-}
-.leave-tab-pane.active {
-  display: block;
-}
-@keyframes fadeInPane {
-  from { opacity: 0; transform: translateY(2px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.search-input-box {
-  padding: 0.38rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 0.84rem;
-  background: var(--card);
-  color: var(--text);
-  min-width: 220px;
-}
-.search-input-box:focus {
-  outline: none;
-  border-color: var(--primary);
-}
-</style>
 
 <div class="page-head">
   <div class="titles">
@@ -138,8 +9,8 @@
     <div class="sub">Paid, sick, casual and unpaid leave — including half days. Weekly offs and holidays are never charged.</div>
   </div>
   <div class="page-actions">
-    <button type="button" class="btn btn-primary" onclick="document.getElementById('apply-leave-dialog').showModal()">
-      + Apply Leave
+    <button type="button" class="btn btn-primary" data-open-dialog="apply-leave-dialog">
+      + Apply leave
     </button>
     <a class="btn" href="/attendance?day={{ today.isoformat() }}">Daily board</a>
     <a class="btn" href="/payroll">Payroll</a>
@@ -148,74 +19,75 @@
 
 <!-- Quick Metric KPI Cards (Click to jump to Tab) -->
 <div class="leave-kpi-grid">
-  <div class="leave-kpi-card" id="kpi-card-pending" onclick="switchLeaveTab('pending')">
+  <div class="leave-kpi-card{{ ' active' if active_tab == 'pending' }}" id="kpi-card-pending" data-live data-onclick="switchLeaveTab" data-args='["pending"]'>
     <div>
-      <div class="leave-kpi-val" style="color:var(--warning)">{{ pending | length }}</div>
-      <div class="leave-kpi-lbl">Pending Approvals</div>
+      <div class="leave-kpi-val c-warn">{{ pending | length }}</div>
+      <div class="leave-kpi-lbl">Pending approvals</div>
     </div>
-    <div class="leave-kpi-icon">⏳</div>
+    <div class="leave-kpi-icon">{{ icon('clock-edit') }}</div>
   </div>
 
-  <div class="leave-kpi-card" id="kpi-card-records" onclick="switchLeaveTab('records')">
+  <div class="leave-kpi-card{{ ' active' if active_tab == 'records' }}" id="kpi-card-records" data-onclick="switchLeaveTab" data-args='["records"]'>
     <div>
       <div class="leave-kpi-val">{{ by_type | length }}</div>
-      <div class="leave-kpi-lbl">On Leave ({{ period_label }})</div>
+      <div class="leave-kpi-lbl">On leave ({{ period_label }})</div>
     </div>
-    <div class="leave-kpi-icon">📋</div>
+    <div class="leave-kpi-icon">{{ icon('file-text') }}</div>
   </div>
 
-  <div class="leave-kpi-card active" id="kpi-card-balances" onclick="switchLeaveTab('balances')">
+  <div class="leave-kpi-card{{ ' active' if active_tab == 'balances' }}" id="kpi-card-balances" data-onclick="switchLeaveTab" data-args='["balances"]'>
     <div>
       <div class="leave-kpi-val">{{ balances | length }}</div>
-      <div class="leave-kpi-lbl">{% if pl_policy_mode == 'fixed' %}Fixed Quotas{% else %}Accrual Balances{% endif %}</div>
+      <div class="leave-kpi-lbl">{% if pl_policy_mode == 'fixed' %}Fixed quotas{% else %}Accrual balances{% endif %}</div>
     </div>
-    <div class="leave-kpi-icon">📊</div>
+    <div class="leave-kpi-icon">{{ icon('bar-chart') }}</div>
   </div>
 
-  <div class="leave-kpi-card" id="kpi-card-holidays" onclick="switchLeaveTab('holidays')">
+  <div class="leave-kpi-card{{ ' active' if active_tab == 'holidays' }}" id="kpi-card-holidays" data-onclick="switchLeaveTab" data-args='["holidays"]'>
     <div>
       <div class="leave-kpi-val">{{ holidays | length }}</div>
-      <div class="leave-kpi-lbl">Holidays Listed</div>
+      <div class="leave-kpi-lbl">Holidays listed</div>
     </div>
-    <div class="leave-kpi-icon">📅</div>
+    <div class="leave-kpi-icon">{{ icon('calendar') }}</div>
   </div>
 </div>
 
 <!-- 4 Tab Navigation Bar -->
 <div class="leave-nav-tabs-bar">
-  <button type="button" class="leave-tab-btn" id="btn-tab-pending" onclick="switchLeaveTab('pending')">
-    ⏳ Pending Approvals
+  <button type="button" class="leave-tab-btn{{ ' active' if active_tab == 'pending' }}" id="btn-tab-pending" data-live aria-selected="{{ 'true' if active_tab == 'pending' else 'false' }}" data-onclick="switchLeaveTab" data-args='["pending"]'>
+    {{ icon('clock-edit') }} Pending approvals
     {% if pending %}
       <span class="tab-badge tab-badge-warn">{{ pending | length }}</span>
     {% endif %}
   </button>
-  <button type="button" class="leave-tab-btn" id="btn-tab-records" onclick="switchLeaveTab('records')">
-    📋 Leave Records &amp; History
+  <button type="button" class="leave-tab-btn{{ ' active' if active_tab == 'records' }}" id="btn-tab-records" aria-selected="{{ 'true' if active_tab == 'records' else 'false' }}" data-onclick="switchLeaveTab" data-args='["records"]'>
+    {{ icon('file-text') }} Leave records &amp; history
   </button>
-  <button type="button" class="leave-tab-btn active" id="btn-tab-balances" onclick="switchLeaveTab('balances')">
-    📊 Leave Balances
+  <button type="button" class="leave-tab-btn{{ ' active' if active_tab == 'balances' }}" id="btn-tab-balances" aria-selected="{{ 'true' if active_tab == 'balances' else 'false' }}" data-onclick="switchLeaveTab" data-args='["balances"]'>
+    {{ icon('bar-chart') }} Leave balances
   </button>
-  <button type="button" class="leave-tab-btn" id="btn-tab-holidays" onclick="switchLeaveTab('holidays')">
-    📅 Holidays &amp; Rules
+  <button type="button" class="leave-tab-btn{{ ' active' if active_tab == 'holidays' }}" id="btn-tab-holidays" aria-selected="{{ 'true' if active_tab == 'holidays' else 'false' }}" data-onclick="switchLeaveTab" data-args='["holidays"]'>
+    {{ icon('calendar') }} Holidays &amp; rules
   </button>
 </div>
 
 <!-- ========================================== -->
 <!-- TAB 1: PENDING APPROVALS                   -->
 <!-- ========================================== -->
-<div id="tab-pane-pending" class="leave-tab-pane">
+<div id="tab-pane-pending" class="leave-tab-pane{{ ' active' if active_tab == 'pending' }}">
   {% if pending %}
-  <div class="card mb-3" style="border-color:var(--warning);background:var(--warning-soft)">
-    <div class="card-head" style="border-bottom-color:#f4e0bd">
+  <div class="card mb-3 bc-warn bg-warn-soft">
+    <div class="card-head bc-warn-soft">
       <h2>Waiting for your approval ({{ pending | length }})</h2>
       <span class="spacer"></span>
       <span class="small">Employees requested these from their own login</span>
     </div>
-    <div class="card-body" style="padding:0" data-bulk>
+    <div class="card-body p-0" data-bulk>
       <form id="leaveBulkForm" method="post" action="/leave/bulk" data-confirm="Apply this action to all selected leave requests?">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {{ return_field(request) }}
         <input type="hidden" name="period" value="{{ period }}">
-        <div class="bulk-bar" style="padding:.6rem 1rem;border-bottom:1px solid #f4e0bd;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+        <div class="bulk-bar py-sm px-lg d-flex items-center gap-sm wrap bb bc-warn-soft">
           <strong class="small"><span data-bulk-count>0</span> selected</strong>
           <button class="btn btn-sm btn-primary" type="submit" name="action" value="approve">Approve selected</button>
           <button class="btn btn-sm btn-danger" type="submit" name="action" value="reject">Reject selected</button>
@@ -223,10 +95,10 @@
       </form>
       <div class="table-wrap">
         <table class="data stack">
-          <thead><tr><th style="width:36px"><input type="checkbox" data-bulk-all aria-label="Select all pending leaves"></th><th>Employee</th><th>Type</th><th>Applied On</th><th>Leave Dates</th><th class="num">Days</th><th>Reason</th><th></th></tr></thead>
+          <thead><tr><th class="w-36"><input type="checkbox" data-bulk-all aria-label="Select all pending leaves"></th><th>Employee</th><th>Type</th><th>Applied on</th><th>Leave dates</th><th class="num">Days</th><th>Reason</th><th></th></tr></thead>
           <tbody>
           {% for item in pending %}
-            <tr>
+            <tr id="pending-{{ item.id }}">
               <td data-label="Select">
                 <input type="checkbox" name="leave_ids" value="{{ item.id }}" form="leaveBulkForm" data-bulk-item aria-label="Select {{ item.employee_name }}">
               </td>
@@ -237,49 +109,57 @@
               <td data-label="Type">
                 <span class="chip {{ 'chip-info' if item.is_paid else 'chip-warn' }}">{{ item.type_label }}</span>
                 {% if item.manager_status == 'approved' and item.manager_action_by %}
-                  <div class="chip chip-ok" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Recommended by Reporting Manager{% if item.manager_action_name %} ({{ item.manager_action_name }}){% endif %}">Mgr Approved</div>
+                  <div class="chip chip-ok t-cap mt-2xs d-iblock" title="Recommended by Reporting Manager{% if item.manager_action_name %} ({{ item.manager_action_name }}){% endif %}">Mgr Approved</div>
                 {% elif item.manager_status == 'bypassed_by_hr' %}
-                  <div class="chip chip-info" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Approved directly by HR without manager review">HR Direct</div>
+                  <div class="chip chip-info t-cap mt-2xs d-iblock" title="Approved directly by HR without manager review">HR Direct</div>
                 {% elif item.status == 'pending_manager' or item.manager_status == 'pending' %}
-                  <div class="chip chip-warn" style="font-size:0.7rem;margin-top:2px;display:inline-block">Awaiting Mgr</div>
+                  <div class="chip chip-warn t-cap mt-2xs d-iblock">Awaiting Mgr</div>
                 {% endif %}
               </td>
-              <td data-label="Applied On">
-                <div style="font-weight:600;font-size:0.85rem">{{ item.applied_date }}</div>
-                {% if item.applied_time %}<div class="small muted" style="font-size:0.75rem">{{ item.applied_time }}</div>{% endif %}
+              <td data-label="Applied on">
+                <div class="w-600 t-cap">{{ item.applied_date }}</div>
+                {% if item.applied_time %}<div class="small muted t-cap">{{ item.applied_time }}</div>{% endif %}
               </td>
-              <td data-label="Leave Dates">
+              <td data-label="Leave dates">
                 <strong>{{ item.from_label }}</strong>{% if item.to_date != item.from_date %} &rarr; <strong>{{ item.to_label }}</strong>{% endif %}
               </td>
-              <td data-label="Days" class="num">{{ item.days | number }}</td>
+              <td data-label="Days" class="num">{{ item.days | number }}
+                {% if item.after %}
+                  <span class="sub balance-after{{ ' is-short' if item.after.left < 0 }}">
+                    {% if item.after.left < 0 %}{{ (0 - item.after.left) | number }} {{ item.after.code }} short{% else %}{{ item.after.left | number }} of {{ item.after.of | number }} {{ item.after.code }} left after this{% endif %}
+                  </span>
+                {% elif item.leave_type == 'unpaid' %}<span class="sub">Unpaid, no balance used</span>{% endif %}
+              </td>
               <td data-label="Reason" class="small">
-                <div style="white-space:pre-wrap;max-width:320px">{{ item.reason or '—' }}</div>
+                <div class="pre-wrap maxw-xs">{{ item.reason or '—' }}</div>
                 {% if item.attachment_files %}
-                  <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">
+                  <div class="mt-xs d-flex gap-xs wrap">
                     {% for att in item.attachment_files %}
-                      <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info" style="font-size:0.72rem;display:inline-flex;align-items:center;gap:3px;text-decoration:none" title="Download {{ att.filename or att.original_name or 'attachment' }}">
-                        📎 {{ att.filename or att.original_name or 'attachment' }}
+                      <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info t-cap d-iflex items-center gap-xs no-underline" title="Download {{ att.filename or att.original_name or 'attachment' }}">
+                        {{ icon('paperclip') }} {{ att.filename or att.original_name or 'attachment' }}
                       </a>
                     {% endfor %}
                   </div>
                 {% endif %}
                 {% if item.manager_note %}
-                  <div class="mt-1" style="background:var(--subtle);border-left:3px solid var(--primary);padding:3px 7px;border-radius:3px;font-size:0.76rem;">
-                    <span style="font-weight:600;color:var(--primary);">👤 Manager{% if item.manager_action_name %} ({{ item.manager_action_name }}){% endif %}:</span> {{ item.manager_note }}
+                  <div class="mt-1 bg-subtle py-xs px-sm r-xs t-cap accent-left">
+                    <span class="w-600 c-primary">{{ icon('user') }} Manager{% if item.manager_action_name %} ({{ item.manager_action_name }}){% endif %}:</span> {{ item.manager_note }}
                   </div>
                 {% endif %}
               </td>
               <td class="actions-cell">
-                <div style="display:flex;gap:.35rem;flex-wrap:wrap;justify-content:flex-end">
-                  <form method="post" action="/leave/{{ item.id }}/approve">
+                <div class="d-flex gap-xs wrap justify-end">
+                  <form method="post" action="/leave/{{ item.id }}/approve" data-row-leaves data-inplace>
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    {{ return_field(request) }}
                     <input type="hidden" name="period" value="{{ period }}">
                     <button class="btn btn-sm btn-primary" type="submit">Approve</button>
                   </form>
                   <form method="post" action="/leave/{{ item.id }}/reject"
                         data-reason-prompt="Reject {{ item.employee_name }}'s leave?" data-reason-label="Reason the employee will see (optional)"
-                        data-reason-confirm="Reject request" data-reason-danger>
+                        data-reason-confirm="Reject request" data-reason-danger data-row-leaves data-inplace>
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    {{ return_field(request) }}
                     <input type="hidden" name="period" value="{{ period }}">
                     <input type="hidden" name="reason" value="">
                     <button class="btn btn-sm btn-danger" type="submit">Reject</button>
@@ -294,10 +174,10 @@
     </div>
   </div>
   {% else %}
-  <div class="card mb-3" style="text-align:center;padding:3rem 1.5rem">
-    <div style="font-size:2.5rem;margin-bottom:0.75rem">🎉</div>
-    <h3 style="margin-bottom:0.35rem">No pending leave requests</h3>
-    <p class="muted small" style="margin:0">All leave applications submitted by employees have been reviewed and approved or rejected.</p>
+  <div class="card mb-3 center empty-pad">
+    <div class="mb-md icon-hero">{{ icon('sparkles') }}</div>
+    <h3 class="mb-xs">No pending leave requests</h3>
+    <p class="muted small m-0">All leave applications submitted by employees have been reviewed and approved or rejected.</p>
   </div>
   {% endif %}
 </div>
@@ -305,9 +185,9 @@
 <!-- ========================================== -->
 <!-- TAB 2: LEAVE RECORDS & HISTORY            -->
 <!-- ========================================== -->
-<div id="tab-pane-records" class="leave-tab-pane">
+<div id="tab-pane-records" class="leave-tab-pane{{ ' active' if active_tab == 'records' }}">
   <div class="card flush mb-3">
-    <div class="card-head" style="flex-wrap:wrap;gap:0.75rem">
+    <div class="card-head wrap gap-md">
       <div>
         <h2>Leave records</h2>
         <div class="small muted">Historical ledger of all approved, pending and cancelled leaves for {{ period_label }}</div>
@@ -315,48 +195,48 @@
       <span class="spacer"></span>
       <form class="filters" method="get" action="/leave">
         <input type="hidden" name="tab" value="records">
-        <div class="field"><input type="month" name="period" value="{{ period }}" aria-label="Month"></div>
+        <div class="field"><input type="month" name="period" value="{{ period }}" aria-label="Month" data-autosubmit></div>
         <div class="field">
-          <select name="leave_type" aria-label="Leave type">
+          <select name="leave_type" aria-label="Leave type" data-autosubmit>
             <option value="all">All types</option>
             {% for value in leave_types %}<option value="{{ value }}" {{ 'selected' if filters.leave_type == value }}>{{ leave_labels[value] }}</option>{% endfor %}
           </select>
         </div>
         <div class="field">
-          <select name="status" aria-label="Status">
+          <select name="status" aria-label="Status" data-autosubmit>
             <option value="all" {{ 'selected' if filters.status == 'all' }}>All statuses</option>
             <option value="approved" {{ 'selected' if filters.status == 'approved' }}>Approved</option>
             <option value="cancelled" {{ 'selected' if filters.status == 'cancelled' }}>Cancelled</option>
           </select>
         </div>
-        <button class="btn" type="submit">Filter</button>
+        <noscript><button class="btn" type="submit">Filter</button></noscript>
       </form>
     </div>
     <div class="table-wrap">
       <table class="data stack">
         <thead>
-          <tr><th>Employee</th><th>Type</th><th>Applied On</th><th>Leave Dates</th><th class="num">Days</th><th>Status</th><th>Reason</th><th></th></tr>
+          <tr><th>Employee</th><th>Type</th><th>Applied on</th><th>Leave dates</th><th class="num">Days</th><th>Status</th><th>Reason</th><th></th></tr>
         </thead>
         <tbody>
         {% for item in leaves %}
-          <tr>
+          <tr id="leave-{{ item.id }}">
             <td data-label="Employee"><a href="/employees/{{ item.employee_id }}"><strong>{{ item.employee_name }}</strong></a>
               <span class="sub">{{ item.employee_code }}{% if item.department %} · {{ item.department }}{% endif %}</span></td>
             <td data-label="Type">
             <span class="chip {{ 'chip-info' if item.is_paid else 'chip-warn' }}">{{ item.type_label }}</span>
             {% if item.manager_status == 'approved' and item.manager_action_by %}
-              <div class="chip chip-ok" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Recommended by Reporting Manager{% if item.manager_action_name %} ({{ item.manager_action_name }}){% endif %}">Mgr Approved</div>
+              <div class="chip chip-ok t-cap mt-2xs d-iblock" title="Recommended by Reporting Manager{% if item.manager_action_name %} ({{ item.manager_action_name }}){% endif %}">Mgr Approved</div>
             {% elif item.manager_status == 'bypassed_by_hr' %}
-              <div class="chip chip-info" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Approved directly by HR without manager review">HR Direct</div>
+              <div class="chip chip-info t-cap mt-2xs d-iblock" title="Approved directly by HR without manager review">HR Direct</div>
             {% elif item.status == 'pending_manager' or item.manager_status == 'pending' %}
-              <div class="chip chip-warn" style="font-size:0.7rem;margin-top:2px;display:inline-block">Awaiting Mgr</div>
+              <div class="chip chip-warn t-cap mt-2xs d-iblock">Awaiting Mgr</div>
             {% endif %}
           </td>
-            <td data-label="Applied On">
-              <div style="font-weight:600;font-size:0.85rem">{{ item.applied_date }}</div>
-              {% if item.applied_time %}<div class="small muted" style="font-size:0.75rem">{{ item.applied_time }}</div>{% endif %}
+            <td data-label="Applied on">
+              <div class="w-600 t-cap">{{ item.applied_date }}</div>
+              {% if item.applied_time %}<div class="small muted t-cap">{{ item.applied_time }}</div>{% endif %}
             </td>
-            <td data-label="Leave Dates">
+            <td data-label="Leave dates">
               <strong>{{ item.from_label }}</strong>{% if item.to_date != item.from_date %} &rarr; {{ item.to_label }}{% endif %}
             </td>
             <td data-label="Days" class="num">{{ item.days | number }}</td>
@@ -364,13 +244,13 @@
               <span class="chip {{ 'chip-ok' if item.status == 'approved' else ('chip-warn' if item.status in ('pending', 'pending_manager') else 'chip-muted') }}">{{ item.status | leave_status }}</span>
             </td>
             <td data-label="Reason">
-              <div style="white-space:pre-wrap;max-width:320px">{{ item.reason or '—' }}</div>
-              {% if item.decision_note %}<div class="small muted" style="margin-top:4px">HR note: {{ item.decision_note }}</div>{% endif %}
+              <div class="pre-wrap maxw-xs">{{ item.reason or '—' }}</div>
+              {% if item.decision_note %}<div class="small muted mt-xs">HR note: {{ item.decision_note }}</div>{% endif %}
               {% if item.attachment_files %}
-                <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">
+                <div class="mt-xs d-flex gap-xs wrap">
                   {% for att in item.attachment_files %}
-                    <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info" style="font-size:0.72rem;display:inline-flex;align-items:center;gap:3px;text-decoration:none" title="Download {{ att.filename or att.original_name or 'attachment' }}">
-                      📎 {{ att.filename or att.original_name or 'attachment' }}
+                    <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info t-cap d-iflex items-center gap-xs no-underline" title="Download {{ att.filename or att.original_name or 'attachment' }}">
+                      {{ icon('paperclip') }} {{ att.filename or att.original_name or 'attachment' }}
                     </a>
                   {% endfor %}
                 </div>
@@ -383,7 +263,8 @@
                         data-confirm="Cancel this leave and restore the attendance days?">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                     <input type="hidden" name="period" value="{{ period }}">
-                    <button class="btn btn-sm btn-danger" type="submit">Cancel</button>
+                    {{ return_field(request) }}
+                    <button class="btn btn-sm btn-danger" type="submit">Cancel leave</button>
                   </form>
                 {% else %}
                   <span class="small muted" title="Past approved leave cannot be cancelled">Past leave</span>
@@ -392,7 +273,7 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="8" class="empty-state">No leave records for {{ period_label }}.</td></tr>
+          <tr><td colspan="8" class="empty-state">Every leave request for {{ period_label }}, approved or not, is listed here. None match; pick another month or clear the filters.</td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -408,21 +289,21 @@
     </div>
     <div class="card-body">
       {% if by_type %}
-        <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(280px, 1fr));gap:0.75rem">
+        <div class="d-grid gap-md grid-fit-lg">
           {% for row in by_type %}
-            <div style="background:var(--subtle);border:1px solid var(--border);border-radius:var(--radius);padding:0.65rem 0.85rem;display:flex;align-items:center;justify-content:space-between">
-              <span style="font-weight:600">{{ row.name }}</span>
-              <span style="display:flex;gap:0.3rem;flex-wrap:wrap">
-                {% if row.paid %}<span class="chip chip-info" style="font-size:0.75rem">PL {{ row.paid | number }}</span>{% endif %}
-                {% if row.sick %}<span class="chip chip-info" style="font-size:0.75rem">SL {{ row.sick | number }}</span>{% endif %}
-                {% if row.casual %}<span class="chip chip-info" style="font-size:0.75rem">CL {{ row.casual | number }}</span>{% endif %}
-                {% if row.unpaid %}<span class="chip chip-warn" style="font-size:0.75rem">LOP {{ row.unpaid | number }}</span>{% endif %}
+            <div class="bg-subtle bordered r-sm py-sm px-md d-flex items-center justify-between">
+              <span class="w-600">{{ row.name }}</span>
+              <span class="d-flex gap-xs wrap">
+                {% if row.paid %}<span class="chip chip-info t-cap">PL {{ row.paid | number }}</span>{% endif %}
+                {% if row.sick %}<span class="chip chip-info t-cap">SL {{ row.sick | number }}</span>{% endif %}
+                {% if row.casual %}<span class="chip chip-info t-cap">CL {{ row.casual | number }}</span>{% endif %}
+                {% if row.unpaid %}<span class="chip chip-warn t-cap">LOP {{ row.unpaid | number }}</span>{% endif %}
               </span>
             </div>
           {% endfor %}
         </div>
       {% else %}
-        <div class="empty-state" style="padding:1.5rem">No leave taken this month.</div>
+        <div class="empty-state p-2xl">Leave taken this month, by type, appears here once a request is approved.</div>
       {% endif %}
     </div>
   </div>
@@ -431,12 +312,12 @@
 <!-- ========================================== -->
 <!-- TAB 3: LEAVE BALANCES (DEFAULT ACTIVE TAB) -->
 <!-- ========================================== -->
-<div id="tab-pane-balances" class="leave-tab-pane active">
+<div id="tab-pane-balances" class="leave-tab-pane{{ ' active' if active_tab == 'balances' }}">
   <div class="card flush">
-    <div class="card-head" style="flex-wrap:wrap;gap:0.75rem">
+    <div class="card-head wrap gap-md">
       <div>
         <h2>Leave balance</h2>
-        <div class="small muted" style="margin-top:2px">
+        <div class="small muted mt-2xs">
           {% if pl_policy_mode == 'fixed' %}
             {{ cycle_label }} · Fixed Annual Quotas (Granted Upfront)
           {% else %}
@@ -445,10 +326,10 @@
         </div>
       </div>
       <span class="spacer"></span>
-      <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
-        <input type="search" id="balanceSearchInput" class="search-input-box" placeholder="🔍 Search employee by name, code..." aria-label="Search employees">
-        <a class="btn btn-sm btn-primary" href="/leave/balances/export.xlsx" title="Export all employee leave balances to Excel (.xlsx)">📊 Export Excel (.xlsx)</a>
-        <button class="btn btn-sm" type="button" onclick="document.getElementById('import-dialog').showModal()" title="Bulk update employee leave quotas">{{ icon('upload') }} Import Quotas</button>
+      <div class="d-flex gap-sm items-center wrap">
+        <input type="search" id="balanceSearchInput" class="search-input-box" placeholder="Search by name or code" aria-label="Search employees">
+        <a class="btn btn-sm btn-primary" href="/leave/balances/export.xlsx" title="Export all employee leave balances to Excel (.xlsx)">{{ icon('bar-chart') }} Export Excel (.xlsx)</a>
+        <button class="btn btn-sm" type="button" data-open-dialog="import-dialog" title="Bulk update employee leave quotas">{{ icon('upload') }} Import quotas</button>
       </div>
     </div>
     <div class="table-wrap">
@@ -457,57 +338,57 @@
           <thead>
             <tr>
               <th>Employee</th>
-              <th class="num" title="Paid Leave: Taken / Total Annual Quota">Paid Leave (PL)</th>
-              <th class="num" title="Sick Leave: Taken / Total Annual Quota">Sick Leave (SL)</th>
-              <th class="num" title="Casual Leave: Taken / Total Annual Quota">Casual Leave (CL)</th>
+              <th class="num" title="Paid Leave: Taken / Total Annual Quota">Paid leave (PL)</th>
+              <th class="num" title="Sick Leave: Taken / Total Annual Quota">Sick leave (SL)</th>
+              <th class="num" title="Casual Leave: Taken / Total Annual Quota">Casual leave (CL)</th>
               <th class="num" title="Loss of Pay / Unpaid days">Unpaid (LOP)</th>
-              <th class="num" title="Total Available / Remaining Paid Days">Total Available</th>
-              <th style="text-align:right">History</th>
+              <th class="num" title="Total Available / Remaining Paid Days">Total available</th>
+              <th class="right">History</th>
             </tr>
           </thead>
           <tbody>
           {% for item in balances %}
             <tr>
               <td data-label="Employee">
-                <a href="/employees/{{ item.employee.id }}" style="font-weight:600">{{ item.employee.name }}</a>
+                <a class="w-600" href="/employees/{{ item.employee.id }}">{{ item.employee.name }}</a>
                 <span class="sub">{{ item.employee.code }}{% if item.employee.department %} · {{ item.employee.department }}{% endif %}</span>
               </td>
-              <td data-label="Paid Leave (PL)" class="num">
-                <span style="font-weight:700;font-variant-numeric:tabular-nums">{{ item.used_pl | number }} / {{ item.accrued | number }}</span>
-                <div class="small muted" style="font-size:0.75rem">{{ item.pl_available | number }} left</div>
+              <td data-label="Paid leave (PL)" class="num">
+                <span class="w-700 tnum">{{ item.used_pl | number }} / {{ item.accrued | number }}</span>
+                <div class="small muted t-cap">{{ item.pl_available | number }} left</div>
               </td>
-              <td data-label="Sick Leave (SL)" class="num">
-                <span style="font-weight:700;font-variant-numeric:tabular-nums">{{ item.used_sl | number }} / {{ item.annual_sl | number }}</span>
-                <div class="small muted" style="font-size:0.75rem">{{ item.sl_available | number }} left</div>
+              <td data-label="Sick leave (SL)" class="num">
+                <span class="w-700 tnum">{{ item.used_sl | number }} / {{ item.annual_sl | number }}</span>
+                <div class="small muted t-cap">{{ item.sl_available | number }} left</div>
               </td>
-              <td data-label="Casual Leave (CL)" class="num">
-                <span style="font-weight:700;font-variant-numeric:tabular-nums">{{ item.used_cl | number }} / {{ item.annual_cl | number }}</span>
-                <div class="small muted" style="font-size:0.75rem">{{ item.cl_available | number }} left</div>
+              <td data-label="Casual leave (CL)" class="num">
+                <span class="w-700 tnum">{{ item.used_cl | number }} / {{ item.annual_cl | number }}</span>
+                <div class="small muted t-cap">{{ item.cl_available | number }} left</div>
               </td>
               <td data-label="Unpaid (LOP)" class="num">
                 {% if item.used_unpaid > 0 %}
-                  <span class="chip chip-warn" style="font-size:0.8rem;font-weight:600">{{ item.used_unpaid | number }}</span>
+                  <span class="chip chip-warn t-cap w-600">{{ item.used_unpaid | number }}</span>
                 {% else %}
                   <span class="muted">0</span>
                 {% endif %}
               </td>
-              <td data-label="Total Available" class="num">
-                <span class="chip {{ 'chip-ok' if item.total_available > 0 else 'chip-danger' }}" style="font-weight:700;font-size:0.85rem">
+              <td data-label="Total available" class="num">
+                <span class="chip {{ 'chip-ok' if item.total_available > 0 else 'chip-danger' }} w-700 t-cap">
                   {{ item.total_available | number }} days
                 </span>
               </td>
-              <td class="actions-cell" style="text-align:right">
+              <td class="actions-cell right">
                 <button type="button" class="btn btn-sm btn-ghost view-leaves-btn"
                         data-emp-id="{{ item.employee.id }}"
                         data-emp-name="{{ item.employee.name }}"
                         data-emp-code="{{ item.employee.code }}"
                         title="View leave history of {{ item.employee.name }}">
-                  👁 History
+                  {{ icon('eye') }} History
                 </button>
               </td>
             </tr>
           {% else %}
-            <tr class="empty-state-row"><td colspan="7" class="empty-state">No employees yet.</td></tr>
+            <tr class="empty-state-row"><td colspan="7" class="empty-state">Leave balances appear here for each employee. <a href="/employees/new">Add an employee</a> to start.</td></tr>
           {% endfor %}
           </tbody>
         {% else %}
@@ -519,7 +400,7 @@
               <th class="num">Leave taken</th>
               <th class="num">Unpaid</th>
               <th class="num">Total available</th>
-              <th style="text-align:right">History</th>
+              <th class="right">History</th>
             </tr>
           </thead>
           <tbody>
@@ -532,42 +413,43 @@
               <td data-label="Leave taken" class="num">{{ item.total_used | number }}</td>
               <td data-label="Unpaid" class="num">{{ item.used_unpaid | number }}</td>
               <td data-label="Total available" class="num">
-                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:3px">
-                  <span class="chip {{ 'chip-ok' if item.total_available >= 0 else 'chip-danger' }}" style="font-weight:700" title="PL: {{ item.pl_available | number }} | SL: {{ item.sl_available | number }} | CL: {{ item.cl_available | number }}">{{ item.total_available | number }} days</span>
-                  <span class="small muted" style="font-size:0.75rem">PL: {{ item.pl_available | number }} · SL: {{ item.sl_available | number }} · CL: {{ item.cl_available | number }}</span>
+                <div class="d-flex col items-end gap-xs">
+                  <span class="chip {{ 'chip-ok' if item.total_available >= 0 else 'chip-danger' }} w-700" title="PL: {{ item.pl_available | number }} | SL: {{ item.sl_available | number }} | CL: {{ item.cl_available | number }}">{{ item.total_available | number }} days</span>
+                  <span class="small muted t-cap">PL: {{ item.pl_available | number }} · SL: {{ item.sl_available | number }} · CL: {{ item.cl_available | number }}</span>
                 </div>
               </td>
-              <td class="actions-cell" style="text-align:right">
+              <td class="actions-cell right">
                 <button type="button" class="btn btn-sm btn-ghost view-leaves-btn"
                         data-emp-id="{{ item.employee.id }}"
                         data-emp-name="{{ item.employee.name }}"
                         data-emp-code="{{ item.employee.code }}"
                         title="View leave history of {{ item.employee.name }}">
-                  👁 History
+                  {{ icon('eye') }} History
                 </button>
               </td>
             </tr>
           {% else %}
-            <tr class="empty-state-row"><td colspan="7" class="empty-state">No employees yet.</td></tr>
+            <tr class="empty-state-row"><td colspan="7" class="empty-state">Leave balances appear here for each employee. <a href="/employees/new">Add an employee</a> to start.</td></tr>
           {% endfor %}
           </tbody>
         {% endif %}
       </table>
     </div>
   </div>
-<div class="card mb-3" id="comp-off" style="margin-top:1rem">
+<div class="card mb-3 mt-lg" id="comp-off">
   <div class="card-head"><h3>Grant comp-off</h3><span class="spacer"></span>
     <span class="small muted">For working a week-off or holiday. The employee can then apply for it as paid leave.</span></div>
-  <form method="post" action="/leave/comp-off" class="card-body" style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end">
+  <form method="post" action="/leave/comp-off" class="card-body d-flex wrap gap-md items-end">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <div class="field" style="min-width:220px;flex:1"><label for="co_emp">Employee</label>
+    {{ return_field(request) }}
+    <div class="field flex-1 minw-md"><label for="co_emp">Employee</label>
       <select id="co_emp" name="employee_id" required>
         <option value="">Choose…</option>
         {% for e in employees %}<option value="{{ e.id }}">{{ e.name }}{% if e.code %} ({{ e.code }}){% endif %}</option>{% endfor %}
       </select></div>
-    <div class="field" style="width:110px"><label for="co_days">Days</label>
+    <div class="field w-110"><label for="co_days">Days</label>
       <input id="co_days" name="days" type="number" step="0.5" min="-10" max="10" value="1" required></div>
-    <div class="field" style="min-width:220px;flex:2"><label for="co_reason">Reason</label>
+    <div class="field minw-md flex-2"><label for="co_reason">Reason</label>
       <input id="co_reason" name="reason" maxlength="200" placeholder="Worked on Sunday, 12 Oct" required></div>
     <button class="btn btn-primary" type="submit">Credit comp-off</button>
   </form>
@@ -578,38 +460,38 @@
 <!-- ========================================== -->
 <!-- TAB 4: HOLIDAYS & RULES                    -->
 <!-- ========================================== -->
-<div id="tab-pane-holidays" class="leave-tab-pane">
+<div id="tab-pane-holidays" class="leave-tab-pane{{ ' active' if active_tab == 'holidays' }}">
   <div class="grid grid-sidebar">
     <div>
       <div class="card mb-3">
         <div class="card-head">
-          <h3>Add Holiday</h3>
+          <h3>Add holiday</h3>
           <span class="spacer"></span>
           <span class="small muted">Company calendar days off</span>
         </div>
         <div class="card-body">
           <form method="post" action="/attendance/holidays" class="mb-3">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <input type="hidden" name="return_to" value="/leave#holidays">
+            <input type="hidden" name="return_to" value="/leave?tab=holidays">
             <div class="form-row cols-2">
               <div class="field"><label for="day">Date</label><input id="day" name="day" type="date" required></div>
-              <div class="field"><label for="name">Holiday Name</label><input id="name" name="name" type="text" placeholder="e.g. Diwali, Eid, Independence Day" required></div>
+              <div class="field"><label for="name">Holiday name</label><input id="name" name="name" type="text" placeholder="e.g. Diwali, Eid, Independence Day" required></div>
             </div>
             <button class="btn btn-primary" type="submit">+ Add holiday</button>
           </form>
 
-          <h4 style="margin:1rem 0 0.5rem;font-size:0.92rem;font-weight:700">Scheduled Holidays</h4>
+          <h4 class="mt-lg mr-0 mb-sm ml-0 t-body w-700">Scheduled holidays</h4>
           <div class="kv">
             {% for item in holidays %}
               <div>
                 <span class="k">{{ item.day | nice_date }}</span>
                 <span class="v">{{ item.name }}
-                  <form method="post" action="/attendance/holidays/delete" style="display:inline"
+                  <form class="d-inline" method="post" action="/attendance/holidays/delete"
                         data-confirm="Remove this holiday?">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                     <input type="hidden" name="holiday_id" value="{{ item.id }}">
-                    <input type="hidden" name="return_to" value="/leave#holidays">
-                    <button class="btn btn-sm btn-ghost" type="submit" title="Delete holiday">✕</button>
+                    <input type="hidden" name="return_to" value="/leave?tab=holidays">
+                    <button class="btn btn-sm btn-danger" type="submit" title="Delete holiday" aria-label="Delete holiday">{{ icon('x') }}</button>
                   </form>
                 </span>
               </div>
@@ -624,7 +506,7 @@
     <div>
       <div class="card">
         <div class="card-head"><h3>Rules in force</h3></div>
-        <div class="card-body small muted" style="line-height:1.6">
+        <div class="card-body small muted lh-loose">
           <p class="mb-2"><strong>Paid / Sick / Casual</strong> — Count against employee's leave balance and are paid in full with zero salary deduction.</p>
           <p class="mb-2"><strong>Unpaid (LOP)</strong> — No balance impact, but the day is treated as Loss of Pay and deducted from monthly salary.</p>
           <p class="mb-2"><strong>Half day</strong> — Single date worth 0.5 day (morning or second half).</p>
@@ -638,14 +520,15 @@
 <!-- ========================================== -->
 <!-- MODAL: APPLY LEAVE FOR AN EMPLOYEE         -->
 <!-- ========================================== -->
-<dialog id="apply-leave-dialog" class="modal-dialog" style="max-width:580px;width:95%;border:none;border-radius:var(--radius-lg);padding:0;box-shadow:0 25px 35px -5px rgba(0,0,0,0.3);background:var(--card);z-index:9990">
-  <div class="card" style="margin:0;border:none">
-    <div class="card-head" style="background:var(--subtle);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem">
-      <h2 style="margin:0;font-size:1.15rem;font-weight:700">Apply Leave for an Employee</h2>
-      <button type="button" class="icon-btn" onclick="document.getElementById('apply-leave-dialog').close()" aria-label="Close">✕</button>
+<dialog id="apply-leave-dialog" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
+  <div class="card m-0 b-0">
+    <div class="card-head bg-subtle bb d-flex items-center justify-between py-lg px-xl">
+      <h2 class="m-0 t-h2 w-700">Apply leave for an employee</h2>
+      <button type="button" class="icon-btn" data-close-dialog="apply-leave-dialog" aria-label="Close">{{ icon('x') }}</button>
     </div>
-    <form method="post" action="/leave/apply" style="padding:1.25rem">
+    <form class="p-xl" method="post" action="/leave/apply">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {{ return_field(request) }}
       <input type="hidden" name="period" value="{{ period }}">
       <div class="form-row cols-2 mb-2">
         <div class="field">
@@ -671,22 +554,22 @@
         <div class="field"><label for="to_date">To</label><input id="to_date" name="to_date" type="date" value="{{ today.isoformat() }}"></div>
         <div class="field">
           <label>Half day</label>
-          <div class="checkline" style="padding-top:.5rem">
+          <div class="checkline pt-sm">
             <input id="half_day" name="half_day" type="checkbox" value="1">
-            <label for="half_day" style="margin:0">Only half day</label>
+            <label class="m-0" for="half_day">Only half day</label>
           </div>
         </div>
       </div>
       <div class="field mb-2"><label for="reason">Reason</label><input id="reason" name="reason" type="text" placeholder="family function, medical, …"></div>
       <label class="checkline mb-3"><input type="checkbox" name="allow_negative" value="1"> Allow beyond the leave balance (recorded in the audit log)</label>
       
-      <div style="background:var(--subtle);padding:0.6rem 0.85rem;border-radius:var(--radius);font-size:0.78rem;color:var(--muted);margin-bottom:1.25rem">
-        💡 Leave applied by HR is approved immediately and added to daily attendance.
+      <div class="bg-subtle py-sm px-md r-sm t-cap muted mb-xl">
+        {{ icon('info') }} Leave applied by HR is approved immediately and added to daily attendance.
       </div>
 
-      <div style="display:flex;gap:0.75rem;justify-content:flex-end">
-        <button class="btn" type="button" onclick="document.getElementById('apply-leave-dialog').close()">Cancel</button>
-        <button class="btn btn-primary" type="submit">Apply Leave</button>
+      <div class="d-flex gap-md justify-end">
+        <button class="btn" type="button" data-close-dialog="apply-leave-dialog">Cancel</button>
+        <button class="btn btn-primary" type="submit">Apply leave</button>
       </div>
     </form>
   </div>
@@ -695,43 +578,43 @@
 <!-- ========================================== -->
 <!-- MODAL: BULK IMPORT LEAVE QUOTAS            -->
 <!-- ========================================== -->
-<dialog id="import-dialog" class="modal-dialog" style="max-width:540px;width:95%;border:none;border-radius:var(--radius-lg);padding:0;box-shadow:0 20px 25px -5px rgba(0,0,0,0.25);background:var(--card)">
-  <div class="card" style="margin:0;border:none">
-    <div class="card-head" style="background:var(--subtle);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem">
-      <h2 style="margin:0;font-size:1.15rem;font-weight:700">Bulk Import Leave Quotas</h2>
-      <button type="button" class="icon-btn" onclick="document.getElementById('import-dialog').close()" aria-label="Close">✕</button>
+<dialog id="import-dialog" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
+  <div class="card m-0 b-0">
+    <div class="card-head bg-subtle bb d-flex items-center justify-between py-lg px-xl">
+      <h2 class="m-0 t-h2 w-700">Bulk import leave quotas</h2>
+      <button type="button" class="icon-btn" data-close-dialog="import-dialog" aria-label="Close">{{ icon('x') }}</button>
     </div>
-    <form id="import-quotas-form" method="post" action="/leave/balances/import" enctype="multipart/form-data" style="padding:1.25rem">
+    <form class="p-xl" id="import-quotas-form" method="post" action="/leave/balances/import" enctype="multipart/form-data">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <p class="small muted mb-3" style="line-height:1.5">
+      <p class="small muted mb-3 lh-body">
         Upload your updated <strong>Excel (.xlsx)</strong> or CSV file to update leave quotas for Paid Leave (PL), Sick Leave (SL), and Casual Leave (CL).
       </p>
 
       <div class="field mb-3">
-        <label for="quota-file" style="font-weight:600">Select Excel (.xlsx) or CSV File</label>
-        <input id="quota-file" name="file" type="file" accept=".xlsx,.xls,.csv" required style="width:100%;padding:0.4rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--subtle)">
+        <label class="w-600" for="quota-file">Select Excel (.xlsx) or CSV file</label>
+        <input class="w-full p-sm bordered r-sm bg-subtle" id="quota-file" name="file" type="file" accept=".xlsx,.xls,.csv" required>
       </div>
 
-      <div style="background:var(--subtle);padding:0.75rem 1rem;border-radius:var(--radius);font-size:0.82rem;margin-bottom:1.25rem;line-height:1.5">
-        <strong>💡 Pro Workflow:</strong> Click <strong>Export Excel (.xlsx)</strong> above, edit the quota numbers, and upload that exact file here!
+      <div class="bg-subtle py-md px-lg r-sm t-cap mb-xl lh-body">
+        <strong>{{ icon('info') }} Pro Workflow:</strong> Click <strong>Export Excel (.xlsx)</strong> above, edit the quota numbers, and upload that exact file here!
         <br><span class="muted">• Only changed rows will update. Unchanged rows are skipped.
         <br>• Valid rows will update even if a few rows contain calculation/formatting errors.</span>
       </div>
 
       <!-- Live Progress Bar -->
-      <div id="import-progress-wrap" style="display:none;margin-bottom:1.25rem">
-        <div style="display:flex;justify-content:space-between;font-size:0.82rem;font-weight:600;margin-bottom:0.35rem">
-          <span id="import-status-text" style="color:var(--primary)">Reading spreadsheet rows...</span>
-          <span id="import-pct-text" style="color:var(--muted)">0%</span>
+      <div class="mb-xl" id="import-progress-wrap" style="display: none">
+        <div class="d-flex justify-between t-cap w-600 mb-xs">
+          <span class="c-primary" id="import-status-text">Reading spreadsheet rows…</span>
+          <span class="muted" id="import-pct-text">0%</span>
         </div>
-        <div style="background:var(--subtle);border:1px solid var(--border);border-radius:10px;height:10px;overflow:hidden">
-          <div id="import-progress-bar" style="width:0%;height:100%;background:var(--primary);transition:width 0.2s ease"></div>
+        <div class="bg-subtle bordered r-lg ov-hidden h-dot">
+          <div class="bg-primary h-full" id="import-progress-bar" style="width: 0%"></div>
         </div>
       </div>
 
-      <div style="display:flex;gap:0.75rem;justify-content:flex-end">
-        <button class="btn" type="button" id="import-cancel-btn" onclick="document.getElementById('import-dialog').close()">Cancel</button>
-        <button class="btn btn-primary" type="submit" id="import-submit-btn">Upload &amp; Update Quotas</button>
+      <div class="d-flex gap-md justify-end">
+        <button class="btn" type="button" id="import-cancel-btn" data-close-dialog="import-dialog">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="import-submit-btn">Upload &amp; update quotas</button>
       </div>
     </form>
   </div>
@@ -740,37 +623,37 @@
 <!-- ========================================== -->
 <!-- MODAL: IMPORT RESULT SUMMARY               -->
 <!-- ========================================== -->
-<dialog id="import-result-dialog" class="modal-dialog" {% if import_summary %}open{% endif %} style="max-width:580px;width:95%;border:none;border-radius:var(--radius-lg);padding:0;box-shadow:0 25px 35px -5px rgba(0,0,0,0.3);background:var(--card);z-index:9999">
-  <div class="card" style="margin:0;border:none">
-    <div class="card-head" style="background:var(--subtle);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem">
-      <div style="display:flex;align-items:center;gap:0.5rem">
-        <span id="res-icon" style="font-size:1.2rem">{{ icon('check-circle') if import_summary and not import_summary.errors else icon('alert') }}</span>
-        <h2 style="margin:0;font-size:1.15rem;font-weight:700">Leave Quotas Import Summary</h2>
+<dialog id="import-result-dialog" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md" {% if import_summary %}open{% endif %}>
+  <div class="card m-0 b-0">
+    <div class="card-head bg-subtle bb d-flex items-center justify-between py-lg px-xl">
+      <div class="d-flex items-center gap-sm">
+        <span class="t-h2" id="res-icon">{{ icon('check-circle') if import_summary and not import_summary.errors else icon('alert') }}</span>
+        <h2 class="m-0 t-h2 w-700">Leave quotas import summary</h2>
       </div>
-      <button type="button" class="icon-btn" onclick="document.getElementById('import-result-dialog').close()" aria-label="Close">✕</button>
+      <button type="button" class="icon-btn" data-close-dialog="import-result-dialog" aria-label="Close">{{ icon('x') }}</button>
     </div>
-    <div style="padding:1.25rem">
-      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:0.75rem;margin-bottom:1.25rem">
-        <div style="background:#F0FDF4;border:1px solid #BBF7D0;padding:0.75rem;border-radius:var(--radius);text-align:center">
-          <div id="res-updated" style="font-size:1.5rem;font-weight:800;color:#16A34A">{{ import_summary.updated if import_summary else 0 }}</div>
-          <div style="font-size:0.78rem;font-weight:600;color:#15803D;text-transform:uppercase">Updated</div>
+    <div class="p-xl">
+      <div class="d-grid gap-md mb-xl cols-3">
+        <div class="bg-ok-soft bordered bc-ok-soft p-md r-sm center">
+          <div class="t-h1 w-700 c-ok" id="res-updated">{{ import_summary.updated if import_summary else 0 }}</div>
+          <div class="t-cap w-600 c-ok">Updated</div>
         </div>
-        <div style="background:#F8FAFC;border:1px solid #E2E8F0;padding:0.75rem;border-radius:var(--radius);text-align:center">
-          <div id="res-unchanged" style="font-size:1.5rem;font-weight:800;color:#64748B">{{ import_summary.unchanged if import_summary else 0 }}</div>
-          <div style="font-size:0.78rem;font-weight:600;color:#475569;text-transform:uppercase">No Change</div>
+        <div class="bg-subtle bordered p-md r-sm center">
+          <div class="t-h1 w-700 muted" id="res-unchanged">{{ import_summary.unchanged if import_summary else 0 }}</div>
+          <div class="t-cap w-600 muted">No Change</div>
         </div>
-        <div id="res-errors-box" style="background:#F8FAFC;border:1px solid #E2E8F0;padding:0.75rem;border-radius:var(--radius);text-align:center">
-          <div id="res-errors-count" style="font-size:1.5rem;font-weight:800;color:#94A3B8">{{ (import_summary.errors | length) if import_summary and import_summary.errors else 0 }}</div>
-          <div id="res-errors-label" style="font-size:0.78rem;font-weight:600;color:#64748B;text-transform:uppercase">Mistakes / Errors</div>
+        <div class="bg-subtle bordered p-md r-sm center" id="res-errors-box">
+          <div class="t-h1 w-700 muted" id="res-errors-count">{{ (import_summary.errors | length) if import_summary and import_summary.errors else 0 }}</div>
+          <div class="t-cap w-600 muted" id="res-errors-label">Mistakes / Errors</div>
         </div>
       </div>
 
-      <div id="res-errors-container" style="margin-bottom:1.25rem;display:{% if import_summary and import_summary.errors %}block{% else %}none{% endif %}">
-        <div style="font-weight:700;font-size:0.88rem;color:#B91C1C;margin-bottom:0.4rem">
+      <div class="mb-xl" id="res-errors-container" style="display:{% if import_summary and import_summary.errors %}block{% else %}none{% endif %}">
+        <div class="w-700 t-cap c-danger mb-sm">
           Row Calculation &amp; Formatting Mistakes:
         </div>
-        <div style="max-height:170px;overflow-y:auto;background:#FEF2F2;border:1px solid #FECACA;border-radius:var(--radius);padding:0.6rem 0.8rem;font-size:0.8rem;color:#991B1B">
-          <ul id="res-errors-list" style="margin:0;padding-left:1.2rem;line-height:1.5">
+        <div class="ov-y-auto bg-danger-soft bordered bc-danger-soft r-sm py-sm px-md t-cap c-danger maxh-sm">
+          <ul class="m-0 pl-xl lh-body" id="res-errors-list">
             {% if import_summary and import_summary.errors %}
               {% for err in import_summary.errors %}
                 <li>{{ err }}</li>
@@ -780,12 +663,12 @@
         </div>
       </div>
 
-      <div id="res-success-message" style="display:{% if import_summary and not import_summary.errors %}block{% else %}none{% endif %};background:#F0FDF4;border:1px solid #BBF7D0;color:#15803D;padding:0.75rem 1rem;border-radius:var(--radius);font-size:0.85rem;margin-bottom:1.25rem">
-        ✓ Quota spreadsheet processed successfully with zero mistakes.
+      <div class="bg-ok-soft bordered bc-ok-soft c-ok py-md px-lg r-sm t-cap mb-xl" id="res-success-message" style="display:{% if import_summary and not import_summary.errors %}block{% else %}none{% endif %}">
+        {{ icon('check') }} Every row in the quota spreadsheet was imported.
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:0.5rem">
-        <button class="btn btn-primary" type="button" onclick="location.reload()">Done &amp; Refresh Table</button>
+      <div class="d-flex justify-end gap-sm">
+        <button class="btn btn-primary" type="button" data-reload>Done &amp; refresh table</button>
       </div>
     </div>
   </div>
@@ -794,47 +677,47 @@
 <!-- ========================================== -->
 <!-- MODAL: EMPLOYEE LEAVE HISTORY VIEWER       -->
 <!-- ========================================== -->
-<dialog id="leave-history-dialog" class="modal-dialog" style="max-width:820px;width:95%;border:none;border-radius:var(--radius-lg);padding:0;box-shadow:0 25px 35px -5px rgba(0,0,0,0.35);background:var(--card);z-index:9998">
-  <div class="card" style="margin:0;border:none">
-    <div class="card-head" style="background:var(--subtle);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem">
+<dialog id="leave-history-dialog" class="modal-dialog b-0 r-lg p-0 bg-paper modal-xl">
+  <div class="card m-0 b-0">
+    <div class="card-head bg-subtle bb d-flex items-center justify-between py-lg px-xl">
       <div>
-        <div style="display:flex;align-items:center;gap:0.5rem">
-          <span style="font-size:1.2rem">📋</span>
-          <h2 id="lh-emp-name" style="margin:0;font-size:1.15rem;font-weight:700">Leave History</h2>
+        <div class="d-flex items-center gap-sm">
+          <span class="t-h2">{{ icon('file-text') }}</span>
+          <h2 class="m-0 t-h2 w-700" id="lh-emp-name">Leave history</h2>
         </div>
-        <div id="lh-emp-meta" class="small muted" style="margin-top:2px;font-size:0.8rem"></div>
+        <div id="lh-emp-meta" class="small muted mt-2xs t-cap"></div>
       </div>
-      <button type="button" class="icon-btn" onclick="document.getElementById('leave-history-dialog').close()" aria-label="Close">✕</button>
+      <button type="button" class="icon-btn" data-close-dialog="leave-history-dialog" aria-label="Close">{{ icon('x') }}</button>
     </div>
-    <div style="padding:1.25rem">
+    <div class="p-xl">
       <!-- Balance metrics cards -->
-      <div id="lh-balance-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));gap:0.6rem;margin-bottom:1.25rem">
-        <div style="background:var(--subtle);border:1px solid var(--border);border-radius:var(--radius);padding:0.6rem;text-align:center">
-          <div style="font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase">Paid Leave (PL)</div>
-          <div id="lh-bal-pl" style="font-size:1.2rem;font-weight:800;color:var(--text);margin-top:2px">0 / 0</div>
-          <div id="lh-left-pl" class="small muted" style="font-size:0.72rem">0 left</div>
+      <div class="d-grid gap-sm mb-xl grid-fit-xs" id="lh-balance-grid">
+        <div class="bg-subtle bordered r-sm p-sm center">
+          <div class="t-cap w-700 muted">Paid Leave (PL)</div>
+          <div class="t-h2 w-700 ink mt-2xs" id="lh-bal-pl">0 / 0</div>
+          <div id="lh-left-pl" class="small muted t-cap">0 left</div>
         </div>
-        <div style="background:var(--subtle);border:1px solid var(--border);border-radius:var(--radius);padding:0.6rem;text-align:center">
-          <div style="font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase">Sick Leave (SL)</div>
-          <div id="lh-bal-sl" style="font-size:1.2rem;font-weight:800;color:var(--text);margin-top:2px">0 / 0</div>
-          <div id="lh-left-sl" class="small muted" style="font-size:0.72rem">0 left</div>
+        <div class="bg-subtle bordered r-sm p-sm center">
+          <div class="t-cap w-700 muted">Sick Leave (SL)</div>
+          <div class="t-h2 w-700 ink mt-2xs" id="lh-bal-sl">0 / 0</div>
+          <div id="lh-left-sl" class="small muted t-cap">0 left</div>
         </div>
-        <div style="background:var(--subtle);border:1px solid var(--border);border-radius:var(--radius);padding:0.6rem;text-align:center">
-          <div style="font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase">Casual Leave (CL)</div>
-          <div id="lh-bal-cl" style="font-size:1.2rem;font-weight:800;color:var(--text);margin-top:2px">0 / 0</div>
-          <div id="lh-left-cl" class="small muted" style="font-size:0.72rem">0 left</div>
+        <div class="bg-subtle bordered r-sm p-sm center">
+          <div class="t-cap w-700 muted">Casual Leave (CL)</div>
+          <div class="t-h2 w-700 ink mt-2xs" id="lh-bal-cl">0 / 0</div>
+          <div id="lh-left-cl" class="small muted t-cap">0 left</div>
         </div>
-        <div style="background:var(--subtle);border:1px solid var(--border);border-radius:var(--radius);padding:0.6rem;text-align:center">
-          <div style="font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase">Unpaid (LOP)</div>
-          <div id="lh-bal-unpaid" style="font-size:1.2rem;font-weight:800;color:#DC2626;margin-top:2px">0</div>
-          <div class="small muted" style="font-size:0.72rem">salary deducted</div>
+        <div class="bg-subtle bordered r-sm p-sm center">
+          <div class="t-cap w-700 muted">Unpaid (LOP)</div>
+          <div class="t-h2 w-700 c-danger mt-2xs" id="lh-bal-unpaid">0</div>
+          <div class="small muted t-cap">salary deducted</div>
         </div>
       </div>
 
       <!-- History Table -->
-      <div class="table-wrap" style="border:1px solid var(--border);border-radius:var(--radius);max-height:340px;overflow-y:auto">
-        <table class="data stack" style="margin:0;font-size:0.85rem">
-          <thead style="position:sticky;top:0;background:var(--subtle);z-index:2">
+      <div class="table-wrap bordered r-sm ov-y-auto maxh-md">
+        <table class="data stack m-0 t-cap">
+          <thead class="bg-subtle sticky-top z-2">
             <tr>
               <th>Dates</th>
               <th>Type</th>
@@ -845,19 +728,20 @@
             </tr>
           </thead>
           <tbody id="lh-table-body">
-            <tr><td colspan="6" class="empty-state" style="padding:2rem;text-align:center">Loading leave history...</td></tr>
+            <tr><td colspan="6" class="empty-state p-3xl center">Loading leave history…</td></tr>
           </tbody>
         </table>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;margin-top:1.25rem">
-        <button class="btn" type="button" onclick="document.getElementById('leave-history-dialog').close()">Close</button>
+      <div class="d-flex justify-end mt-xl">
+        <button class="btn" type="button" data-close-dialog="leave-history-dialog">Close</button>
       </div>
     </div>
   </div>
 </dialog>
 
 <script>
+var PAPERCLIP = {{ icon('paperclip') | tojson }};
 // Tab Switching Function (Exposed globally for onclick)
 function switchLeaveTab(tabName) {
   var tabs = ['pending', 'records', 'balances', 'holidays'];
@@ -873,29 +757,26 @@ function switchLeaveTab(tabName) {
     if (kpi) kpi.classList.toggle('active', t === tabName);
   });
 
-  // Update URL hash smoothly without reloading
+  // Keep the tab in the address (?tab=) so reloads, redirects and Back reopen it.
   if (history.replaceState) {
-    history.replaceState(null, null, '#' + tabName);
+    var url = new URL(window.location.href);
+    url.searchParams.set('tab', tabName);
+    if (tabs.indexOf((url.hash || '').slice(1)) !== -1) url.hash = '';
+    history.replaceState(history.state, '', url.pathname + url.search + url.hash);
   }
+  tabs.forEach(function(t) {
+    var btn = document.getElementById('btn-tab-' + t);
+    if (btn) btn.setAttribute('aria-selected', t === tabName ? 'true' : 'false');
+  });
 }
 
 (function() {
-  // 1. Initial Tab Selection:
-  // - Tab 3 (balances) is the default active tab.
-  // - If URL has hash (#pending, #records, #holidays), switch to that.
-  // - If URL query string has ?status or ?leave_type or ?tab=records, switch to 'records'.
-  var initialTab = 'balances';
-  var urlParams = new URLSearchParams(window.location.search);
-  var hash = (window.location.hash || '').replace('#', '');
-
-  if (hash && ['pending', 'records', 'balances', 'holidays'].indexOf(hash) !== -1) {
-    initialTab = hash;
-  } else if (urlParams.get('tab')) {
-    initialTab = urlParams.get('tab');
-  } else if (urlParams.has('leave_type') || urlParams.has('status')) {
-    initialTab = 'records';
+  // 1. The server already opened the right tab (?tab=, filters, or Pending when
+  // anything waits). Old links ending in #pending / #holidays still work.
+  var legacy = (window.location.hash || '').replace('#', '');
+  if (['pending', 'records', 'balances', 'holidays'].indexOf(legacy) !== -1) {
+    switchLeaveTab(legacy);
   }
-  switchLeaveTab(initialTab);
 
   // 2. Client-side Search for Leave Balances Table
   var searchInput = document.getElementById('balanceSearchInput');
@@ -936,7 +817,7 @@ function switchLeaveTab(tabName) {
       var progress = 10;
       progressBar.style.width = progress + '%';
       progressPct.textContent = progress + '%';
-      progressStatus.textContent = 'Uploading spreadsheet...';
+      progressStatus.textContent = 'Uploading spreadsheet…';
 
       var timer = setInterval(function() {
         if (progress < 85) {
@@ -944,8 +825,8 @@ function switchLeaveTab(tabName) {
           if (progress > 85) progress = 85;
           progressBar.style.width = progress + '%';
           progressPct.textContent = progress + '%';
-          if (progress > 40) progressStatus.textContent = 'Verifying employee codes and formulas...';
-          if (progress > 70) progressStatus.textContent = 'Validating quotas & applying updates...';
+          if (progress > 40) progressStatus.textContent = 'Verifying employee codes and formulas…';
+          if (progress > 70) progressStatus.textContent = 'Validating quotas & applying updates…';
         }
       }, 150);
 
@@ -1008,10 +889,10 @@ function switchLeaveTab(tabName) {
 
     errCountEl.textContent = errorsCount;
     if (errorsCount > 0) {
-      errBox.style.background = '#FEF2F2';
-      errBox.style.borderColor = '#FECACA';
-      errCountEl.style.color = '#DC2626';
-      errLabelEl.style.color = '#B91C1C';
+      errBox.style.background = 'var(--danger-soft)';
+      errBox.style.borderColor = 'var(--danger-border)';
+      errCountEl.style.color = 'var(--danger)';
+      errLabelEl.style.color = 'var(--danger)';
       errContainer.style.display = 'block';
       succMsg.style.display = 'none';
 
@@ -1022,13 +903,13 @@ function switchLeaveTab(tabName) {
         errList.appendChild(li);
       });
     } else {
-      errBox.style.background = '#F8FAFC';
-      errBox.style.borderColor = '#E2E8F0';
-      errCountEl.style.color = '#94A3B8';
-      errLabelEl.style.color = '#64748B';
+      errBox.style.background = 'var(--subtle)';
+      errBox.style.borderColor = 'var(--border)';
+      errCountEl.style.color = 'var(--faint)';
+      errLabelEl.style.color = 'var(--muted)';
       errContainer.style.display = 'none';
       succMsg.style.display = 'block';
-      succMsg.textContent = '✓ All ' + (s.total_rows || 0) + ' row(s) were successfully verified and processed with zero mistakes.';
+      succMsg.textContent = 'All ' + (s.total_rows || 0) + ' row(s) were checked and saved.';
     }
 
     resDialog.showModal();
@@ -1044,7 +925,7 @@ function switchLeaveTab(tabName) {
       var modal = document.getElementById('leave-history-dialog');
       document.getElementById('lh-emp-name').textContent = 'Leave History: ' + empName;
       document.getElementById('lh-emp-meta').textContent = 'Code: ' + empCode;
-      document.getElementById('lh-table-body').innerHTML = '<tr><td colspan="6" class="empty-state" style="padding:2rem;text-align:center">Loading leave records...</td></tr>';
+      document.getElementById('lh-table-body').innerHTML = '<tr><td colspan="6" class="empty-state p-3xl center">Loading leave records…</td></tr>';
       modal.showModal();
 
       fetch('/leave/employee/' + empId + '/history', {
@@ -1072,7 +953,7 @@ function switchLeaveTab(tabName) {
         tbody.innerHTML = '';
 
         if (!data.leaves || data.leaves.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="6" class="empty-state" style="padding:2rem;text-align:center">No leave requests recorded for this employee.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="6" class="empty-state p-3xl center">No leave requests recorded for this employee.</td></tr>';
           return;
         }
 
@@ -1085,7 +966,7 @@ function switchLeaveTab(tabName) {
             datesHtml += ' &rarr; <strong>' + esc(l.to_label) + '</strong>';
           }
           if (l.days === 0.5) {
-            datesHtml += ' <span class="chip" style="font-size:0.7rem;padding:1px 5px">Half day</span>';
+            datesHtml += ' <span class="chip t-cap py-2xs px-xs">Half day</span>';
           }
 
           var waiting = l.status === 'pending' || l.status === 'pending_manager';
@@ -1096,26 +977,26 @@ function switchLeaveTab(tabName) {
           if (l.attachment_files && l.attachment_files.length > 0) {
             attHtml = l.attachment_files.map(function(a) {
               var name = esc(a.filename || a.original_name || 'attachment');
-              return '<a href="/leave/attachment/' + encodeURIComponent(a.stored_name || '') + '" target="_blank" rel="noopener" class="chip chip-info" style="font-size:0.72rem;display:inline-flex;align-items:center;gap:3px;text-decoration:none;margin-right:3px" title="Download ' + name + '">📎 ' + name + '</a>';
+              return '<a href="/leave/attachment/' + encodeURIComponent(a.stored_name || '') + '" target="_blank" rel="noopener" class="chip chip-info t-cap d-iflex items-center gap-xs no-underline mr-xs" title="Download ' + name + '">' + PAPERCLIP + name + '</a>';
             }).join(' ');
           }
 
           var reasonHtml = esc(l.reason || '—');
           if (l.decision_note) {
-            reasonHtml += '<div class="small muted" style="margin-top:4px">HR note: ' + esc(l.decision_note) + '</div>';
+            reasonHtml += '<div class="small muted mt-xs">HR note: ' + esc(l.decision_note) + '</div>';
           }
 
-          tr.innerHTML = '<td>' + datesHtml + '<div class="small muted" style="font-size:0.73rem">' + esc(l.applied_label) + '</div></td>' +
+          tr.innerHTML = '<td>' + datesHtml + '<div class="small muted t-cap">' + esc(l.applied_label) + '</div></td>' +
                          '<td data-label="Type">' + typeChip + '</td>' +
                          '<td data-label="Days" class="num font-bold">' + esc(l.days) + '</td>' +
                          '<td data-label="Status">' + statusChip + '</td>' +
-                         '<td data-label="Reason" style="white-space:pre-wrap;font-size:0.82rem">' + reasonHtml + '</td>' +
+                         '<td class="pre-wrap t-cap" data-label="Reason">' + reasonHtml + '</td>' +
                          '<td data-label="Attachments">' + attHtml + '</td>';
           tbody.appendChild(tr);
         });
       })
       .catch(function(err) {
-        document.getElementById('lh-table-body').innerHTML = '<tr><td colspan="6" class="empty-state" style="color:var(--danger)">Failed to load: ' + window.escapeHtml(err.message) + '</td></tr>';
+        document.getElementById('lh-table-body').innerHTML = '<tr><td colspan="6" class="empty-state c-danger">Failed to load: ' + window.escapeHtml(err.message) + '</td></tr>';
       });
     });
   });

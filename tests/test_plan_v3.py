@@ -66,6 +66,7 @@ def test_sec03_reset_does_not_reenable_disabled_login(storage: Storage, settings
 from app.services import attendance as attendance_service  # noqa: E402
 from app.services import employees as employees_service  # noqa: E402
 from app.services import orgtime, payroll, tax  # noqa: E402
+from tests.conftest import flash_of
 
 
 def _next_period(settings) -> str:
@@ -94,7 +95,7 @@ def test_pay07_only_draft_runs_can_be_deleted(hr_client: TestClient, storage: St
     payroll.set_run_status(storage, "2026-01", "paid")
     token = csrf_of(hr_client, "/payroll")
     response = hr_client.post("/payroll/delete", data={"_csrf": token, "period": "2026-01"}, follow_redirects=False)
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     assert payroll.get_run(storage, "2026-01") is not None
 
 
@@ -224,7 +225,7 @@ def test_att03_register_matches_payslips(storage: Storage, settings):
         assert row["totals"]["lop_days"] == calc["lop_days"], row["employee"]["name"]
         assert row["totals"]["payable_days"] == calc["present_days"] + calc["paid_leave_days"]
     joiner_row = next(r for r in register["rows"] if r["employee"]["id"] == joiner["id"])
-    assert joiner_row["cells"][0]["code"] == "–" and joiner_row["totals"]["absent"] == 0
+    assert joiner_row["cells"][0]["code"] == "" and joiner_row["cells"][0]["cls"] == "not_employed" and joiner_row["totals"]["absent"] == 0
 
 
 # ---------------------------------------------------------------- leave (step 4)
@@ -340,7 +341,7 @@ def test_pay10_finalised_month_is_locked(hr_client: TestClient, storage: Storage
     token = csrf_of(hr_client, "/settings")
     response = hr_client.post("/attendance/holidays", data={"_csrf": token, "day": "2026-08-15", "name": "I-Day"},
                               follow_redirects=False)
-    assert "err=" in response.headers["location"]
+    assert "err" in flash_of(response)
     # reopening unlocks it again
     payroll.reopen_run(storage, AUG)
     attendance_service.mark_manual(storage, employee_id=aarav["id"], work_date="2026-08-05", status="absent")

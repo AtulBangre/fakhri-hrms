@@ -50,8 +50,11 @@
     var body = table.tBodies[0];
     var result = [];
     Array.prototype.forEach.call(body ? body.rows : [], function (row) {
+      // Main rows carry an id too (#leave-12, the return anchor), so an id alone does
+      // not make a helper: helpers are the collapsed rows opened from the row above.
       var isHelper = row.classList.contains("detail-row") || row.classList.contains("m-detail") ||
-        row.classList.contains("m-only") || row.id || row.cells.length !== width;
+        row.classList.contains("m-only") || (row.id && row.classList.contains("hidden")) ||
+        row.hasAttribute("data-belongs-to") || row.cells.length !== width;
       if (isHelper && result.length) {
         result[result.length - 1].rows.push(row);
       } else if (!isHelper) {
@@ -61,10 +64,26 @@
     return result;
   }
 
-  function sortBy(table, index, button) {
+  /* Search text and sort order survive a reload and Back, per page and table (N11). */
+  function memoryKey(table, what) {
+    var tables = Array.prototype.slice.call(document.querySelectorAll("table.data, table.register"));
+    return "hrms_table:" + window.location.pathname + ":" + tables.indexOf(table) + ":" + what;
+  }
+  function remember(table, what, value) {
+    try {
+      if (value === null || value === "") window.sessionStorage.removeItem(memoryKey(table, what));
+      else window.sessionStorage.setItem(memoryKey(table, what), value);
+    } catch (e) { /* private mode */ }
+  }
+  function recall(table, what) {
+    try { return window.sessionStorage.getItem(memoryKey(table, what)); } catch (e) { return null; }
+  }
+
+  function sortBy(table, index, button, direction) {
     var head = table.tHead.rows[0];
     var th = head.cells[index];
-    var ascending = th.getAttribute("aria-sort") !== "ascending";
+    var ascending = direction ? direction === "ascending" : th.getAttribute("aria-sort") !== "ascending";
+    remember(table, "sort", index + ":" + (ascending ? "ascending" : "descending"));
     Array.prototype.forEach.call(head.cells, function (cell) { cell.removeAttribute("aria-sort"); });
     th.setAttribute("aria-sort", ascending ? "ascending" : "descending");
 
@@ -149,6 +168,7 @@
     count.className = "table-count small muted";
     count.setAttribute("role", "status");
     input.addEventListener("input", function () {
+      remember(table, "q", input.value.trim());
       var words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
       var list = groups(table);
       var shown = 0;
@@ -162,6 +182,11 @@
     });
     bar.appendChild(input);
     bar.appendChild(count);
+    var saved = recall(table, "q");
+    if (saved) {
+      input.value = saved;
+      input.dispatchEvent(new Event("input"));
+    }
   }
 
   function init(table) {
@@ -180,6 +205,12 @@
     if (bar.children.length) {
       var wrap = table.closest(".table-wrap") || table;
       wrap.parentNode.insertBefore(bar, wrap);
+    }
+    var sorted = !serverSide && recall(table, "sort");
+    if (sorted) {
+      var parts = sorted.split(":");
+      var column = parseInt(parts[0], 10);
+      if (column >= 0 && column < table.tHead.rows[0].cells.length) sortBy(table, column, null, parts[1]);
     }
   }
 

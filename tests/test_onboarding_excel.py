@@ -260,5 +260,5 @@ def test_e2e_provision_with_logo_excel_and_rollback(tmp_path: Path):
         follow_redirects=False,
     )
     assert bad_resp.status_code == 303
-    assert "err=" in bad_resp.headers["location"]
+    assert "err=" in bad_resp.headers["location"]  # platform portal keeps messages in the URL
     assert not (settings.data_dir / "tenants" / "broken-org").exists()

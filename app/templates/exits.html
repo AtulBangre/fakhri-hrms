@@ -2,6 +2,7 @@
 {% block title %}Exits & F&F · {{ org_name }} HRMS{% endblock %}
 
 {% block content %}
+{% set _bq = back_query(request) %}
 <div class="page-head">
   <div class="titles">
     <h1>Exits &amp; full and final</h1>
@@ -31,17 +32,17 @@
         <tbody>
         {% for row in rows %}
           <tr>
-            <td data-label="Employee"><a href="/exits/{{ row.id }}"><strong>{{ row.name }}</strong></a>
+            <td data-label="Employee"><a href="/exits/{{ row.id }}{{ _bq }}"><strong>{{ row.name }}</strong></a>
               <span class="sub">{{ row.code }}{% if row.department %} · {{ row.department }}{% endif %}</span></td>
             <td data-label="Type">{{ row.type_label }}<span class="sub">by {{ row.initiated_by }}</span></td>
             <td data-label="Notice from" class="nowrap">{{ row.resignation_date | nice_date }}</td>
             <td data-label="Last day" class="nowrap"><strong>{{ row.last_working_day | nice_date }}</strong></td>
             <td data-label="Status"><span class="chip {{ {'requested':'chip-warn','approved':'chip-info','settled':'chip-ok'}.get(row.status, 'chip-muted') }}">{{ row.status | status_label }}</span></td>
             <td data-label="F&amp;F net" class="num">{{ row.fnf_net | money if row.fnf_net is not none else '—' }}</td>
-            <td class="actions-cell"><a class="btn btn-sm" href="/exits/{{ row.id }}">Open</a></td>
+            <td class="actions-cell"><a class="btn btn-sm" href="/exits/{{ row.id }}{{ _bq }}">Open</a></td>
           </tr>
         {% else %}
-          <tr><td colspan="7" class="empty-state">No exits in this view.</td></tr>
+          <tr><td colspan="7" class="empty-state">Resignations and full and final settlements appear here. None match this view; record one with <strong>Record exit</strong>.</td></tr>
         {% endfor %}
         </tbody>
       </table>

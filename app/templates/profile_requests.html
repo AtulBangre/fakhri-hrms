@@ -21,7 +21,7 @@
       <thead><tr><th>Employee</th><th>Field</th><th>Current</th><th>Requested</th><th>When</th><th></th></tr></thead>
       <tbody>
       {% for item in pending %}
-        <tr>
+        <tr id="req-{{ item.id }}">
           <td data-label="Employee">
             <a href="/employees/{{ item.employee_id }}"><strong>{{ item.employee_name }}</strong></a>
             <span class="sub">{{ item.employee_code }}</span>
@@ -37,16 +37,18 @@
           </td>
           <td data-label="When" class="small nowrap">{{ item.requested_at[:16].replace('T', ' ') }}</td>
           <td class="actions-cell">
-            <div style="display:flex;gap:.3rem;flex-wrap:wrap;justify-content:flex-end">
-              <form method="post" action="/profile-requests/{{ item.id }}/approve">
+            <div class="d-flex gap-xs wrap justify-end">
+              <form method="post" action="/profile-requests/{{ item.id }}/approve" data-row-leaves data-inplace>
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                {{ return_field(request) }}
                 <button class="btn btn-sm btn-primary" type="submit">Approve</button>
               </form>
               <form method="post" action="/profile-requests/{{ item.id }}/reject"
-                    data-confirm="Reject this change?">
+                    data-confirm="Reject this change?" data-row-leaves data-inplace>
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                {{ return_field(request) }}
                 {% if item.is_face %}
-                  <input name="note" type="text" placeholder="Reason, shown to the employee" aria-label="Reason for rejecting" style="min-width:11rem">
+                  <input class="minw-sm" name="note" type="text" placeholder="Reason, shown to the employee" aria-label="Reason for rejecting">
                 {% else %}
                   <input type="hidden" name="note" value="">
                 {% endif %}
@@ -56,7 +58,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="6" class="empty-state">No pending requests.</td></tr>
+        <tr><td colspan="6" class="empty-state">When staff ask to change their bank, address or phone details, the request waits here for you. Nothing is waiting.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -79,7 +81,7 @@
           <td data-label="When" class="small nowrap">{{ (item.decided_at or '')[:16].replace('T', ' ') }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="6" class="empty-state">No decisions yet.</td></tr>
+        <tr><td colspan="6" class="empty-state">Requests you approve or reject are listed here for reference.</td></tr>
       {% endfor %}
       </tbody>
     </table>

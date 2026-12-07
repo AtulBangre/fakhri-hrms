@@ -4,21 +4,21 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>Organisation Hierarchy</h1>
+    <h1>Organisation hierarchy</h1>
     <div class="sub">{{ total_active }} active employees across {{ departments | length }} departments</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/employees">Employee List</a>
-    <a class="btn" href="/employees/bulk-update">Bulk Update</a>
-    <a class="btn btn-primary" href="/employees/new">Add Employee</a>
+    <a class="btn" href="/employees">Employee list</a>
+    <a class="btn" href="/employees/bulk-update">Bulk update</a>
+    <a class="btn btn-primary" href="/employees/new">Add employee</a>
   </div>
 </div>
 
 <div class="card mb-3">
   <div class="card-body">
-    <div class="field" style="max-width: 340px;">
-      <label for="orgSearch">Filter Team Members</label>
-      <input id="orgSearch" type="text" placeholder="Search by name, role or code...">
+    <div class="field maxw-xs">
+      <label for="orgSearch">Filter team members</label>
+      <input id="orgSearch" type="text" placeholder="Search by name, role or code…">
     </div>
   </div>
 </div>
@@ -28,20 +28,20 @@
     <div class="list-row" style="padding-left:{{ 0.75 + depth * 1.25 }}rem">
       <span class="avatar">{{ m.name | initials }}</span>
       <div class="grow">
-        <a href="/employees/{{ m.id }}" style="color:inherit;text-decoration:none"><strong>{{ m.name }}</strong></a>
+        <a class="c-inherit no-underline" href="/employees/{{ m.id }}"><strong>{{ m.name }}</strong></a>
         <span class="sub muted">{{ m.code }}{% if m.designation %} · {{ m.designation }}{% endif %}{% if m.department %} · {{ m.department }}{% endif %}</span>
       </div>
       {% if m.reports %}<span class="chip chip-primary">{{ m.reports | length }} direct report{{ '' if m.reports | length == 1 else 's' }}</span>{% endif %}
     </div>
     {% if m.reports and depth < 12 %}
-      <ul class="org-children" style="list-style:none;margin:0;padding:0">
+      <ul class="org-children list-none m-0 p-0">
         {% for child in m.reports %}{{ person_node(child, depth + 1) }}{% endfor %}
       </ul>
     {% endif %}
   </li>
 {%- endmacro %}
 
-<nav class="ios-segmented-control mb-3" aria-label="Chart view" style="display:flex;max-width:420px">
+<nav class="ios-segmented-control mb-3 d-flex maxw-sm" aria-label="Chart view">
   <a class="ios-segmented-btn {{ 'active' if view != 'departments' }}" href="?view=reporting" {% if view != 'departments' %}aria-current="page"{% endif %}>Reporting lines</a>
   <a class="ios-segmented-btn {{ 'active' if view == 'departments' }}" href="?view=departments" {% if view == 'departments' %}aria-current="page"{% endif %}>By department</a>
 </nav>
@@ -50,8 +50,8 @@
 <div class="card flush" id="orgTreeContainer">
   <div class="card-head"><h2>Who reports to whom</h2><span class="spacer"></span>
     <span class="small muted">Set a reporting manager on each employee's profile</span></div>
-  <ul style="list-style:none;margin:0;padding:0">
-    {% for m in roots %}{{ person_node(m, 0) }}{% else %}<li class="empty-state">No active employees found.</li>{% endfor %}
+  <ul class="list-none m-0 p-0">
+    {% for m in roots %}{{ person_node(m, 0) }}{% else %}<li class="empty-state">Who reports to whom is drawn here from each person&rsquo;s manager. <a href="/employees/new">Add an employee</a> to start.</li>{% endfor %}
   </ul>
 </div>
 {% else %}
@@ -68,11 +68,11 @@
           <div class="list-row member-node" data-search="{{ (m.name ~ ' ' ~ m.code ~ ' ' ~ (m.designation or '')) | lower }}">
             <span class="avatar">{{ m.name | initials }}</span>
             <div class="grow">
-              <a href="/employees/{{ m.id }}" style="color:inherit;text-decoration:none">
+              <a class="c-inherit no-underline" href="/employees/{{ m.id }}">
                 <strong>{{ m.name }}</strong>
               </a>
               <span class="sub muted">
-                {{ m.code }}{% if m.designation %} · <span style="color:var(--ink)">{{ m.designation }}</span>{% endif %}
+                {{ m.code }}{% if m.designation %} · <span class="ink">{{ m.designation }}</span>{% endif %}
               </span>
             </div>
             <a class="btn btn-sm btn-ghost" href="/employees/{{ m.id }}">Profile</a>
@@ -82,7 +82,7 @@
     </details>
   {% else %}
     <div class="card">
-      <div class="card-body empty-state">No active employees found.</div>
+      <div class="card-body empty-state">Departments appear here once you <a href="/employees/new">add employees</a>.</div>
     </div>
   {% endfor %}
 </div>

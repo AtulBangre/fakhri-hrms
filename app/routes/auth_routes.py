@@ -116,7 +116,7 @@ def login_submit(
         link_token = auth.issue_password_link(storage, user["id"])
         storage.audit(actor=user["username"], action="password_change_required", entity="user", entity_id=user["id"])
         return redirect(f"/set-password?token={link_token}",
-                        ok="Welcome! Please choose your own password to finish signing in.")
+                        ok="Welcome. Choose your own password to finish signing in.")
     # B20: Delete initial credentials upon successful HR login and purge legacy files
     if user["role"] == ROLE_HR:
         for fname in ("initial_credentials.txt", "employee_portal_logins.txt"):
@@ -308,7 +308,7 @@ def support_login(request: Request, token: str = ""):
         "SELECT * FROM users WHERE role IN ('admin', 'hr') AND active = 1 ORDER BY id ASC LIMIT 1"
     )
     if admin_row is None:
-        raise HTTPException(status_code=404, detail="No active admin login found for this organization.")
+        raise HTTPException(status_code=404, detail="No active admin login found for this organisation.")
 
     admin_user = dict(admin_row)
     admin_user["tenant_slug"] = slug
@@ -383,7 +383,7 @@ def _mobile_handoff(request: Request, token: str):
     if user_row.get("must_change_password"):
         link_token = auth.issue_password_link(storage, user_row["id"])
         return redirect(f"/set-password?token={link_token}",
-                        ok="Welcome! Please choose your own password to finish signing in.")
+                        ok="Welcome. Choose your own password to finish signing in.")
 
     user_dict = dict(user_row)
     user_dict["tenant_slug"] = slug
@@ -431,6 +431,10 @@ def logout(request: Request, csrf: str = Form("", alias="_csrf")):
         storage.audit(actor=session.username, action="logout", entity="user", entity_id=session.id)
     response = RedirectResponse("/login", status_code=303)
     clear_session_cookie(response, settings)
+    # Pages are cached privately so Back works; on a shared computer the next person
+    # must not be able to page back through them. "cache" leaves the kiosk's offline
+    # queue (IndexedDB / Cache Storage) alone.
+    response.headers["Clear-Site-Data"] = '"cache"'
     return response
 
 
@@ -571,7 +575,7 @@ async def face_login(
             "face_unclear": "Face was unclear. Look straight at the camera.",
             "multiple_faces": "Only one person should be in the camera frame.",
         }
-        msg = reasons.get(identification.retry_reason, "Please look straight at the camera and hold still.")
+        msg = reasons.get(identification.retry_reason, "Look straight at the camera and hold still.")
         return JSONResponse({"ok": False, "detail": msg}, status_code=400)
 
     # Match employee via resolve_face_match

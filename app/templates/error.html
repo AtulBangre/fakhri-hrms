@@ -2,12 +2,12 @@
 {% block title %}{{ title }} · {{ org_name }} HRMS{% endblock %}
 
 {% block content %}
-<div class="card" style="max-width:640px;margin:2rem auto">
+<div class="card my-3xl mx-auto maxw-lg">
   <div class="card-body">
     <div class="empty-state">
-      <h1 style="font-size:1.3rem">{{ code }} — {{ title }}</h1>
+      <h1 class="t-h2">{{ code }} — {{ title }}</h1>
       <p class="muted">{{ detail }}</p>
-      <div class="grid grid-2 mt-3" style="max-width:420px;margin:0 auto">
+      <div class="grid grid-2 mt-3 mx-auto maxw-sm">
         <a class="btn btn-primary" href="{{ '/kiosk' if user and user.is_kiosk else '/dashboard' }}">Back to safety</a>
         <a class="btn" href="/attendance">Attendance board</a>
       </div>

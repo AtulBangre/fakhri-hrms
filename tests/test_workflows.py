@@ -13,6 +13,7 @@ from app.db import Storage
 from app.services import appraisal, attendance as attendance_service, employees as employees_service
 from app.services import exits, orgtime, payroll, regularization
 from tests.helpers import csrf_of
+from tests.conftest import flash_of
 
 
 def _last_working_day(storage, settings, back: int = 2) -> date:
@@ -33,7 +34,7 @@ def test_employee_requests_and_hr_approves_a_correction(
         "_csrf": token, "work_date": day.isoformat(), "requested_status": "present",
         "check_in": "09:40", "check_out": "18:35", "reason": "Scanner did not detect me",
     }, follow_redirects=False)
-    assert "ok=" in response.headers["location"], response.headers["location"]
+    assert "ok" in flash_of(response), response.headers["location"]
     assert "correction pending" in ess_client.get(f"/me/attendance?period={day.isoformat()[:7]}").text
 
     request_id = regularization.list_requests(storage, employee_id=employee_id)[0]["id"]
@@ -83,7 +84,7 @@ def test_bulk_approve_and_withdraw(hr_client: TestClient, storage: Storage, sett
     token = csrf_of(hr_client, "/attendance/regularizations")
     response = hr_client.post("/attendance/regularizations/bulk",
                               data={"_csrf": token, "action": "approve", "ids": ids}, follow_redirects=False)
-    assert "2+request" in response.headers["location"]
+    assert "2 request" in flash_of(response).get("ok", "")
     assert all(regularization.get(storage, i)["status"] == "approved" for i in ids)
     regularization.withdraw(storage, third["id"], employee_id=staff[2]["id"])
     assert regularization.get(storage, third["id"])["status"] == "withdrawn"
@@ -230,7 +231,7 @@ def test_settings_form_saves_everything_at_once(hr_client: TestClient, storage: 
         "_csrf": token, "shift_start": "10:00", "week_off_days__present": "1", "week_off_days": ["5", "6"],
         "notice_period_days": "45",
     }, follow_redirects=False)
-    assert "Saved" in response.headers["location"]
+    assert "Saved" in flash_of(response).get("ok", "")
     assert storage.get_setting("shift_start") == "10:00"
     assert storage.get_setting("week_off_days") == "5,6"
     assert storage.get_setting("notice_period_days") == "45"
@@ -242,7 +243,12 @@ def test_sidebar_shows_pending_badges(hr_client: TestClient, storage: Storage, s
                           check_in="09:30", check_out="18:30", reason="scanner missed me")
     page = hr_client.get("/dashboard").text
     assert '<em class="badge-count">1</em>' in page
-    assert "Attendance corrections" in page
+    # ui-ux.md 9.1: "Waiting for you" names each queue inline and opens it
+    assert '<a href="/attendance/regularizations"><strong>1</strong> attendance correction</a>' in page
+    # the phone's Approvals tab carries the same count
+    assert 'href="/approvals"' in page
+    queues = hr_client.get("/approvals").text
+    assert "Attendance corrections" in queues and '<span class="badge-count">1</span>' in queues
 
 
 def test_number_filter_keeps_half_days():

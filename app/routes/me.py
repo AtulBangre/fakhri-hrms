@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from ..auth import SessionUser, require_employee, verify_form_csrf
 from fastapi import Response
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..forms import failed, keep_form, parse_amount
 from ..entitlements import require_module
 from ..pdf import filename_for, payslip_document, render_payslip
 from .. import notify
@@ -222,6 +223,12 @@ def request_regularization(
     reason: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "correction", error, page=f"/me/attendance?period={period}&request=1" if period else "/me/attendance?request=1", field=field)
+        return failed(my_attendance(request, user=user, storage=storage, settings=settings, period=period))
+
     period = work_date[:7] if len(work_date) >= 7 else None
     try:
         regularization.submit(
@@ -230,7 +237,7 @@ def request_regularization(
             actor=user.username,
         )
     except employees_service.ValidationError as exc:
-        return redirect("/me/attendance", err=str(exc), period=period, request="1")
+        return refused(exc)
     return redirect("/me/attendance", period=period,
                     ok=f"Correction for {orgtime.human_date(work_date)} sent to HR.")
 
@@ -366,6 +373,12 @@ async def request_leave(
     attachments: list[UploadFile] = File(default=[]),
 ):
     verify_form_csrf(user, csrf)
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "leave-apply", error, page="/me/leave", field=field)
+        return failed(my_leave(request, user=user, storage=storage, settings=settings))
+
     employee = _me(storage, user)
 
     # Validate every supporting document before anything is saved, so a rejected file is
@@ -373,17 +386,17 @@ async def request_leave(
     from ..uploads import UploadError, delete_file, read_capped, save_upload, sniff
     chosen = [u for u in (attachments or []) if u and u.filename and u.filename.strip()]
     if len(chosen) > 6:
-        return redirect("/me/leave", err="Attach at most 6 documents to one request.")
+        return refused("Attach at most 6 documents to one request.", field="attachments")
     payloads: list[tuple[str, bytes]] = []
     for upload in chosen:
         try:
             data = read_capped(upload.file)
         except UploadError as exc:
-            return redirect("/me/leave", err=f"{upload.filename}: {exc}")
+            return refused(f"{upload.filename}: {exc}", field="attachments")
         if not data:
             continue
         if sniff(data) is None:
-            return redirect("/me/leave", err=f"{upload.filename}: only PDF, JPG, PNG or WebP files can be attached.")
+            return refused(f"{upload.filename}: only PDF, JPG, PNG or WebP files can be attached.", field="attachments")
         payloads.append((upload.filename, data))
 
     stored_attachments: list[dict[str, Any]] = []
@@ -392,7 +405,7 @@ async def request_leave(
         try:
             enforce_storage_quota(settings, getattr(request.state, "tenant", None), sum(len(d) for _, d in payloads))
         except UploadError as exc:
-            return redirect("/me/leave", err=str(exc))
+            return refused(exc)
     for filename, data in payloads:
         stored = save_upload(settings, "leave", data, original_name=filename)
         stored_attachments.append({
@@ -420,7 +433,7 @@ async def request_leave(
     except employees_service.ValidationError as exc:
         for item in stored_attachments:  # the request was refused: do not keep its files
             delete_file(settings, "leave", item["stored_name"])
-        return redirect("/me/leave", err=str(exc))
+        return refused(exc)
 
     leave = result["leave"]
 
@@ -499,7 +512,7 @@ def cancel_my_request(
     if leave is None or leave["employee_id"] != int(user.employee_id or 0):
         return redirect("/me/leave", err="That request was not found in your account.")
     if leave["status"] == "approved":
-        return redirect("/me/leave", err="That leave is already approved — please speak to HR to cancel it.")
+        return redirect("/me/leave", err="That leave is already approved. Ask HR to cancel it.")
     if leave["status"] not in ("pending", "pending_manager"):
         # a rejected or cancelled request is history; "withdrawing" it would rewrite that history
         return redirect("/me/leave", err=f"That request is already {leave['status']}.")
@@ -711,8 +724,8 @@ def my_loans(
 @router.post("/loans/apply", dependencies=[Depends(require_module("loans_expenses"))])
 def apply_loan_route(
     request: Request,
-    principal_amount: float = Form(...),
-    monthly_emi: float = Form(0.0),
+    principal_amount: str = Form(""),
+    monthly_emi: str = Form("0"),
     loan_type: str = Form("salary_advance"),
     reason: str = Form(""),
     csrf: str = Form("", alias="_csrf"),
@@ -721,8 +734,16 @@ def apply_loan_route(
     settings=Depends(get_settings_dep),
 ):
     verify_form_csrf(user, csrf)
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "loan-request", error, page="/me/loans", field=field)
+        return failed(my_loans(request, user=user, storage=storage))
+
     employee = _me(storage, user)
     try:
+        principal_amount = parse_amount(principal_amount, "principal_amount")
+        monthly_emi = parse_amount(monthly_emi, "monthly_emi", 0.0)
         loan_id = loans_service.apply_loan(
             storage,
             employee_id=employee["id"],
@@ -732,9 +753,9 @@ def apply_loan_route(
             reason=reason,
         )
     except employees_service.ValidationError as exc:
-        return redirect("/me/loans", err=str(exc))
+        return refused(exc)
     except Exception as exc:
-        return redirect("/me/loans", err=f"Failed to submit loan request: {exc}")
+        return refused(f"The request could not be sent: {exc}")
 
     # Send multi-channel notifications
     loan_label = loan_type.replace("_", " ").title()

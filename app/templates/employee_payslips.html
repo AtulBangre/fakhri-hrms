@@ -8,17 +8,17 @@
     <div class="sub">{{ employee.code }} · {{ employee.department or 'No department' }} · current gross {{ employee.monthly_gross | money }}/month</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/employees/{{ employee.id }}">← Employee profile</a>
+    <a class="btn" href="/employees/{{ employee.id }}">{{ icon('chevron-left') }} Employee profile</a>
     <a class="btn" href="/payroll">Payroll runs</a>
   </div>
 </div>
 
 {% set total_retention = slips | map(attribute='retention_amount') | select('number') | sum %}
 {% if total_retention > 0 or employee.retention_enabled %}
-<div class="card mb-3" style="background:var(--subtle);border:1px solid var(--border);padding:1rem;">
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+<div class="card mb-3 bg-subtle bordered p-lg">
+  <div class="d-flex justify-between items-center wrap gap-md">
     <div>
-      <strong style="color:var(--primary);font-size:1rem;">Salary Retention Fund Ledger</strong>
+      <strong class="c-primary t-body">Salary Retention Fund Ledger</strong>
       <div class="small muted">
         {% if employee.retention_enabled %}
           Plan: {{ employee.retention_percent | round(0) | int }}% of Monthly Gross for first {{ employee.retention_months }} months ·
@@ -26,9 +26,9 @@
         100% refundable at Full & Final (F&F) Settlement
       </div>
     </div>
-    <div style="text-align:right;">
-      <span class="muted small" style="display:block;">Total Accumulated:</span>
-      <strong style="font-size:1.25rem;color:var(--primary);">{{ total_retention | money2 }}</strong>
+    <div class="right">
+      <span class="muted small d-block">Total Accumulated:</span>
+      <strong class="t-h2 c-primary">{{ total_retention | money2 }}</strong>
     </div>
   </div>
 </div>

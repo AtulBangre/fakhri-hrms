@@ -66,7 +66,7 @@ def test_org_chart_page(client_and_storage):
 
     res = client.get("/employees/chart")
     assert res.status_code == 200
-    assert "Organisation Hierarchy" in res.text
+    assert "Organisation hierarchy" in res.text
 
 
 def test_bulk_update_flow(client_and_storage):
@@ -212,7 +212,7 @@ def test_attendance_register_filter_ui(client_and_storage):
     res = client.get("/attendance/register")
     assert res.status_code == 200
     assert "statusQuickFilter" in res.text
-    assert "Filter Exceptions" in res.text
+    assert "Show only" in res.text and "Has unpaid leave (U)" in res.text
 
 
 def test_supabase_sync_helpers(client_and_storage):

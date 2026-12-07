@@ -169,13 +169,13 @@ def add_asset(
     tag = (tag or "").strip().upper()
     name = (name or "").strip()
     if not tag:
-        raise ValueError("An asset needs a tag (e.g. FITS-LAP-001).")
+        raise employees_service.ValidationError("An asset needs a tag (e.g. FITS-LAP-001).", field="tag")
     if not name:
-        raise ValueError("An asset needs a name.")
+        raise employees_service.ValidationError("An asset needs a name.", field="name")
     if category not in ASSET_CATEGORIES:
         category = "other"
     if storage.query_one("SELECT id FROM assets WHERE tag = ?", (tag,)):
-        raise ValueError(f"Asset tag '{tag}' already exists.")
+        raise employees_service.ValidationError(f"Asset tag '{tag}' already exists.", field="tag")
 
     storage.execute(
         """
@@ -347,19 +347,19 @@ def submit_claim(
     try:
         amount = float(amount)
     except (TypeError, ValueError):
-        raise ValueError("Enter a valid amount.") from None
+        raise employees_service.ValidationError("Enter a valid amount.", field="amount") from None
     if amount <= 0:
-        raise ValueError("The amount must be greater than zero.")
+        raise employees_service.ValidationError("The amount must be greater than zero.", field="amount")
     if amount > 500_000:
-        raise ValueError("That amount looks wrong — split the claim or ask HR.")
+        raise employees_service.ValidationError("That amount looks wrong — split the claim or ask HR.", field="amount")
     if category not in EXPENSE_CATEGORIES:
         category = "other"
     try:
         day = orgtime.parse_date(expense_date)
     except ValueError:
-        raise ValueError("Enter a valid expense date.") from None
+        raise employees_service.ValidationError("Enter a valid expense date.", field="expense_date") from None
     if day > orgtime.today(settings):
-        raise ValueError("The expense date cannot be in the future.")
+        raise employees_service.ValidationError("The expense date cannot be in the future.", field="expense_date")
 
     receipt_name = receipt_mime = None
     receipt_size = None

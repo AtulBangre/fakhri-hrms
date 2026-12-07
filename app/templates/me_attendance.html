@@ -10,7 +10,7 @@
   </div>
   <div class="att-actions">
     <form class="inline-form att-month-form" method="get" action="/me/attendance">
-      <input name="period" type="month" value="{{ period }}" aria-label="Month" onchange="this.form.submit()" style="width:auto">
+      <input class="w-auto" name="period" type="month" value="{{ period }}" aria-label="Month" data-autosubmit>
     </form>
     <a class="btn att-today-btn" href="/me/attendance">This month</a>
     <div class="att-cta-row">
@@ -20,12 +20,13 @@
   </div>
 </div>
 
-<div class="card mb-3 {{ '' if open_request else 'hidden' }}" id="request-correction">
+<div class="card mb-3 {{ '' if open_request or (form_feedback and form_feedback.form == 'correction') else 'hidden' }}" id="request-correction">
   <div class="card-head"><h2>Request an attendance correction</h2><span class="spacer"></span>
     <button class="btn btn-sm btn-ghost" type="button" data-toggle-row="request-correction">{{ icon('x') }} Close</button></div>
   <div class="card-body">
     <form method="post" action="/me/attendance/regularize" id="request-correction-form" data-autosave="1">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {{ form_errors(request, 'correction') }}
       <div class="form-row cols-4">
         <div class="field"><label for="rc-date">Date</label>
           <input id="rc-date" name="work_date" type="date" required min="{{ oldest_fixable }}" max="{{ today_iso }}" value="{{ today_iso }}"></div>
@@ -63,13 +64,13 @@
 <div class="card flush mb-3">
   <div class="card-head"><h2>{{ period_label }}</h2></div>
   {% if days %}
-  <div class="weekly-strip-wrap mobile-only" style="padding:0.75rem 0.85rem 0;">
+  <div class="weekly-strip-wrap mobile-only pt-md pr-md pb-0 pl-md">
     <div class="weekly-strip">
       {% for day in days[-7:] if not day.is_future %}
         <div class="weekly-day-pill {{ 'today' if day.is_today else '' }}">
           <span class="day-name">{{ day.weekday[:3] }}</span>
           <span class="day-num">{{ day.day.strftime('%d') }}</span>
-          <span class="status-dot {{ day.status }}" title="{{ day.status_label }}"></span>
+          <span class="status-dot {{ day.status | status_mark }}" title="{{ day.status_label }}"></span>
         </div>
       {% endfor %}
     </div>
@@ -134,13 +135,13 @@
             {% if row.status == 'pending' %}
               <form method="post" action="/me/attendance/regularize/{{ row.id }}/withdraw" data-confirm="Withdraw this request?">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                <button class="btn btn-sm btn-ghost" type="submit">Withdraw</button>
+                <button class="btn btn-sm btn-ghost" type="submit">Withdraw request</button>
               </form>
             {% endif %}
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="6" class="empty-state">No correction requests yet.</td></tr>
+        <tr><td colspan="6" class="empty-state">If a day is marked wrongly, ask HR to fix it with <strong>Request an attendance correction</strong>. Your requests appear here.</td></tr>
       {% endfor %}
       </tbody>
     </table>

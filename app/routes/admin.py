@@ -20,13 +20,52 @@ from ..auth import (
 )
 from ..config import SETTING_DEFS
 from ..db import utcnow_iso
-from ..deps import get_face, get_settings_dep, get_storage, redirect, render
+from ..deps import get_face, get_settings_dep, get_storage, redirect, render, return_target
 from ..entitlements import require_module
 from ..face import FaceServiceUnavailable
 from ..services import employees as employees_service
 from ..services import orgtime
 
 router = APIRouter(prefix="/settings", tags=["settings"])
+
+
+#: Settings sections (ui-ux.md 9.3): each has its own address, and saving comes back to it.
+#: (slug, label, icon, what it holds)
+SETTINGS_SECTIONS = (
+    ("organisation", "Organisation", "building", "Company name, currency, notice period"),
+    ("attendance", "Attendance", "clock-edit", "Office hours, weekly offs, late rules"),
+    ("leave", "Leave", "leave", "Quotas, carry forward, holidays"),
+    ("payroll", "Payroll", "coins", "Pay days, statutory deductions, payslip delivery"),
+    ("shifts", "Shifts", "clock", "Named shifts and the default shift"),
+    ("logins", "Logins", "key", "HR, staff and kiosk logins"),
+    ("permissions", "Permissions", "shield", "What each staff login can see and do"),
+    ("kiosk", "Kiosk & face", "scan", "Gate scanner, self-punch, face service"),
+    ("messaging", "Messaging", "message", "Email and WhatsApp delivery"),
+    ("integrations", "Integrations", "plug", "Cloud database mirror"),
+    ("data", "Data & audit", "file", "Audit trail, backups, housekeeping"),
+)
+SECTION_SLUGS = {slug for slug, *_ in SETTINGS_SECTIONS}
+
+#: Old ``/settings#anchor`` links and where that anchor lives now.
+ANCHOR_SECTIONS = {
+    "settings-form": "organisation", "logins": "logins", "add-login": "logins", "team": "permissions",
+    "face": "kiosk", "email": "messaging", "whatsapp": "messaging", "supabase": "integrations",
+    "shifts": "shifts", "holidays": "leave", "server-notes": "data", "audit": "data",
+}
+
+
+def _visible_sections(storage, settings, request: Request) -> list[tuple]:
+    from ..entitlements import ALL_MODULES, effective_modules
+
+    tenant = getattr(request.state, "tenant", None)
+    mods = (effective_modules(tenant) if getattr(settings, "saas_mode", False) and tenant is not None
+            else set(ALL_MODULES))
+    hidden = set()
+    if "biometric_kiosk" not in mods:
+        hidden.add("kiosk")
+    if getattr(settings, "saas_mode", False):
+        hidden.add("integrations")  # the cloud mirror is managed by the platform
+    return [s for s in SETTINGS_SECTIONS if s[0] not in hidden]
 
 
 @router.get("")
@@ -37,6 +76,26 @@ def settings_page(
     settings=Depends(get_settings_dep),
     face=Depends(get_face),
 ):
+    """``/settings``: the section list on phones; Organisation beside it on wider screens."""
+    return _settings_section(request, user, storage, settings, face, "organisation", explicit=False)
+
+
+@router.get("/{section}")
+def settings_section(
+    request: Request,
+    section: str,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+    face=Depends(get_face),
+):
+    sections = _visible_sections(storage, settings, request)
+    if section not in {s[0] for s in sections}:
+        raise HTTPException(status_code=404, detail="No such settings section.")
+    return _settings_section(request, user, storage, settings, face, section, explicit=True)
+
+
+def _settings_section(request, user, storage, settings, face, section: str, *, explicit: bool):
     health = face.health()
     collection = None
     if health.get("ok"):
@@ -59,11 +118,19 @@ def settings_page(
         d for d in SETTING_DEFS
         if not (is_saas and (d[0].startswith("supabase_") or d[0] in LOCKED_SAAS_SETTING_KEYS))
     ]
+    sections = _visible_sections(storage, settings, request)
+    current = next(s for s in sections if s[0] == section) if section in {s[0] for s in sections} else sections[0]
     return render(
         request,
         "settings.html",
         active="settings",
         user=user,
+        sections=sections,
+        section=current[0],
+        section_label=current[1],
+        section_hint=current[3],
+        explicit=explicit,
+        anchor_sections=ANCHOR_SECTIONS,
         defs=visible_defs,
         saas_mode=is_saas,
         permission_defs=PERMISSION_DEFS,
@@ -194,14 +261,16 @@ def save_value(
     key: str = Form(...),
     value: str = Form(""),
     value_multi: list[str] = Form([]),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/settings")
     key = key.strip()
     if getattr(settings, "saas_mode", False) and key in LOCKED_SAAS_SETTING_KEYS:
         raise HTTPException(status_code=403, detail="Platform-level infrastructure keys cannot be modified by tenants.")
     kinds = {definition[0]: definition[3] for definition in SETTING_DEFS}
     if key not in kinds:
-        return redirect("/settings", err=f"Unknown setting '{key}'.")
+        return redirect(back, err=f"Unknown setting '{key}'.")
     if kinds[key] == "weekdays":
         # checkboxes: an unticked box is simply absent, so "none ticked" is valid
         value = ",".join(str(day) for day in sorted(orgtime.parse_weekdays(",".join(value_multi))))
@@ -211,7 +280,7 @@ def save_value(
     storage.set_setting(key, value.strip())
     storage.audit(actor=user.username, action="update_setting", entity="settings", entity_id=key,
                   detail=value.strip()[:120])
-    return redirect("/settings", ok=f"Setting saved: {key}.")
+    return redirect(back, ok=f"Setting saved: {key}.")
 
 
 @router.post("/values")
@@ -224,6 +293,7 @@ async def save_values(
     """Save the whole rules form at once (only keys that actually changed)."""
     form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
+    back = return_target(str(form.get("return_to") or ""), "/settings")
     current = storage.all_settings()
     changed = []
     for key, default, _label, kind, _help in SETTING_DEFS:
@@ -241,7 +311,7 @@ async def save_values(
                 try:
                     float(value)
                 except ValueError:
-                    return redirect("/settings", err=f"{_label} must be a number.")
+                    return redirect(back, err=f"{_label} must be a number.")
         else:
             continue
         if value != current.get(key, default):
@@ -271,8 +341,8 @@ async def save_values(
                     storage.execute(f"UPDATE shifts SET {', '.join(updates)} WHERE id = ?", tuple(params))
         storage.audit(actor=user.username, action="update_settings", entity="settings",
                       detail=", ".join(changed)[:200])
-        return redirect("/settings", ok=f"Saved {len(changed)} setting(s).")
-    return redirect("/settings", ok="No changes to save.")
+        return redirect(back, ok=f"Saved {len(changed)} setting(s).")
+    return redirect(back, ok="No changes to save.")
 
 
 @router.post("/users")
@@ -290,18 +360,18 @@ def add_user(
 ):
     verify_form_csrf(user, csrf)
     if role not in (auth.ROLE_HR, auth.ROLE_ADMIN, auth.ROLE_STAFF, auth.ROLE_KIOSK):
-        return redirect("/settings", err="Role must be hr, admin, staff, or kiosk.")
+        return redirect("/settings/logins#add-login", err="Role must be hr, admin, staff, or kiosk.")
     if user.role == "staff" and role in (auth.ROLE_ADMIN, auth.ROLE_HR):
         raise HTTPException(status_code=403, detail="Staff users cannot create Admin or HR accounts.")
     tenant = getattr(request.state, "tenant", None)
     if role == auth.ROLE_KIOSK and tenant is not None and not tenant.get("is_primary"):
         active_kiosks = int((storage.query_one("SELECT COUNT(*) AS n FROM users WHERE role='kiosk' AND active=1") or {}).get("n") or 0)
         if active_kiosks >= int(tenant.get("max_kiosks") or 1):
-            return redirect("/settings", err=f"Kiosk quota reached ({active_kiosks}/{tenant.get('max_kiosks')}). Upgrade plan to add more kiosks.")
+            return redirect("/settings/logins#add-login", err=f"Kiosk quota reached ({active_kiosks}/{tenant.get('max_kiosks')}). Upgrade plan to add more kiosks.")
     if len(password) < 8:
-        return redirect("/settings", err="Password must be at least 8 characters.")
+        return redirect("/settings/logins#add-login", err="Password must be at least 8 characters.")
     if auth.get_user_by_username(storage, username):
-        return redirect("/settings", err=f"Username '{username}' already exists.")
+        return redirect("/settings/logins#add-login", err=f"Username '{username}' already exists.")
     created = create_user(
         storage, username=username, password=password, role=role,
         display_name=display_name or username, device_label=device_label or None,
@@ -313,9 +383,9 @@ def add_user(
         storage.execute("UPDATE users SET email = ? WHERE id = ?", (email.strip().lower(), created["id"]))
     storage.audit(actor=user.username, action="create_user", entity="user", entity_id=username, detail=role)
     if role == auth.ROLE_STAFF:
-        return redirect("/settings", ok=f"Staff login created for '{username}'. "
+        return redirect("/settings/logins#logins", ok=f"Staff login created for '{username}'. "
                         "Now choose what they can access under Staff access & permissions.")
-    return redirect("/settings", ok=f"{role.upper()} login created for '{username}'.")
+    return redirect("/settings/logins#logins", ok=f"{role.upper()} login created for '{username}'.")
 
 
 @router.post("/users/{user_id}/password")
@@ -333,10 +403,10 @@ def reset_password(
         if target and target["role"] in ("admin", "hr"):
             raise HTTPException(status_code=403, detail="Staff users cannot reset Admin or HR passwords.")
     if len(password) < 8:
-        return redirect("/settings", err="Password must be at least 8 characters.")
+        return redirect(f"/settings/logins#user-{user_id}", err="Password must be at least 8 characters.")
     change_password(storage, user_id, password)
     storage.audit(actor=user.username, action="reset_password", entity="user", entity_id=user_id)
-    return redirect("/settings", ok="Password updated.")
+    return redirect(f"/settings/logins#user-{user_id}", ok="Password updated.")
 
 
 @router.post("/users/{user_id}/status")
@@ -359,12 +429,12 @@ def toggle_user(
             active_kiosks = int((storage.query_one("SELECT COUNT(*) AS n FROM users WHERE role = 'kiosk' AND active = 1") or {}).get("n") or 0)
             max_kiosks = int(tenant.get("max_kiosks") or 1)
             if active_kiosks >= max_kiosks:
-                return redirect("/settings", err=f"Kiosk quota reached ({active_kiosks}/{max_kiosks}). Upgrade your SaaS plan to re-enable.")
+                return redirect(f"/settings/logins#user-{user_id}", err=f"Kiosk quota reached ({active_kiosks}/{max_kiosks}). Upgrade your SaaS plan to re-enable.")
     if user_id == user.id and active != "1":
-        return redirect("/settings", err="You cannot disable your own account.")
+        return redirect(f"/settings/logins#user-{user_id}", err="You cannot disable your own account.")
     set_user_active(storage, user_id, active == "1")
     storage.audit(actor=user.username, action="set_user_active", entity="user", entity_id=user_id, detail=active)
-    return redirect("/settings", ok="User updated.")
+    return redirect(f"/settings/logins#user-{user_id}", ok="User updated.")
 
 
 @router.post("/users/{user_id}/email")
@@ -383,10 +453,10 @@ def set_email(
             raise HTTPException(status_code=403, detail="Staff users cannot modify Admin or HR emails.")
     value = email.strip().lower()
     if value and ("@" not in value or "." not in value.split("@")[-1]):
-        return redirect("/settings", err="Enter a valid email address.")
+        return redirect(f"/settings/logins#user-{user_id}", err="Enter a valid email address.")
     storage.execute("UPDATE users SET email = ? WHERE id = ?", (value or None, user_id))
     storage.audit(actor=user.username, action="set_user_email", entity="user", entity_id=user_id, detail=value)
-    return redirect("/settings", ok="Email saved." if value else "Email removed.")
+    return redirect(f"/settings/logins#user-{user_id}", ok="Email saved." if value else "Email removed.")
 
 
 @router.post("/users/{user_id}/signout")
@@ -402,7 +472,7 @@ def sign_out_everywhere(
     storage.audit(actor=user.username, action="revoke_sessions", entity="user", entity_id=user_id)
     if user_id == user.id:
         return redirect("/login", ok="Signed out on every device.")
-    return redirect("/settings", ok="That login was signed out on every device.")
+    return redirect(f"/settings/logins#user-{user_id}", ok="That login was signed out on every device.")
 
 
 @router.post("/users/{user_id}/delete")
@@ -419,10 +489,10 @@ def remove_user(
         if target and target["role"] in ("admin", "hr"):
             raise HTTPException(status_code=403, detail="Staff users cannot delete Admin or HR accounts.")
     if user_id == user.id:
-        return redirect("/settings", err="You cannot delete your own account.")
+        return redirect(f"/settings/logins#user-{user_id}", err="You cannot delete your own account.")
     delete_user(storage, user_id)
     storage.audit(actor=user.username, action="delete_user", entity="user", entity_id=user_id)
-    return redirect("/settings", ok="Login deleted.")
+    return redirect("/settings/logins#logins", ok="Login deleted.")
 
 
 @router.post("/shifts")
@@ -440,10 +510,10 @@ def create_shift(
     verify_form_csrf(user, csrf)
     clean_name = name.strip()
     if not clean_name:
-        return redirect("/settings", err="Shift name is required.")
+        return redirect("/settings/shifts#shifts", err="Shift name is required.")
     existing = storage.query_one("SELECT id FROM shifts WHERE lower(name) = lower(?)", (clean_name,))
     if existing:
-        return redirect("/settings", err=f"Shift '{clean_name}' already exists.")
+        return redirect("/settings/shifts#shifts", err=f"Shift '{clean_name}' already exists.")
     now = utcnow_iso()
     storage.execute(
         "INSERT INTO shifts (name, start_time, end_time, grace_minutes, half_day_minutes, overtime_min_minutes, is_default, created_at) "
@@ -451,7 +521,7 @@ def create_shift(
         (clean_name, start_time.strip(), end_time.strip(), grace_minutes, half_day_minutes, now),
     )
     storage.audit(actor=user.username, action="create_shift", detail=f"Created shift '{clean_name}' ({start_time} - {end_time})")
-    return redirect("/settings", ok=f"Shift '{clean_name}' created successfully.")
+    return redirect("/settings/shifts#shifts", ok=f"Shift '{clean_name}' created.")
 
 
 @router.post("/shifts/{shift_id}/default")
@@ -465,7 +535,7 @@ def set_default_shift(
     verify_form_csrf(user, csrf)
     shift = storage.query_one("SELECT * FROM shifts WHERE id = ?", (shift_id,))
     if not shift:
-        return redirect("/settings", err="Shift not found.")
+        return redirect("/settings/shifts#shifts", err="Shift not found.")
     with storage.transaction():
         storage.execute_tx("UPDATE shifts SET is_default = 0")
         storage.execute_tx("UPDATE shifts SET is_default = 1 WHERE id = ?", (shift_id,))
@@ -475,7 +545,7 @@ def set_default_shift(
         storage.set_setting("late_grace_minutes", str(shift["grace_minutes"]))
         storage.set_setting("half_day_min_minutes", str(shift["half_day_minutes"]))
     storage.audit(actor=user.username, action="set_default_shift", detail=f"Set shift '{shift['name']}' as default")
-    return redirect("/settings", ok=f"Default shift set to '{shift['name']}' ({shift['start_time']} - {shift['end_time']}).")
+    return redirect(f"/settings/shifts#shift-{shift_id}", ok=f"Default shift set to '{shift['name']}' ({shift['start_time']} - {shift['end_time']}).")
 
 
 @router.post("/shifts/{shift_id}/edit")
@@ -494,13 +564,13 @@ def edit_shift(
     verify_form_csrf(user, csrf)
     shift = storage.query_one("SELECT * FROM shifts WHERE id = ?", (shift_id,))
     if not shift:
-        return redirect("/settings", err="Shift not found.")
+        return redirect("/settings/shifts#shifts", err="Shift not found.")
     clean_name = name.strip()
     if not clean_name:
-        return redirect("/settings", err="Shift name is required.")
+        return redirect("/settings/shifts#shifts", err="Shift name is required.")
     existing = storage.query_one("SELECT id FROM shifts WHERE lower(name) = lower(?) AND id != ?", (clean_name, shift_id))
     if existing:
-        return redirect("/settings", err=f"Another shift with name '{clean_name}' already exists.")
+        return redirect("/settings/shifts#shifts", err=f"Another shift with name '{clean_name}' already exists.")
 
     storage.execute(
         "UPDATE shifts SET name = ?, start_time = ?, end_time = ?, grace_minutes = ?, half_day_minutes = ? WHERE id = ?",
@@ -513,7 +583,7 @@ def edit_shift(
         storage.set_setting("half_day_min_minutes", str(half_day_minutes))
 
     storage.audit(actor=user.username, action="edit_shift", detail=f"Updated shift '{clean_name}' ({start_time} - {end_time})")
-    return redirect("/settings", ok=f"Shift '{clean_name}' updated successfully.")
+    return redirect(f"/settings/shifts#shift-{shift_id}", ok=f"Shift '{clean_name}' saved.")
 
 
 @router.post("/shifts/{shift_id}/delete")
@@ -527,15 +597,15 @@ def delete_shift(
     verify_form_csrf(user, csrf)
     shift = storage.query_one("SELECT * FROM shifts WHERE id = ?", (shift_id,))
     if not shift:
-        return redirect("/settings", err="Shift not found.")
+        return redirect("/settings/shifts#shifts", err="Shift not found.")
     if shift["is_default"]:
-        return redirect("/settings", err="Cannot delete the default shift.")
+        return redirect("/settings/shifts#shifts", err="Cannot delete the default shift.")
     assigned = storage.scalar("SELECT COUNT(*) FROM employees WHERE shift_id = ?", (shift_id,))
     if assigned and assigned > 0:
-        return redirect("/settings", err=f"Cannot delete: {assigned} employee(s) are assigned to '{shift['name']}'.")
+        return redirect("/settings/shifts#shifts", err=f"Cannot delete: {assigned} employee(s) are assigned to '{shift['name']}'.")
     storage.execute("DELETE FROM shifts WHERE id = ?", (shift_id,))
     storage.audit(actor=user.username, action="delete_shift", detail=f"Deleted shift '{shift['name']}'")
-    return redirect("/settings", ok=f"Shift '{shift['name']}' deleted.")
+    return redirect("/settings/shifts#shifts", ok=f"Shift '{shift['name']}' deleted.")
 
 
 # --------------------------------------------------------------------- WhatsApp (WAHA) Gateway
@@ -568,8 +638,8 @@ def whatsapp_start(
     verify_form_csrf(user, csrf)
     res = notify.start_or_restart_waha(settings)
     if res.get("ok"):
-        return redirect("/settings#whatsapp", ok="WhatsApp session started. Please scan the QR code.")
-    return redirect("/settings#whatsapp", err=f"Failed to start WhatsApp: {res.get('error')}")
+        return redirect("/settings/messaging#whatsapp", ok="WhatsApp session started. Scan the QR code with the phone that will send messages.")
+    return redirect("/settings/messaging#whatsapp", err=f"Failed to start WhatsApp: {res.get('error')}")
 
 
 @router.post("/whatsapp/pair-code", dependencies=[Depends(require_module("omnichannel_apk"))])
@@ -594,7 +664,7 @@ def whatsapp_logout(
 ):
     verify_form_csrf(user, csrf)
     notify.logout_waha(settings)
-    return redirect("/settings#whatsapp", ok="WhatsApp session disconnected successfully.")
+    return redirect("/settings/messaging#whatsapp", ok="WhatsApp disconnected.")
 
 
 @router.post("/whatsapp/test", dependencies=[Depends(require_module("omnichannel_apk"))])
@@ -609,10 +679,10 @@ def whatsapp_test(
     try:
         res = notify.send_test_whatsapp(settings, phone, message)
     except ValueError as exc:
-        return redirect("/settings#whatsapp", err=f"Failed to send test message: {exc}")
+        return redirect("/settings/messaging#whatsapp", err=f"Failed to send test message: {exc}")
     if res.get("ok"):
-        return redirect("/settings#whatsapp", ok=f"Test message sent successfully to {phone}!")
-    return redirect("/settings#whatsapp", err=f"Failed to send test message: {res.get('error')}")
+        return redirect("/settings/messaging#whatsapp", ok=f"Test message sent to {phone}.")
+    return redirect("/settings/messaging#whatsapp", err=f"Failed to send test message: {res.get('error')}")
 
 
 @router.post("/supabase/config")
@@ -647,7 +717,7 @@ def save_supabase_config(
         else:
             worker.stop()
 
-    return redirect("/settings#supabase", ok="Supabase Cloud Sync settings saved successfully.")
+    return redirect("/settings/integrations#supabase", ok="Supabase cloud sync settings saved.")
 
 
 @router.post("/supabase/test")
@@ -665,12 +735,12 @@ def test_supabase_endpoint(
         raise HTTPException(status_code=403, detail="Cloud sync configuration is managed by Platform Owner.")
     target_url = db_url.strip() or storage.get_setting("supabase_db_url", settings.supabase_db_url)
     if not target_url:
-        return redirect("/settings#supabase", err="Please enter a valid Supabase PostgreSQL Database URL to test.")
+        return redirect("/settings/integrations#supabase", err="Enter the Supabase PostgreSQL database URL (it starts with postgresql://) before testing.")
 
     ok, message = sync_supabase.test_connection(target_url)
     if ok:
-        return redirect("/settings#supabase", ok=message)
-    return redirect("/settings#supabase", err=message)
+        return redirect("/settings/integrations#supabase", ok=message)
+    return redirect("/settings/integrations#supabase", err=message)
 
 
 @router.post("/supabase/sync")
@@ -698,8 +768,8 @@ def manual_supabase_sync(
 
     if ok:
         total_rows = sum(stats.values())
-        return redirect("/settings#supabase", ok=f"Cloud sync successful! {total_rows} rows mirrored across {len(stats)} tables.")
-    return redirect("/settings#supabase", err=msg)
+        return redirect("/settings/integrations#supabase", ok=f"Cloud sync finished: {total_rows} rows copied across {len(stats)} tables.")
+    return redirect("/settings/integrations#supabase", err=msg)
 
 
 @router.post("/housekeeping/run")
@@ -721,6 +791,6 @@ def manual_housekeeping(
         f"{purged.get('password_tokens', 0) + purged.get('otp_codes', 0)} expired tokens, "
         f"{purged.get('punch_photos', 0)} gate photos (>180d)."
     )
-    return redirect("/settings#server-notes", ok=msg)
+    return redirect("/settings/data#server-notes", ok=msg)
 
 

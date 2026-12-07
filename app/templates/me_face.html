@@ -8,7 +8,7 @@
     <h1>Register my face</h1>
     <div class="sub">Your face works at the gate scanner only after HR approves it.</div>
   </div>
-  <div class="page-actions"><a class="btn" href="/me">← My day</a></div>
+  <div class="page-actions"><a class="btn home-back" href="/me">{{ icon('chevron-left') }} My day</a></div>
 </div>
 
 {% if pending %}
@@ -19,7 +19,7 @@
     Send a new photo only if the scanner has trouble recognising you. HR will review it first.</div></div>
 {% elif rejected %}
   <div class="alert alert-warn">{{ icon('alert') }}<div><strong>HR did not approve your last photo.</strong>
-    {% if rejected.note %}Reason: {{ rejected.note }}. {% endif %}Please send a new one.</div></div>
+    {% if rejected.note %}Reason: {{ rejected.note }}. {% endif %}Send a new one below.</div></div>
 {% else %}
   <div class="alert alert-warn">{{ icon('alert') }}<div><strong>Your face is not registered yet.</strong>
     You cannot use the gate scanner until HR approves your photo.</div></div>
@@ -33,9 +33,9 @@
         <div class="camera-box mb-2">
           <video id="enrolVideo" playsinline muted autoplay class="hidden"></video>
           <canvas id="enrolCanvas" class="hidden"></canvas>
-          <div id="enrolPlaceholder" class="empty-state" style="padding:1.4rem">Camera is off</div>
+          <div id="enrolPlaceholder" class="empty-state p-xl">Camera is off</div>
         </div>
-        <div class="grid" style="gap:.5rem">
+        <div class="grid gap-sm">
           <button class="btn" type="button" id="enrolStart">Start camera</button>
           <button class="btn btn-primary" type="button" id="enrolCapture" disabled>Capture and send to HR</button>
           <button class="btn" type="button" id="enrolStop" disabled>Stop camera</button>

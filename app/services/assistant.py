@@ -137,6 +137,10 @@ def _my_today(storage: Storage, settings: Settings, employee: dict) -> dict[str,
         if row.get("late_minutes"):
             text += f" That is {row['late_minutes']} minutes late."
         text += f"\nYou can check out after {opens}." if opens else "\nScan at the gate when you leave."
+    elif row and row.get("check_out") and not row.get("check_in"):
+        text = (f"You scanned out at {orgtime.format_clock(row['check_out'])}, but there is no check-in for today. "
+                "Ask HR to add it, or send an attendance correction from My attendance.")
+        actions.append(("Request a correction", "/me/attendance"))
     elif row and row.get("check_out"):
         text = (f"You checked in at {orgtime.format_clock(row['check_in'])} and out at "
                 f"{orgtime.format_clock(row['check_out'])}. Worked {orgtime.format_minutes(row['worked_minutes'])}.")

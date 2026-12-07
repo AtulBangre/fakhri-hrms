@@ -9,7 +9,8 @@ from fastapi.responses import FileResponse, RedirectResponse
 
 from .. import notify
 from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
-from ..deps import get_settings_dep, get_storage, redirect, render
+from ..deps import get_settings_dep, get_storage, redirect, render, return_target
+from ..forms import failed, keep_form
 from ..entitlements import require_module
 from ..rbac import require_staff_permission
 from ..uploads import UploadError, enforce_storage_quota, human_size, path_for, read_capped
@@ -116,14 +117,16 @@ def verify_document(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/documents")
     verify_form_csrf(user, csrf)
     if user.role == "staff":
         from ..rbac import check_employee_dept_scope
         doc = records.get_document(storage, document_id)
         check_employee_dept_scope(storage, user, int(doc["employee_id"]))
     records.set_verified(storage, document_id, verified=True, actor=user.username)
-    return redirect("/documents", ok="Marked as verified.")
+    return redirect(back, ok="Marked as verified.")
 
 
 @router.post("/documents/{document_id}/delete", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("letters_docs.manage"))])
@@ -134,14 +137,16 @@ def delete_document(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/documents")
     verify_form_csrf(user, csrf)
     if user.role == "staff":
         from ..rbac import check_employee_dept_scope
         doc = records.get_document(storage, document_id)
         check_employee_dept_scope(storage, user, int(doc["employee_id"]))
     records.delete_document(storage, settings, document_id, actor=user.username)
-    return redirect("/documents", ok="Document deleted.")
+    return redirect(back, ok="Document deleted.")
 
 
 # ========================================================= DOCUMENTS (employee)
@@ -213,6 +218,12 @@ def create_asset(
     notes: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "asset-new", error, page="/assets", field=field)
+        return failed(assets_page(request, user=user, storage=storage))
+
     try:
         records.add_asset(
             storage, tag=tag, name=name, category=category, serial=serial or None,
@@ -220,7 +231,7 @@ def create_asset(
             actor=user.username,
         )
     except ValueError as exc:
-        return redirect("/assets", err=str(exc))
+        return refused(exc)
     return redirect("/assets", ok=f"Asset {tag.upper()} added.")
 
 
@@ -233,7 +244,9 @@ def assign_asset(
     csrf: str = Form("", alias="_csrf"),
     employee_id: int = Form(...),
     condition_note: str = Form(""),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/assets")
     verify_form_csrf(user, csrf)
     try:
         records.assign_asset(
@@ -241,8 +254,8 @@ def assign_asset(
             condition_note=condition_note or None, actor=user.username,
         )
     except ValueError as exc:
-        return redirect("/assets", err=str(exc))
-    return redirect("/assets", ok="Asset assigned.")
+        return redirect(back, err=str(exc))
+    return redirect(back, ok="Asset assigned.")
 
 
 @router.post("/assets/{asset_id}/return", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("assets.manage"))])
@@ -253,14 +266,16 @@ def return_asset(
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
     condition_note: str = Form(""),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/assets")
     verify_form_csrf(user, csrf)
     try:
         records.return_asset(storage, asset_id=asset_id, condition_note=condition_note or None,
                              actor=user.username)
     except ValueError as exc:
-        return redirect("/assets", err=str(exc))
-    return redirect("/assets", ok="Asset returned to stock.")
+        return redirect(back, err=str(exc))
+    return redirect(back, ok="Asset returned to stock.")
 
 
 @router.get("/assets/{asset_id}", dependencies=[Depends(require_module("performance_docs")), Depends(require_staff_permission("assets.manage"))])
@@ -329,21 +344,23 @@ def decide_expense(
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     note: str = Form(""),
+    return_to: str = Form(""),
 ):
+    back = return_target(return_to, "/expenses")
     verify_form_csrf(user, csrf)
     if decision not in ("approve", "reject", "paid"):
-        return redirect("/expenses", err="Unknown decision.")
+        return redirect(back, err="Unknown decision.")
     try:
         target_claim = records.get_claim(storage, claim_id)
     except ValueError as exc:
-        return redirect("/expenses", err=str(exc))
+        return redirect(back, err=str(exc))
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(target_claim["employee_id"]))
     if decision == "paid":
         try:
             records.mark_claim_paid(storage, claim_id=claim_id, actor=user.username)
         except ValueError as exc:
-            return redirect("/expenses", err=str(exc))
+            return redirect(back, err=str(exc))
         claim = records.get_claim(storage, claim_id)
         notify.push_employee(storage, settings, claim["employee_id"], "Expense claim paid",
                              f"Your {claim['category']} claim has been paid.", "/me/expenses", category="expense")
@@ -353,14 +370,14 @@ def decide_expense(
                 storage, emp["phone"], "expense_update", settings=settings,
                 category=claim["category"], amount=f"{numfmt.group(claim['amount'], 2)}", status="paid",
             )
-        return redirect("/expenses", ok="Claim marked paid.")
+        return redirect(back, ok="Claim marked paid.")
     try:
         claim = records.decide_claim(
             storage, claim_id=claim_id, approve=decision == "approve",
             decided_by=user.username, note=note or None,
         )
     except ValueError as exc:
-        return redirect("/expenses", err=str(exc))
+        return redirect(back, err=str(exc))
     notify.push_employee(storage, settings, claim["employee_id"], f"Expense claim {claim['status']}",
                          f"Your {claim['category']} claim was {claim['status']}." + (f" Note: {note}" if note else ""),
                          "/me/expenses", category="expense")
@@ -370,7 +387,7 @@ def decide_expense(
             storage, emp["phone"], "expense_update", settings=settings,
             category=claim["category"], amount=f"{numfmt.group(claim['amount'], 2)}", status=claim["status"],
         )
-    return redirect("/expenses", ok=f"Claim {decision}d.")
+    return redirect(back, ok=f"Claim {decision}d.")
 
 
 @router.get("/expenses/{claim_id}/receipt", dependencies=[Depends(require_module("loans_expenses"))])
@@ -436,6 +453,13 @@ def submit_expense(
     receipt: UploadFile | None = File(None),
 ):
     verify_form_csrf(user, csrf)
+
+
+    def refused(error, field=None):
+        """Show the page again with the form as typed (ui-ux.md 7.1)."""
+        keep_form(request, "expense-claim", error, page="/me/expenses", field=field)
+        return failed(my_expenses(request, user=user, storage=storage, settings=settings))
+
     employee_id = int(user.employee_id or 0)
     payload = None
     try:
@@ -449,7 +473,7 @@ def submit_expense(
             receipt=payload, submitted_by=user.username,
         )
     except (UploadError, ValueError) as exc:
-        return redirect("/me/expenses", err=str(exc))
+        return refused(exc)
     notify.push_hr(storage, settings, "New expense claim", f"{user.display_name} submitted a {category} claim.",
                    "/expenses", category="expense")
     return redirect("/me/expenses", ok="Claim submitted — HR will review it.")

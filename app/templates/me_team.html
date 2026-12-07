@@ -4,31 +4,31 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>My Team &amp; Approvals</h1>
+    <h1>My team &amp; approvals</h1>
     <div class="sub">Review and recommend leave requests and attendance for your direct reportees.</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/me">My Dashboard</a>
-    <a class="btn" href="/me/leave">My Leave</a>
+    <a class="btn" href="/me">My dashboard</a>
+    <a class="btn" href="/me/leave">My leave</a>
   </div>
 </div>
 
 {% if pending_leaves %}
-<div class="card mb-3" style="border-color:var(--warning);background:var(--warning-soft)">
-  <div class="card-head" style="border-bottom-color:#f4e0bd">
-    <h2>Team Requests Awaiting Your Approval ({{ pending_leaves | length }})</h2>
+<div class="card mb-3 bc-warn bg-warn-soft">
+  <div class="card-head bc-warn-soft">
+    <h2>Team requests awaiting your approval ({{ pending_leaves | length }})</h2>
     <span class="spacer"></span>
     <span class="small">Actioned requests will be forwarded to HR for final sign-off</span>
   </div>
-  <div class="card-body" style="padding:0">
+  <div class="card-body p-0">
     <div class="table-wrap">
       <table class="data stack">
         <thead>
           <tr>
             <th>Employee</th>
             <th>Type</th>
-            <th>Applied On</th>
-            <th>Leave Dates</th>
+            <th>Applied on</th>
+            <th>Leave dates</th>
             <th class="num">Days</th>
             <th>Reason</th>
             <th></th>
@@ -36,7 +36,7 @@
         </thead>
         <tbody>
         {% for item in pending_leaves %}
-          <tr>
+          <tr id="team-leave-{{ item.id }}">
             <td data-label="Employee">
               <strong>{{ item.employee_name }}</strong>
               <span class="sub">{{ item.employee_code }}{% if item.department %} · {{ item.department }}{% endif %}</span>
@@ -44,30 +44,30 @@
             <td data-label="Type">
               <span class="chip {{ 'chip-info' if item.is_paid else 'chip-warn' }}">{{ item.type_label }}</span>
             </td>
-            <td data-label="Applied On">
-              <div style="font-weight:600;font-size:0.85rem">{{ item.applied_date }}</div>
-              {% if item.applied_time %}<div class="small muted" style="font-size:0.75rem">{{ item.applied_time }}</div>{% endif %}
+            <td data-label="Applied on">
+              <div class="w-600 t-cap">{{ item.applied_date }}</div>
+              {% if item.applied_time %}<div class="small muted t-cap">{{ item.applied_time }}</div>{% endif %}
             </td>
-            <td data-label="Leave Dates">
+            <td data-label="Leave dates">
               <strong>{{ item.from_label }}</strong>{% if item.to_date != item.from_date %} &rarr; <strong>{{ item.to_label }}</strong>{% endif %}
             </td>
             <td data-label="Days" class="num">{{ item.days | number }}</td>
             <td data-label="Reason" class="small">
-              <div style="white-space:pre-wrap">{{ item.reason or '—' }}</div>
+              <div class="pre-wrap">{{ item.reason or '—' }}</div>
               {% if item.attachment_files %}
-                <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">
+                <div class="mt-xs d-flex gap-xs wrap">
                   {% for att in item.attachment_files %}
-                    <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info" style="font-size:0.72rem;display:inline-flex;align-items:center;gap:3px;text-decoration:none" title="Download {{ att.filename or att.original_name or 'attachment' }}">
-                      📎 {{ att.filename or att.original_name or 'attachment' }}
+                    <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info t-cap d-iflex items-center gap-xs no-underline" title="Download {{ att.filename or att.original_name or 'attachment' }}">
+                      {{ icon('paperclip') }} {{ att.filename or att.original_name or 'attachment' }}
                     </a>
                   {% endfor %}
                 </div>
               {% endif %}
             </td>
             <td class="actions-cell">
-              <div style="display:flex;gap:.35rem;flex-wrap:wrap;justify-content:flex-end">
-                <button class="btn btn-sm btn-primary" type="button" onclick="document.getElementById('approve-dialog-{{ item.id }}').showModal()" title="Approve & recommend to HR">Approve</button>
-                <button class="btn btn-sm btn-danger" type="button" onclick="document.getElementById('reject-dialog-{{ item.id }}').showModal()" title="Decline request">Reject</button>
+              <div class="d-flex gap-xs wrap justify-end">
+                <button class="btn btn-sm btn-primary" type="button" data-open-dialog="approve-dialog-{{ item.id }}" title="Approve & recommend to HR">Approve</button>
+                <button class="btn btn-sm btn-danger" type="button" data-open-dialog="reject-dialog-{{ item.id }}" title="Decline request">Reject</button>
               </div>
             </td>
           </tr>
@@ -80,59 +80,61 @@
 
 {% for item in pending_leaves %}
 <!-- Approve Modal -->
-<dialog id="approve-dialog-{{ item.id }}" class="modal-dialog" style="max-width:480px;width:95%;border:none;border-radius:var(--radius-lg);padding:0;box-shadow:0 20px 25px -5px rgba(0,0,0,0.3);background:var(--card)">
-  <div class="card" style="margin:0;border:none">
-    <div class="card-head" style="background:var(--subtle);padding:0.75rem 1rem">
-      <h3 style="margin:0;font-size:1rem;color:var(--primary)">Approve & Recommend Leave</h3>
+<dialog id="approve-dialog-{{ item.id }}" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
+  <div class="card m-0 b-0">
+    <div class="card-head bg-subtle py-md px-lg">
+      <h3 class="m-0 t-body c-primary">Approve & recommend leave</h3>
     </div>
-    <form method="post" action="/me/team/leave/{{ item.id }}/approve" style="padding:1rem">
+    <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/approve" data-inplace data-row-leaves data-row-of="team-leave-{{ }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {{ return_field(request) }}
       
-      <div style="background:var(--subtle);border-radius:var(--radius);padding:0.6rem 0.85rem;margin-bottom:0.85rem;font-size:0.82rem;">
+      <div class="bg-subtle r-sm py-sm px-md mb-md t-cap">
         <div><strong>{{ item.employee_name }}</strong> · {{ item.type_label }} ({{ item.days | number }} day{{ 's' if item.days != 1 else '' }})</div>
-        <div class="muted mt-1">📅 {{ item.from_label }}{% if item.to_date != item.from_date %} &rarr; {{ item.to_label }}{% endif %}</div>
+        <div class="muted mt-1">{{ icon('calendar') }} {{ item.from_label }}{% if item.to_date != item.from_date %} &rarr; {{ item.to_label }}{% endif %}</div>
         {% if item.reason %}
-          <div class="mt-1" style="color:var(--ink-soft)"><em>"{{ item.reason }}"</em></div>
+          <div class="mt-1 c-ink-soft"><em>"{{ item.reason }}"</em></div>
         {% endif %}
       </div>
 
       <div class="field mb-3">
-        <label for="appr-note-{{ item.id }}" style="font-weight:600">Remarks / Instructions for HR & Employee <span class="muted font-normal">(Optional)</span></label>
-        <textarea id="appr-note-{{ item.id }}" name="note" rows="3" style="width:100%;border:1px solid var(--border);border-radius:var(--radius);padding:0.45rem;font-size:0.85rem;" placeholder="e.g. Approved, task handover given to team"></textarea>
-        <div class="hint" style="font-size:0.75rem;color:var(--muted);margin-top:3px;">This note will be forwarded to HR and visible to the employee.</div>
+        <label class="w-600" for="appr-note-{{ item.id }}">Remarks / instructions for HR & employee <span class="muted font-normal">(Optional)</span></label>
+        <textarea class="w-full bordered r-sm p-sm t-cap" id="appr-note-{{ item.id }}" name="note" rows="3" placeholder="e.g. Approved, task handover given to team"></textarea>
+        <div class="hint t-cap muted mt-xs">This note will be forwarded to HR and visible to the employee.</div>
       </div>
       
-      <div style="display:flex;gap:0.5rem;justify-content:flex-end">
-        <button class="btn btn-sm" type="button" onclick="document.getElementById('approve-dialog-{{ item.id }}').close()">Cancel</button>
-        <button class="btn btn-sm btn-primary" type="submit">Confirm & Recommend</button>
+      <div class="d-flex gap-sm justify-end">
+        <button class="btn btn-sm" type="button" data-close-dialog="approve-dialog-{{ item.id }}">Cancel</button>
+        <button class="btn btn-sm btn-primary" type="submit">Confirm & recommend</button>
       </div>
     </form>
   </div>
 </dialog>
 
 <!-- Reject Modal -->
-<dialog id="reject-dialog-{{ item.id }}" class="modal-dialog" style="max-width:480px;width:95%;border:none;border-radius:var(--radius-lg);padding:0;box-shadow:0 20px 25px -5px rgba(0,0,0,0.3);background:var(--card)">
-  <div class="card" style="margin:0;border:none">
-    <div class="card-head" style="background:var(--subtle);padding:0.75rem 1rem">
-      <h3 style="margin:0;font-size:1rem;color:var(--danger)">Reject Leave Request</h3>
+<dialog id="reject-dialog-{{ item.id }}" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
+  <div class="card m-0 b-0">
+    <div class="card-head bg-subtle py-md px-lg">
+      <h3 class="m-0 t-body c-danger">Reject leave request</h3>
     </div>
-    <form method="post" action="/me/team/leave/{{ item.id }}/reject" style="padding:1rem">
+    <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/reject" data-inplace data-row-leaves data-row-of="team-leave-{{ }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {{ return_field(request) }}
       
-      <div style="background:var(--subtle);border-radius:var(--radius);padding:0.6rem 0.85rem;margin-bottom:0.85rem;font-size:0.82rem;">
+      <div class="bg-subtle r-sm py-sm px-md mb-md t-cap">
         <div><strong>{{ item.employee_name }}</strong> · {{ item.type_label }} ({{ item.days | number }} day{{ 's' if item.days != 1 else '' }})</div>
-        <div class="muted mt-1">📅 {{ item.from_label }}{% if item.to_date != item.from_date %} &rarr; {{ item.to_label }}{% endif %}</div>
+        <div class="muted mt-1">{{ icon('calendar') }} {{ item.from_label }}{% if item.to_date != item.from_date %} &rarr; {{ item.to_label }}{% endif %}</div>
       </div>
 
       <div class="field mb-3">
-        <label for="rej-note-{{ item.id }}" style="font-weight:600">Reason for Rejection *</label>
-        <textarea id="rej-note-{{ item.id }}" name="note" rows="3" required style="width:100%;border:1px solid var(--border);border-radius:var(--radius);padding:0.45rem;font-size:0.85rem;" placeholder="e.g. Critical deployment scheduled during these dates, please reschedule."></textarea>
-        <div class="hint" style="font-size:0.75rem;color:var(--muted);margin-top:3px;">{{ item.employee_name }} will receive this reason in their rejection notification.</div>
+        <label class="w-600" for="rej-note-{{ item.id }}">Reason for rejection *</label>
+        <textarea class="w-full bordered r-sm p-sm t-cap" id="rej-note-{{ item.id }}" name="note" rows="3" required placeholder="e.g. Critical deployment scheduled during these dates, please reschedule."></textarea>
+        <div class="hint t-cap muted mt-xs">{{ item.employee_name }} will receive this reason in their rejection notification.</div>
       </div>
       
-      <div style="display:flex;gap:0.5rem;justify-content:flex-end">
-        <button class="btn btn-sm" type="button" onclick="document.getElementById('reject-dialog-{{ item.id }}').close()">Cancel</button>
-        <button class="btn btn-sm btn-danger" type="submit">Reject Request</button>
+      <div class="d-flex gap-sm justify-end">
+        <button class="btn btn-sm" type="button" data-close-dialog="reject-dialog-{{ item.id }}">Cancel</button>
+        <button class="btn btn-sm btn-danger" type="submit">Reject request</button>
       </div>
     </form>
   </div>
@@ -142,17 +144,17 @@
 
 <div class="card">
   <div class="card-head">
-    <h2>Direct Reportees ({{ team | length }})</h2>
+    <h2>Direct reportees ({{ team | length }})</h2>
     <span class="spacer"></span>
     <span class="small muted">Employees reporting to you</span>
   </div>
   <div class="card-body">
-    <div class="grid grid-3" style="gap:1rem">
+    <div class="grid grid-3 gap-lg">
       {% for member in team %}
-        <div style="border:1px solid var(--border);border-radius:var(--radius);padding:1rem;background:var(--subtle)">
-          <div style="font-weight:700;font-size:1rem">{{ member.name }}</div>
+        <div class="bordered r-sm p-lg bg-subtle">
+          <div class="w-700 t-body">{{ member.name }}</div>
           <div class="small muted mb-2">{{ member.code }}{% if member.designation %} · {{ member.designation }}{% endif %}</div>
-          <div class="small" style="line-height:1.6">
+          <div class="small lh-loose">
             {% if member.department %}<div><strong>Dept:</strong> {{ member.department }}</div>{% endif %}
             {% if member.email %}<div><strong>Email:</strong> {{ member.email }}</div>{% endif %}
             {% if member.phone %}<div><strong>Phone:</strong> {{ member.phone }}</div>{% endif %}

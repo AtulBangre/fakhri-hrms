@@ -4,12 +4,12 @@
 {% block content %}
 <div class="page-head">
   <div class="titles">
-    <h1>Bulk Employee Update</h1>
+    <h1>Bulk employee update</h1>
     <div class="sub">Batch reassign departments, shifts or managers across staff members</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/employees">Employee List</a>
-    <a class="btn" href="/employees/chart">Org Chart</a>
+    <a class="btn" href="/employees">Employee list</a>
+    <a class="btn" href="/employees/chart">Org chart</a>
   </div>
 </div>
 
@@ -17,9 +17,9 @@
   <div class="card-body">
     <form class="filters" method="get" action="/employees/bulk-update">
       <div class="field">
-        <label for="deptSelect">Filter Department</label>
+        <label for="deptSelect">Filter department</label>
         <select id="deptSelect" name="department">
-          <option value="">All Departments</option>
+          <option value="">All departments</option>
           {% for d in departments %}
             <option value="{{ d }}" {{ 'selected' if selected_dept == d }}>{{ d }}</option>
           {% endfor %}
@@ -35,21 +35,21 @@
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="recalculate_current_month" id="recalculate_current_month" value="0">
 
-  <div class="card mb-3" style="border-top: 3px solid var(--primary);">
+  <div class="card mb-3 accent-top">
     <div class="card-head">
-      <h3>Target Update Values</h3>
+      <h3>Target update values</h3>
       <span class="sub muted">Select one or more changes to apply to checked employees</span>
     </div>
     <div class="card-body">
       <div class="form-row cols-2">
         <div class="field">
-          <label for="new_department">Assign New Department</label>
+          <label for="new_department">Assign new department</label>
           <input id="new_department" name="new_department" type="text" placeholder="e.g. Operations, IT, Sales (leave blank to keep unchanged)">
         </div>
         <div class="field">
-          <label for="new_shift_id">Assign New Shift</label>
+          <label for="new_shift_id">Assign new Shift</label>
           <select id="new_shift_id" name="new_shift_id">
-            <option value="">— Leave Shift Unchanged —</option>
+            <option value="">— Leave Shift unchanged —</option>
             {% for s in shifts %}
               <option value="{{ s.id }}">{{ s.name }} ({{ s.start_time }} – {{ s.end_time }})</option>
             {% endfor %}
@@ -61,25 +61,25 @@
 
   <div class="card flush">
     <div class="card-head">
-      <h3>Select Employees (<span id="selectedCount">0</span> selected)</h3>
+      <h3>Select employees (<span id="selectedCount">0</span> selected)</h3>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-sm" id="toggleAllBtn">Select All</button>
-      <button type="submit" class="btn btn-sm btn-primary" id="applyBtn" disabled>Apply Updates</button>
+      <button type="button" class="btn btn-sm" id="toggleAllBtn">Select all</button>
+      <button type="submit" class="btn btn-sm btn-primary" id="applyBtn" disabled>Apply updates</button>
     </div>
     <div class="table-wrap">
       <table class="data stack">
         <thead>
           <tr>
-            <th style="width: 44px; text-align: center;"><input type="checkbox" id="selectAllHeader"></th>
+            <th class="center w-44"><input type="checkbox" id="selectAllHeader"></th>
             <th>Employee</th>
-            <th>Current Department</th>
+            <th>Current department</th>
             <th>Designation</th>
           </tr>
         </thead>
         <tbody>
           {% for emp in employees %}
             <tr>
-              <td style="text-align: center;">
+              <td class="center">
                 <input type="checkbox" name="employee_ids" value="{{ emp.id }}" class="emp-checkbox">
               </td>
               <td data-label="Employee">
@@ -90,7 +90,7 @@
               <td data-label="Designation">{{ emp.designation or '—' }}</td>
             </tr>
           {% else %}
-            <tr><td colspan="4" class="empty-state">No matching active employees found.</td></tr>
+            <tr><td colspan="4" class="empty-state">No active employee matches. Clear the search to see everyone.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -136,16 +136,21 @@
     var newShiftSelect = document.getElementById("new_shift_id");
     var recalcInput = document.getElementById("recalculate_current_month");
     if (bulkForm && newShiftSelect && recalcInput) {
-      bulkForm.addEventListener("submit", function() {
-        if (newShiftSelect.value) {
-          var ok = confirm(
-            "You are changing the shift for the selected employees.\n\n" +
-            "Do you also want to recalculate their attendance for the earlier days of this month using the new shift?\n\n" +
-            "• OK: recalculate this month's earlier attendance with the new shift.\n" +
-            "• Cancel: apply the new shift only from today onwards (earlier records stay as they are)."
-          );
-          recalcInput.value = ok ? "1" : "0";
-        }
+      bulkForm.addEventListener("submit", function(event) {
+        if (!newShiftSelect.value || bulkForm.dataset.recalcAsked || !window.askConfirm) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        var send = function (recalc) {
+          recalcInput.value = recalc ? "1" : "0";
+          bulkForm.dataset.recalcAsked = "1";
+          if (bulkForm.requestSubmit) bulkForm.requestSubmit(); else bulkForm.submit();
+        };
+        window.askConfirm({
+          title: "Recalculate this month's attendance?",
+          body: "The selected employees get a new shift. Recalculating re-marks the earlier days of this month with it. Otherwise the new shift applies from today.",
+          action: "Recalculate this month",
+          cancel: "From today only",
+        }, function () { send(true); }, function () { send(false); });
       });
     }
   })();

@@ -251,7 +251,7 @@
         return post("/api/push/test");
       }).then(renderPush);
     }).catch(function () {
-      pushMessage("Could not turn alerts on. Private or incognito windows cannot receive them. Otherwise, please try again.");
+      pushMessage("Could not turn alerts on. Private or incognito windows cannot receive them. Otherwise, try again.");
     });
   }
 
@@ -262,7 +262,7 @@
         return subscription.unsubscribe();
       });
     }).then(renderPush).catch(function () {
-      pushMessage("Could not turn alerts off — please try again.");
+      pushMessage("Could not turn alerts off. Try again.");
     });
   }
 
@@ -376,15 +376,20 @@
 
   if (clearBtn) {
     clearBtn.addEventListener("click", function () {
-      if (!window.confirm("Clear all notifications from your inbox?")) return;
-      post("/api/inbox/clear").then(function (r) {
-        if (!r || !r.ok) return;
-        state.items = [];
-        state.unread = 0;
-        renderBadge();
-        renderList();
-      }).catch(function () {});
+      var ask = window.askConfirm || function (o, yes) { if (window.confirm(o.title)) yes(); };
+      ask({ title: "Clear all notifications?", body: "Your inbox will be empty. This cannot be undone.",
+            action: "Clear notifications", danger: true }, clearAll);
     });
+  }
+
+  function clearAll() {
+    post("/api/inbox/clear").then(function (r) {
+      if (!r || !r.ok) return;
+      state.items = [];
+      state.unread = 0;
+      renderBadge();
+      renderList();
+    }).catch(function () {});
   }
 
   refresh();

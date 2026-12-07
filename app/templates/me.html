@@ -54,6 +54,9 @@
           Scan at the gate scanner again when you leave.
         {% endif %}
       </div>
+    {% elif today_row and today_row.check_out and not today_row.check_in %}
+      <div class="me-live-status-txt">Checked out at {{ today_row.check_out | clock }}</div>
+      <div class="me-live-note">There is no check-in for today. <a href="/me/attendance">Send a correction</a> so the day is paid.</div>
     {% elif today_row and today_row.check_out %}
       <div class="me-live-status-txt">Checked out at {{ today_row.check_out | clock }}</div>
       <div class="me-live-note">
@@ -82,7 +85,7 @@
        data-shift-end="{{ shift_end }}"
        data-shift-minutes="{{ shift_minutes or 480 }}">
     <div class="me-shift-track">
-      <div class="me-shift-fill" id="liveShiftFill" style="--progress: {{ worked_pct }}%; width: {{ worked_pct }}%;"></div>
+      <div class="me-shift-fill" id="liveShiftFill" style="--progress: {{ worked_pct }}%; width: {{ worked_pct }}%"></div>
     </div>
     <div class="me-shift-labels">
       <span>Start ({{ shift_start }})</span>
@@ -110,10 +113,10 @@
       <strong>{{ today_row.check_out | clock if (today_row and today_row.check_out) else '—' }}</strong>
     </div>
     <div>
-      <span>WORKED</span>
+      <span>Worked</span>
       <strong id="liveWorkedPillar">
         {% if punched_in %}
-          {{ current_worked_label }} <span class="pulse-dot" style="display:inline-block;vertical-align:middle;margin-left:2px;" title="Live on duty"></span>
+          {{ current_worked_label }} <span class="pulse-dot d-iblock va-middle ml-2xs" title="Live on duty"></span>
         {% elif today_row and today_row.worked_minutes %}
           {{ today_row.worked_minutes | duration }}
         {% else %}
@@ -151,7 +154,7 @@
 
 {% set _memods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
 {% if 'omnichannel_apk' in _memods %}
-<div data-android-apk-cta class="apk-cta-card mb-3" style="display:none;margin-top:0">
+<div data-android-apk-cta class="apk-cta-card mb-3 mt-0" style="display: none">
   <div class="apk-cta-row">
     <span class="apk-cta-icon" aria-hidden="true">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85-.29-.15-.65-.06-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67c-.19-.29-.55-.38-.84-.22-.3.16-.42.54-.26.85l1.84 3.18C3.58 11.03 1.72 13.79 1.5 17h21c-.22-3.21-2.08-5.97-4.9-7.52zM7 14.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
@@ -175,10 +178,10 @@
   {% set my = recognition.candidate %}
   {% set is_top3 = my.rank <= 3 %}
   <!-- Compact Performance & Race Standing Banner -->
-  <div class="me-score-banner" onclick="openScorecardModal()" role="button" tabindex="0" title="Click to view full performance scorecard">
+  <div class="me-score-banner" data-onclick="openScorecardModal" role="button" tabindex="0" title="Click to view full performance scorecard">
     <div class="me-score-banner-content">
       <div class="me-score-icon-wrap {{ 'is-top3' if is_top3 else '' }}">
-        <span>{{ '👑' if my.rank == 1 else ('🥈' if my.rank == 2 else ('🥉' if my.rank == 3 else '🏆')) }}</span>
+        <span class="rank-no">#{{ my.rank }}</span>
       </div>
       <div class="me-score-text">
         <div class="me-score-headline">
@@ -188,7 +191,7 @@
         <div class="me-score-standing">
           <span>Current Standing: <strong>Rank #{{ my.rank }}</strong> of {{ recognition.total_candidates }}</span>
           {% if is_top3 %}
-            <span class="standing-highlight top3-lead">👑 {{ my.chance_label or my.badge_title }}</span>
+            <span class="standing-highlight top3-lead">{{ icon('star') }} {{ my.chance_label or my.badge_title }}</span>
           {% elif recognition.points_to_top3 > 0 %}
             <span class="standing-highlight gap-lead">+{{ recognition.points_to_top3 }} pts to Top 3</span>
           {% endif %}
@@ -196,49 +199,49 @@
       </div>
       <div class="me-score-action">
         <div class="me-score-pts">
-          <span class="star">⭐</span>
+          <span class="star">{{ icon('star') }}</span>
           <span class="val">{{ my.score }}</span>
           <span class="max">/100</span>
         </div>
-        <button type="button" class="btn btn-sm btn-outline me-view-score-btn" onclick="event.stopPropagation(); openScorecardModal();">
-          Scorecard 🔍
+        <button type="button" class="btn btn-sm btn-outline me-view-score-btn" data-onclick="openScorecardModal" data-stop>
+          Scorecard {{ icon('search') }}
         </button>
       </div>
     </div>
   </div>
 
   <!-- Scorecard Modal Dialog (Same like HR Dashboard) -->
-  <div id="meScorecardModalOverlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(15,23,42,0.7);backdrop-filter:blur(4px);z-index:9999;align-items:center;justify-content:center;padding:1.25rem;">
-    <div style="background:var(--card-bg, #fff);border-radius:16px;max-width:600px;width:100%;box-shadow:0 24px 50px -12px rgba(15,23,42,0.4);overflow:hidden;border:1px solid var(--border-color, #e2e8f0);max-height:92vh;display:flex;flex-direction:column;">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:1.15rem 1.4rem;border-bottom:1px solid var(--border-color, #e2e8f0);background:var(--bg-hover, #f8fafc);">
-        <div style="display:flex;align-items:center;gap:0.75rem;">
-          <span style="font-size:1.5rem;line-height:1;">{{ '👑' if my.rank == 1 else ('🥈' if my.rank == 2 else ('🥉' if my.rank == 3 else '🏆')) }}</span>
+  <div class="items-center justify-center p-xl overlay-backdrop" id="meScorecardModalOverlay" style="display: none">
+    <div class="bg-paper r-lg w-full ov-hidden bordered d-flex col maxw-md maxh-screen">
+      <div class="d-flex items-center justify-between py-lg px-xl bb bg-ground">
+        <div class="d-flex items-center gap-md">
+          <span class="rank-no t-h1 lh-1">#{{ my.rank }}</span>
           <div>
-            <h3 style="margin:0;font-size:1.15rem;font-weight:700;">{{ employee.name }} — Scorecard</h3>
-            <span class="small muted" style="font-size:0.8rem;">
+            <h3 class="m-0 t-h2 w-700">{{ employee.name }} — Scorecard</h3>
+            <span class="small muted t-cap">
               {{ employee.designation or 'Staff' }} · {{ employee.department or 'General' }} · <strong>Rank #{{ my.rank }}</strong> of {{ recognition.total_candidates }}
             </span>
           </div>
         </div>
-        <button type="button" onclick="closeScorecardModal()" aria-label="Close" style="background:var(--bg, #f1f5f9);border:1px solid var(--border-color, #e2e8f0);width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:1.1rem;line-height:1;cursor:pointer;color:var(--muted);transition:all 0.15s;">✕</button>
+        <button class="bg-ground bordered r-full d-flex items-center justify-center t-h2 lh-1 pointer muted w-28 h-28" type="button" data-onclick="closeScorecardModal" aria-label="Close">{{ icon('x') }}</button>
       </div>
 
-      <div style="padding:1.25rem;overflow-y:auto;flex-grow:1;">
+      <div class="p-xl ov-y-auto grow">
         <!-- Top Composite Banner -->
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem;border-radius:12px;background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);border:1px solid #fde68a;margin-bottom:1rem;">
+        <div class="d-flex items-center justify-between py-lg px-xl r-lg bordered bc-warn-soft mb-lg bg-warn-soft">
           <div>
-            <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#92400e;">
+            <div class="t-cap w-700 c-warn">
               {{ 'Live Contenders Race' if recognition.is_live else 'Performance Index' }} · {{ recognition.period_label }}
             </div>
-            <div style="font-size:1.1rem;font-weight:800;color:#78350f;margin-top:2px;">
+            <div class="t-h2 w-700 c-warn mt-2xs">
               {{ my.chance_label or my.badge_title }}
             </div>
           </div>
-          <div style="text-align:right;">
-            <div style="font-size:1.5rem;font-weight:800;color:#92400e;line-height:1.1;">
-              ⭐ {{ my.score }}<span style="font-size:0.85rem;font-weight:600;color:#b45309;">/100</span>
+          <div class="right">
+            <div class="t-h1 w-700 c-warn lh-1">
+              {{ icon('star') }} {{ my.score }}<span class="t-cap w-600 c-warn">/100</span>
             </div>
-            <div style="font-size:0.75rem;font-weight:700;color:#b45309;margin-top:3px;">
+            <div class="t-cap w-700 c-warn mt-xs">
               Standing: Rank #{{ my.rank }}
             </div>
           </div>
@@ -246,12 +249,12 @@
 
         <!-- Highlights -->
         {% if my.reasons %}
-        <div style="margin-bottom:1rem;background:var(--bg-hover, #f8fafc);border:1px solid var(--border-color, #e2e8f0);padding:0.75rem 1rem;border-radius:10px;">
-          <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:0.4rem;">Performance Highlights</div>
-          <div style="display:flex;flex-direction:column;gap:4px;">
+        <div class="mb-lg bg-ground bordered py-md px-lg r-lg">
+          <div class="t-cap w-700 muted mb-sm">Performance Highlights</div>
+          <div class="d-flex col gap-xs">
             {% for r in my.reasons %}
-            <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:var(--ink);">
-              <span style="color:#16a34a;font-weight:800;">✓</span>
+            <div class="d-flex items-center gap-sm t-cap ink">
+              <span class="c-ok w-700">{{ icon('check') }}</span>
               <span>{{ r }}</span>
             </div>
             {% endfor %}
@@ -260,7 +263,7 @@
         {% endif %}
 
         <!-- Breakdown List (Clean Responsive Scorecard Cards) -->
-        <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:0.5rem;">Score Breakdown by Dimension</div>
+        <div class="t-cap w-700 muted mb-sm">Score Breakdown by Dimension</div>
         <div class="sc-list">
           {% set dims = [
             ("1. Attendance Reliability", my.breakdown.attendance, 35, (my.stats.present_days ~ " present / " ~ my.stats.working_days ~ " working days")),
@@ -294,19 +297,19 @@
           </div>
           <div class="sc-total">
             <div>
-              <div class="sc-total-label">Total Composite Performance Index</div>
+              <div class="sc-total-label">Total composite performance index</div>
               <div class="sc-total-badge">{{ my.chance_label or my.badge_title }}</div>
             </div>
-            <div class="sc-total-score">⭐ {{ my.score }} <small style="font-weight:700;color:#92400e;">/ 100</small></div>
+            <div class="sc-total-score">{{ icon('star') }} {{ my.score }} <small class="w-700 c-warn">/ 100</small></div>
           </div>
         </div>
 
         <!-- Personalized Coaching / Improvement Tips -->
-        <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:0.85rem 1rem;margin-bottom:1rem;">
-          <div style="font-size:0.8rem;font-weight:700;color:#1e40af;margin-bottom:4px;display:flex;align-items:center;gap:5px;">
-            <span>💡 How to Improve Your Score & Rank:</span>
+        <div class="bg-info-soft bordered bc-info-soft r-lg py-md px-lg mb-lg">
+          <div class="t-cap w-700 c-info mb-xs d-flex items-center gap-xs">
+            <span>{{ icon('info') }} How to Improve Your Score & Rank:</span>
           </div>
-          <ul style="margin:0;padding-left:1.25rem;font-size:0.8rem;color:#1e3a8a;line-height:1.45;">
+          <ul class="m-0 pl-xl t-cap c-info lh-body">
             {% if my.stats.late_days > 0 %}
             <li>
               <strong>Punctuality:</strong> You had {{ my.stats.late_days }} late arrival(s) ({{ my.stats.late_minutes }}m total), losing {{ recognition.punctuality_potential }} pts. Checking in on-time can recover up to <strong>+{{ recognition.punctuality_potential }} points</strong>!
@@ -331,20 +334,20 @@
 
         <!-- Top 3 Contenders Strip -->
         {% if recognition.top3 and show_leaderboard %}
-        <div style="border-top:1px solid var(--border-color, #e2e8f0);padding-top:0.75rem;">
-          <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:0.5rem;">
+        <div class="bt pt-md">
+          <div class="t-cap w-700 muted mb-sm">
             Current Top 3 Leading Contenders
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:0.6rem;">
+          <div class="d-grid gap-sm grid-fit-xs">
             {% for top_cand in recognition.top3 %}
-            <div style="display:flex;align-items:center;gap:8px;padding:0.5rem 0.75rem;border-radius:8px;background:var(--bg-hover, #f8fafc);border:1px solid var(--border-color, #e2e8f0);">
-              <span style="font-size:1.1rem;">{{ '👑' if loop.index == 1 else ('🥈' if loop.index == 2 else '🥉') }}</span>
-              <div style="overflow:hidden;flex-grow:1;">
-                <div style="font-size:0.8rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);">
+            <div class="d-flex items-center gap-sm py-sm px-md r-lg bg-ground bordered">
+              <span class="rank-no t-h2">#{{ loop.index }}</span>
+              <div class="ov-hidden grow">
+                <div class="t-cap w-700 ellipsis ink">
                   {{ top_cand.employee.name }}
                 </div>
-                <div style="font-size:0.7rem;color:var(--muted);">
-                  ⭐ {{ top_cand.score }}/100
+                <div class="t-cap muted">
+                  {{ icon('star') }} {{ top_cand.score }}/100
                 </div>
               </div>
             </div>
@@ -354,9 +357,9 @@
         {% endif %}
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:0.85rem 1.4rem;background:var(--bg-hover, #f8fafc);border-top:1px solid var(--border-color, #e2e8f0);">
-        <span class="small muted" style="font-size:0.75rem;">Multi-dimensional HRMS Performance Audit</span>
-        <button type="button" class="btn btn-sm btn-primary" onclick="closeScorecardModal()" style="padding:4px 14px;">Done</button>
+      <div class="d-flex items-center justify-between py-md px-xl bg-ground bt">
+        <span class="small muted t-cap">Multi-dimensional HRMS Performance Audit</span>
+        <button type="button" class="btn btn-sm btn-primary py-xs px-lg" data-onclick="closeScorecardModal">Done</button>
       </div>
     </div>
   </div>
@@ -375,7 +378,7 @@
         {{ icon('leave') }}
         {% if pending %}<span class="me-app-badge">{{ pending | length }}</span>{% endif %}
       </span>
-      <span class="me-app-label">Apply Leave</span>
+      <span class="me-app-label">Apply leave</span>
     </a>
     {% if 'payroll' in _memods %}
     <a class="me-app-item" href="/me/payslips">
@@ -392,7 +395,7 @@
     {% if 'payroll' in _memods %}
     <a class="me-app-item" href="/me/tax">
       <span class="me-app-icon bg-ios-tax">{{ icon('calculator') }}</span>
-      <span class="me-app-label">Income Tax</span>
+      <span class="me-app-label">Income tax</span>
     </a>
     {% endif %}
     {% if 'loans_expenses' in _memods %}
@@ -423,7 +426,7 @@
       <div class="card-head">
         <h2>{{ period_label }}</h2>
         <span class="spacer"></span>
-        <a class="btn btn-sm" href="/me/attendance?period={{ period }}">Day by day →</a>
+        <a class="btn btn-sm" href="/me/attendance?period={{ period }}">Day by day {{ icon('chevron-right') }}</a>
       </div>
       <div class="card-body">
         <div class="me-stats">
@@ -452,13 +455,13 @@
         {% for item in recent_leave %}
           <div class="list-row">
             <div class="grow">
-              <strong>{{ item.from_label }}{% if item.to_date != item.from_date %} → {{ item.to_label }}{% endif %}</strong>
+              <strong>{{ item.from_label }}{% if item.to_date != item.from_date %} – {{ item.to_label }}{% endif %}</strong>
               <span>{{ item.days | number }} day{{ '' if item.days == 1 else 's' }} · {{ item.type_label }}</span>
             </div>
             <span class="chip {{ 'chip-ok' if item.status == 'approved' else ('chip-warn' if item.status in ('pending', 'pending_manager') else 'chip-muted') }}">{{ item.status | leave_status }}</span>
           </div>
         {% else %}
-          <div class="empty-state">No leave taken yet.</div>
+          <div class="empty-state">Leave you take this year is listed here. <a href="/me/leave">Apply for leave</a></div>
         {% endfor %}
       </div>
       {% if pending %}
@@ -475,11 +478,11 @@
     <section class="me-wallet-pass me-order-3" data-salary-scope>
       <div class="me-wallet-head">
         <span class="me-wallet-tag">Latest Salary Slip</span>
-        <div style="display:flex;align-items:center;gap:.45rem">
+        <div class="d-flex items-center gap-sm">
           {% if latest_slip %}
             <button type="button" class="salary-eye-btn" data-salary-toggle aria-label="Show salary" aria-pressed="false" title="Show / hide salary">
               <svg class="eye-open" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-              <svg class="eye-closed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
+              <svg class="eye-closed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display: none"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
             </button>
           {% endif %}
           <span class="me-wallet-period">{{ latest_slip.period if latest_slip else '—' }}</span>
@@ -493,15 +496,15 @@
           <span>Monthly Gross: <span data-salary-mask data-real="{{ latest_slip.monthly_gross | money }}">₹••••••</span></span>
         </div>
         <div class="me-wallet-actions">
-          <a class="btn btn-primary" href="/me/payslips/{{ latest_slip.id }}">Open Payslip</a>
+          <a class="btn btn-primary" href="/me/payslips/{{ latest_slip.id }}">Open payslip</a>
           {% if slips | length > 1 %}
-            <a class="btn btn-ghost" href="/me/payslips">All Slips ({{ slips | length }})</a>
+            <a class="btn btn-ghost" href="/me/payslips">All slips ({{ slips | length }})</a>
           {% else %}
-            <a class="btn btn-ghost" href="/me/tax">Tax Projection</a>
+            <a class="btn btn-ghost" href="/me/tax">Tax projection</a>
           {% endif %}
         </div>
       {% else %}
-        <div class="empty-state" style="padding:1rem 0;text-align:left">
+        <div class="empty-state py-lg px-0 left">
           No payslip generated yet. Your salary statement will appear here once finalised by HR.
         </div>
       {% endif %}
@@ -511,9 +514,9 @@
     <!-- Multi-Segment Leave Balance Meter -->
     <div class="card mb-3 me-order-2">
       <div class="card-head">
-        <h3>Leave Balance</h3>
+        <h3>Leave balance</h3>
         <span class="spacer"></span>
-        <a class="small" href="/me/leave">History →</a>
+        <a class="small" href="/me/leave">History {{ icon('chevron-right') }}</a>
       </div>
       <div class="card-body">
         <div class="me-big">{{ balance.total_available | number }} <small>days available</small></div>
@@ -523,9 +526,9 @@
           {% set pl_pct = [[((balance.pl_available / (balance.total_allocated or 1)) * 100), 100] | min, 0] | max | round(1) %}
           {% set sl_pct = [[((balance.sl_available / (balance.total_allocated or 1)) * 100), 100] | min, 0] | max | round(1) %}
           {% set cl_pct = [[((balance.cl_available / (balance.total_allocated or 1)) * 100), 100] | min, 0] | max | round(1) %}
-          <div class="me-seg-pl" style="--pl: {{ pl_pct }}%; width: var(--pl);" title="PL: {{ balance.pl_available }}"></div>
-          <div class="me-seg-sl" style="--sl: {{ sl_pct }}%; width: var(--sl);" title="SL: {{ balance.sl_available }}"></div>
-          <div class="me-seg-cl" style="--cl: {{ cl_pct }}%; width: var(--cl);" title="CL: {{ balance.cl_available }}"></div>
+          <div class="me-seg-pl" title="PL: {{ balance.pl_available }}" style="--pl: {{ pl_pct }}%; width: var(--pl)"></div>
+          <div class="me-seg-sl" title="SL: {{ balance.sl_available }}" style="--sl: {{ sl_pct }}%; width: var(--sl)"></div>
+          <div class="me-seg-cl" title="CL: {{ balance.cl_available }}" style="--cl: {{ cl_pct }}%; width: var(--cl)"></div>
         </div>
 
         <div class="me-leave-legend">
@@ -543,7 +546,7 @@
           </div>
           <div class="me-leave-legend-item">
             <span>Pending</span>
-            <strong style="color:var(--warning)">{{ balance.pending | number }}</strong>
+            <strong class="c-warn">{{ balance.pending | number }}</strong>
           </div>
         </div>
       </div>
@@ -553,27 +556,27 @@
     <!-- Active Loan & Advances Card -->
     <div class="card mb-3 me-order-4">
       <div class="card-head">
-        <h3>Loan &amp; Advances</h3>
+        <h3>Loan &amp; advances</h3>
         <span class="spacer"></span>
-        <a class="small" href="/me/loans">Details →</a>
+        <a class="small" href="/me/loans">Details {{ icon('chevron-right') }}</a>
       </div>
       <div class="card-body">
         {% if active_loan %}
           <div class="small muted mb-1">{{ active_loan.type_label or 'Salary Advance' }} · Disbursed {{ active_loan.disbursed_on | nice_date }}</div>
-          <div class="me-big" style="color:var(--text)">{{ active_loan.remaining_balance | money }}</div>
+          <div class="me-big ink">{{ active_loan.remaining_balance | money }}</div>
           <div class="small muted mb-2">pending balance · {{ active_loan.principal_amount | money }} principal</div>
           <div class="progress mb-2 loan-progress-bar">
-            <div class="loan-progress-fill" style="--loan-pct: {{ active_loan.repaid_pct }}%; width: var(--loan-pct);"></div>
+            <div class="loan-progress-fill" style="--loan-pct: {{ active_loan.repaid_pct }}%; width: var(--loan-pct)"></div>
           </div>
           <div class="kv small">
-            <div><span class="k">Monthly EMI</span><span class="v" style="font-weight:700">{{ active_loan.monthly_emi | money }} / mo</span></div>
+            <div><span class="k">Monthly EMI</span><span class="v w-700">{{ active_loan.monthly_emi | money }} / mo</span></div>
             <div><span class="k">Repaid so far</span><span class="v">{{ active_loan.total_repaid | money }} ({{ active_loan.repaid_pct }}%)</span></div>
           </div>
           <div class="me-card-actions mt-2">
             <a class="btn btn-sm btn-block" href="/me/loans">View ledger &amp; apply</a>
           </div>
         {% else %}
-          <div class="empty-state" style="padding:0.75rem 0.5rem;text-align:center">
+          <div class="empty-state py-md px-sm center">
             <div class="small muted mb-2">No active loan or advance.</div>
             <a class="btn btn-sm btn-block" href="/me/loans">+ Apply for loan / advance</a>
           </div>
@@ -592,7 +595,7 @@
           <div><span class="k">Designation</span><span class="v">{{ employee.designation or '—' }}</span></div>
           <div><span class="k">Joined</span><span class="v">{{ employee.joined_on | nice_date }}</span></div>
         </div>
-        <div class="alert alert-info small mt-2" style="margin-bottom:0">
+        <div class="alert alert-info small mt-2 mb-0">
           <div>Attendance comes from the face scanner at the gate. If a scan was missed, ask HR to correct it — you will see the correction here.</div>
         </div>
       </div>
@@ -651,7 +654,7 @@
 
     var pillarEl = document.getElementById("liveWorkedPillar");
     if (pillarEl) {
-      pillarEl.innerHTML = durationTxt + ' <span class="pulse-dot" style="display:inline-block;vertical-align:middle;margin-left:2px;" title="Live on duty"></span>';
+      pillarEl.innerHTML = durationTxt + ' <span class="pulse-dot d-iblock va-middle ml-2xs" title="Live on duty"></span>';
     }
   }
 

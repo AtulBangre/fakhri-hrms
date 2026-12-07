@@ -9,31 +9,16 @@
     <div class="sub">{{ balance.total_available | number }} day(s) available to request · {{ balance.total_used | number }} taken</div>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/me">← My day</a>
+    <a class="btn home-back" href="/me">{{ icon('chevron-left') }} My day</a>
     <a class="btn" href="/me/attendance">My attendance</a>
   </div>
 </div>
 
-<style>
-.quota-chip {
-  padding: 1px 6px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  border-radius: var(--ios-radius-pill);
-}
-.quota-chip-pl { background: rgba(0, 122, 255, 0.12); border: 1px solid rgba(0, 122, 255, 0.25); color: #007aff; }
-.quota-chip-sl { background: rgba(48, 176, 199, 0.12); border: 1px solid rgba(48, 176, 199, 0.25); color: #0284c7; }
-.quota-chip-cl { background: rgba(255, 149, 0, 0.12); border: 1px solid rgba(255, 149, 0, 0.25); color: #d97706; }
-
-.quota-bar-pl { background: var(--ios-blue-gradient); }
-.quota-bar-sl { background: var(--ios-teal-gradient); }
-.quota-bar-cl { background: var(--ios-orange-gradient); }
-</style>
 
 <nav class="ios-segmented-control mobile-only" id="leaveNavSegments" aria-label="Leave Views">
-  <button type="button" class="ios-segmented-btn active" data-target="sec-apply">Apply Leave</button>
+  <button type="button" class="ios-segmented-btn active" data-target="sec-apply">Apply leave</button>
   <button type="button" class="ios-segmented-btn" data-target="sec-requests">My Requests ({{ leaves | length }})</button>
-  <button type="button" class="ios-segmented-btn" data-target="sec-balance">Balance &amp; Quotas</button>
+  <button type="button" class="ios-segmented-btn" data-target="sec-balance">Balance &amp; quotas</button>
 </nav>
 
 <div class="grid grid-sidebar">
@@ -41,8 +26,9 @@
     <div class="card mb-3" id="sec-apply">
       <div class="card-head"><h2>Apply for leave</h2></div>
       <div class="card-body">
-        <form method="post" action="/me/leave" enctype="multipart/form-data" id="leave-apply-form">
+        <form method="post" action="/me/leave" enctype="multipart/form-data" id="leave-apply-form" data-autosave="1">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          {{ form_errors(request, 'leave-apply') }}
           <div class="form-row cols-2">
             <div class="field">
               <label for="leave_type">Leave type</label>
@@ -66,61 +52,61 @@
             </div>
             <div class="field">
               <label>Half day</label>
-              <div class="checkline" style="padding-top:.5rem">
+              <div class="checkline pt-sm">
                 <input id="half_day" name="half_day" type="checkbox" value="1">
-                <label for="half_day" style="margin:0">Only half of that day</label>
+                <label class="m-0" for="half_day">Only half of that day</label>
               </div>
             </div>
           </div>
 
           <!-- Reason & Professional Content Writing UI -->
           <div class="field mb-3">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">
-              <label for="reason" style="margin:0;font-weight:600">Reason / Application Letter</label>
+            <div class="d-flex items-center justify-between mb-sm">
+              <label class="m-0 w-600" for="reason">Reason / application letter</label>
               <span class="small muted">Click template to insert:</span>
             </div>
             <!-- Quick Template Buttons -->
-            <div class="template-pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:0.6rem">
-              <button type="button" class="btn btn-sm btn-ghost template-btn" data-tmpl="medical" style="font-size:0.75rem;padding:3px 8px;border:1px solid var(--border);border-radius:20px;background:var(--subtle);cursor:pointer">
-                🤒 Medical / Sick
+            <div class="template-pills d-flex gap-sm wrap mb-sm">
+              <button type="button" class="btn btn-sm btn-ghost template-btn t-cap py-xs px-sm bordered r-lg bg-subtle pointer" data-tmpl="medical">
+                {{ icon('calendar-x') }} Medical / Sick
               </button>
-              <button type="button" class="btn btn-sm btn-ghost template-btn" data-tmpl="emergency" style="font-size:0.75rem;padding:3px 8px;border:1px solid var(--border);border-radius:20px;background:var(--subtle);cursor:pointer">
-                🚨 Family Emergency
+              <button type="button" class="btn btn-sm btn-ghost template-btn t-cap py-xs px-sm bordered r-lg bg-subtle pointer" data-tmpl="emergency">
+                {{ icon('alert') }} Family emergency
               </button>
-              <button type="button" class="btn btn-sm btn-ghost template-btn" data-tmpl="personal" style="font-size:0.75rem;padding:3px 8px;border:1px solid var(--border);border-radius:20px;background:var(--subtle);cursor:pointer">
-                🏡 Personal Work
+              <button type="button" class="btn btn-sm btn-ghost template-btn t-cap py-xs px-sm bordered r-lg bg-subtle pointer" data-tmpl="personal">
+                {{ icon('home') }} Personal work
               </button>
-              <button type="button" class="btn btn-sm btn-ghost template-btn" data-tmpl="vacation" style="font-size:0.75rem;padding:3px 8px;border:1px solid var(--border);border-radius:20px;background:var(--subtle);cursor:pointer">
-                ✈️ Vacation / Travel
+              <button type="button" class="btn btn-sm btn-ghost template-btn t-cap py-xs px-sm bordered r-lg bg-subtle pointer" data-tmpl="vacation">
+                {{ icon('calendar') }} Vacation / Travel
               </button>
-              <button type="button" class="btn btn-sm btn-ghost template-btn" data-tmpl="event" style="font-size:0.75rem;padding:3px 8px;border:1px solid var(--border);border-radius:20px;background:var(--subtle);cursor:pointer">
-                🎉 Event / Wedding
+              <button type="button" class="btn btn-sm btn-ghost template-btn t-cap py-xs px-sm bordered r-lg bg-subtle pointer" data-tmpl="event">
+                {{ icon('sparkles') }} Event / Wedding
               </button>
             </div>
-            <textarea id="reason" name="reason" rows="4" placeholder="Dear Team, I am writing to request leave for... (You can select a quick template above or write your own reason)" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:var(--radius);padding:0.6rem;font-family:inherit;font-size:0.88rem;line-height:1.5;resize:vertical;min-height:90px" required></textarea>
+            <textarea class="w-full bordered r-sm p-sm t-cap lh-body minh-textarea" id="reason" name="reason" rows="4" placeholder="Dear Team, I am writing to request leave for… (You can select a quick template above or write your own reason)" required></textarea>
           </div>
 
           <!-- Multiple Supporting Documents Upload Dropzone -->
           <div class="field mb-3">
-            <label style="font-weight:600;display:flex;align-items:center;gap:6px">
-              <span>Supporting Documents (Optional)</span>
-              <span class="small muted" style="font-weight:normal">Doctor's note, medical slip, invitation, tickets, etc.</span>
+            <label class="w-600 d-flex items-center gap-sm">
+              <span>Supporting documents (optional)</span>
+              <span class="small muted w-400">Doctor's note, medical slip, invitation, tickets, etc.</span>
             </label>
-            <div id="dropzone" style="border:2px dashed var(--border);border-radius:var(--radius);padding:1.25rem;text-align:center;background:var(--subtle);cursor:pointer;transition:border-color .2s,background .2s">
-              <div style="font-size:1.5rem;margin-bottom:0.35rem">📁</div>
-              <div style="font-size:0.88rem;font-weight:600;color:var(--text)">Click to browse or drag &amp; drop files here</div>
-              <div class="small muted" style="font-size:0.75rem;margin-top:2px">PDF, JPG, PNG or WebP · up to 8 MB each</div>
-              <input id="leave_attachments" name="attachments" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/jpeg,image/png,image/webp" style="display:none">
+            <div class="r-sm p-xl center bg-subtle pointer dropzone" id="dropzone">
+              <div class="t-h1 mb-xs">{{ icon('folder') }}</div>
+              <div class="t-cap w-600 ink">Click to browse or drag &amp; drop files here</div>
+              <div class="small muted t-cap mt-2xs">PDF, JPG, PNG or WebP · up to 8 MB each</div>
+              <input id="leave_attachments" name="attachments" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/jpeg,image/png,image/webp" style="display: none">
             </div>
             <!-- File previews list -->
-            <div id="file-list" style="margin-top:0.6rem;display:flex;flex-direction:column;gap:6px"></div>
+            <div class="mt-sm d-flex col gap-sm" id="file-list"></div>
           </div>
 
-          <button class="btn btn-primary" type="submit" style="display:inline-flex;align-items:center;gap:6px">
-            <span>Send Request to HR &amp; Manager</span>
+          <button class="btn btn-primary d-iflex items-center gap-sm" type="submit">
+            <span>Send request to HR &amp; manager</span>
           </button>
           <div class="small muted mt-2">
-            📧 Notification with attached documents will be sent to <strong>HR</strong> with CC to your <strong>Reporting Manager</strong>.
+            {{ icon('mail') }} Notification with attached documents will be sent to <strong>HR</strong> with CC to your <strong>Reporting Manager</strong>.
           </div>
         </form>
       </div>
@@ -135,33 +121,33 @@
           {% for item in leaves %}
             <tr>
               <td data-label="Dates">
-                {{ item.from_label }}{% if item.to_date != item.from_date %} → {{ item.to_label }}{% endif %}
+                {{ item.from_label }}{% if item.to_date != item.from_date %} – {{ item.to_label }}{% endif %}
               </td>
               <td data-label="Type"><span class="chip {{ 'chip-info' if item.is_paid else 'chip-warn' }}">{{ item.type_label }}</span></td>
               <td data-label="Days" class="num">{{ item.days | number }}</td>
               <td data-label="Status">
                 <span class="chip {{ 'chip-ok' if item.status == 'approved' else ('chip-warn' if item.status in ('pending', 'pending_manager') else 'chip-muted') }}">{{ item.status | leave_status }}</span>
                 {% if item.manager_status == 'approved' and item.manager_action_by %}
-                  <span class="chip chip-ok" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Recommended by Reporting Manager">Mgr Approved</span>
+                  <span class="chip chip-ok t-cap mt-2xs d-iblock" title="Recommended by Reporting Manager">Mgr Approved</span>
                 {% elif item.manager_status == 'bypassed_by_hr' %}
-                  <span class="chip chip-info" style="font-size:0.7rem;margin-top:2px;display:inline-block" title="Approved directly by HR">HR Direct</span>
+                  <span class="chip chip-info t-cap mt-2xs d-iblock" title="Approved directly by HR">HR Direct</span>
                 {% elif item.status == 'pending_manager' or item.manager_status == 'pending' %}
-                  <span class="chip chip-warn" style="font-size:0.7rem;margin-top:2px;display:inline-block">Awaiting Mgr</span>
+                  <span class="chip chip-warn t-cap mt-2xs d-iblock">Awaiting Mgr</span>
                 {% endif %}
                 {% if item.reason %}
-                  <div class="sub muted" style="white-space:pre-wrap;font-size:0.8rem;margin-top:4px;max-width:280px">{{ item.reason }}</div>
+                  <div class="sub muted pre-wrap t-cap mt-xs maxw-xs">{{ item.reason }}</div>
                 {% endif %}
                 {% if item.manager_note %}
-                  <div class="sub" style="font-size:0.8rem;margin-top:4px;max-width:280px"><strong>Manager:</strong> {{ item.manager_note }}</div>
+                  <div class="sub t-cap mt-xs maxw-xs"><strong>Manager:</strong> {{ item.manager_note }}</div>
                 {% endif %}
                 {% if item.decision_note %}
-                  <div class="sub" style="font-size:0.8rem;margin-top:4px;max-width:280px"><strong>HR:</strong> {{ item.decision_note }}</div>
+                  <div class="sub t-cap mt-xs maxw-xs"><strong>HR:</strong> {{ item.decision_note }}</div>
                 {% endif %}
                 {% if item.attachment_files %}
-                  <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">
+                  <div class="mt-xs d-flex gap-xs wrap">
                     {% for att in item.attachment_files %}
-                      <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info" style="font-size:0.72rem;display:inline-flex;align-items:center;gap:3px;text-decoration:none" title="Download {{ att.filename or att.original_name or 'attachment' }}">
-                        📎 {{ att.filename or att.original_name or 'attachment' }}
+                      <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info t-cap d-iflex items-center gap-xs no-underline" title="Download {{ att.filename or att.original_name or 'attachment' }}">
+                        {{ icon('paperclip') }} {{ att.filename or att.original_name or 'attachment' }}
                       </a>
                     {% endfor %}
                   </div>
@@ -171,7 +157,7 @@
                 {% if item.status in ('pending', 'pending_manager') %}
                   <form method="post" action="/me/leave/{{ item.id }}/cancel" data-confirm="Withdraw this leave request?">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button class="btn btn-sm" type="submit">Withdraw</button>
+                    <button class="btn btn-sm" type="submit">Withdraw request</button>
                   </form>
                 {% elif item.status == 'approved' %}
                   <span class="small muted">ask HR to cancel</span>
@@ -179,7 +165,7 @@
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="5" class="empty-state">No requests yet.</td></tr>
+            <tr><td colspan="5" class="empty-state">Leave you apply for, and what HR decides, appears here. Use <strong>Apply for leave</strong> to send your first request.</td></tr>
           {% endfor %}
           </tbody>
         </table>
@@ -191,14 +177,14 @@
     <div class="card mb-3">
       <div class="card-head"><h3>Balance</h3></div>
       <div class="card-body">
-        <div style="font-family:var(--font-heading);font-size:2.2rem;font-weight:600;line-height:1">
+        <div class="w-600 lh-1 icon-hero">
           {{ balance.total_available | number }}<span class="small muted">days available</span>
         </div>
         <div class="quota-bars mt-3">
           {% for q in balance.quotas %}
             <div class="quota-bar-wrap mb-2">
               <div class="quota-bar-head">
-                <span style="font-weight:600;display:flex;align-items:center;gap:5px">
+                <span class="w-600 d-flex items-center gap-xs">
                   {% if q.code == 'PL' %}
                     <span class="chip quota-chip quota-chip-pl">PL</span>
                   {% elif q.code == 'SL' %}
@@ -208,7 +194,7 @@
                   {% else %}
                     <span class="chip quota-chip">{{ q.code }}</span>
                   {% endif %}
-                  <span style="font-size:0.82rem">{{ q.name }}</span>
+                  <span class="t-cap">{{ q.name }}</span>
                 </span>
                 <span class="small"><strong>{{ q.available | number }}</strong> available <span class="muted">({{ q.used | number }} taken / {{ q.allocated | number }} total)</span></span>
               </div>
@@ -231,7 +217,7 @@
           <div><span class="k">Total allocated</span><span class="v">{{ balance.total_allocated | number }}</span></div>
           <div><span class="k">{{ 'Annual PL quota' if balance.policy_mode == 'fixed' else 'Earned PL' }}</span><span class="v">{{ (balance.accrued - balance.carried_forward) | number }}</span></div>
           {% if balance.carried_forward %}
-            <div><span class="k">Carried forward PL</span><span class="v chip chip-ok" style="font-size:0.75rem">+{{ balance.carried_forward | number }}</span></div>
+            <div><span class="k">Carried forward PL</span><span class="v chip chip-ok t-cap">+{{ balance.carried_forward | number }}</span></div>
           {% endif %}
           <div><span class="k">Total taken</span><span class="v">{{ balance.total_used | number }}</span></div>
           <div><span class="k">Unpaid taken</span><span class="v">{{ balance.used_unpaid | number }}</span></div>
@@ -263,6 +249,7 @@
 </div>
 
 <script>
+var PAPERCLIP = {{ icon('paperclip') | tojson }};
 (function() {
   // 1. Template Pills for Professional Leave Letters
   var templates = {
@@ -307,12 +294,12 @@
         var file = dt.files[idx];
         var item = document.createElement('div');
         item.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);font-size:0.82rem';
-        item.innerHTML = '<div style="display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-          '<span>📎</span>' +
+        item.innerHTML = '<div class="d-flex items-center gap-sm ellipsis">' +
+          '<span>' + PAPERCLIP + '</span>' +
           '<strong>' + window.escapeHtml(file.name) + '</strong>' +
           '<span class="muted small">(' + formatSize(file.size) + ')</span>' +
           '</div>' +
-          '<button type="button" class="btn btn-sm btn-ghost" style="padding:0 6px;color:var(--danger);font-weight:700;font-size:1rem;line-height:1" title="Remove">&times;</button>';
+          '<button type="button" class="btn btn-sm btn-ghost py-0 px-sm c-danger w-700 t-body lh-1" title="Remove" aria-label="Remove">&times;</button>';
         item.querySelector('button').addEventListener('click', function(e) {
           e.stopPropagation();
           var newDt = new DataTransfer();

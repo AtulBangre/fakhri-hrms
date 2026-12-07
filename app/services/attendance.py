@@ -36,6 +36,10 @@ from ..db import Storage, utcnow_iso
 from . import employees as employees_service
 from . import locks, orgtime
 
+# Statuses that say what happened on a day, so they cannot be entered before the day comes.
+FUTURE_BLOCKED_STATUSES = (orgtime.STATUS_PRESENT, orgtime.STATUS_ABSENT, orgtime.STATUS_HALF_DAY)
+CHECKOUT_ONLY_NOTE = "check-out without a check-in"
+
 
 @dataclass(slots=True)
 class MarkOutcome:
@@ -344,6 +348,7 @@ def employee_month_days(storage: Storage, settings: Settings, employee: dict, pe
                 "day": day,
                 "iso": iso,
                 "weekday": day.strftime("%a"),
+                "cls": cls,  # register class: tells paid from unpaid leave for the strip
                 "status": status,
                 "status_label": status_label,
                 "check_in": orgtime.format_clock(record["check_in"]) if record else "—",
@@ -460,7 +465,7 @@ def recent_scans(storage: Storage, *, limit: int = 12, day: date | None = None) 
         SELECT a.work_date, a.check_in, a.check_out, a.status, a.source, a.device_label,
                a.employee_id, e.name, e.code, e.department
         FROM attendance a JOIN employees e ON e.id = a.employee_id
-        WHERE a.check_in IS NOT NULL {clause}
+        WHERE (a.check_in IS NOT NULL OR a.check_out IS NOT NULL) {clause}
         ORDER BY a.updated_at DESC LIMIT ?
         """,
         params,
@@ -620,8 +625,8 @@ def mark_by_face(
                     employee=employee, attendance=existing, status=status,
                     check_in=existing.get("check_in"), check_out=existing.get("check_out"),
                 )
-            corrected = _correct_early_check_out(storage, settings, employee, existing, day, now_clock,
-                                                 source=source, device_label=device_label)
+            corrected = _update_check_out(storage, settings, employee, existing, day, now_clock,
+                                          source=source, device_label=device_label)
             if corrected is not None:
                 return corrected
             return MarkOutcome(
@@ -659,6 +664,15 @@ def mark_by_face(
 
         # Row exists without a check-in (e.g. HR marked absent, or approved leave auto-reversed).
         emp_shift = orgtime.shift_for(storage, employee)
+        if (status in (orgtime.STATUS_ABSENT, orgtime.STATUS_LEAVE)
+                and in_checkout_only_window(storage, employee, now_clock, emp_shift)):
+            if in_photo:
+                from ..uploads import delete_file
+                delete_file(settings, "punches", in_photo)
+            return _record_check_out_only(
+                storage, settings, employee, day, now_clock, existing, source=source, device_label=device_label,
+                photo_bytes=photo_bytes, similarity=similarity,
+                note_prefix="punch-in auto-reversed approved leave" if leave_reversed else None)
         assessed = orgtime.late_assessment(storage, moment, shift=emp_shift)
         status_in = orgtime.STATUS_HALF_DAY if assessed["half_day"] else orgtime.STATUS_PRESENT
         note = "punch-in auto-reversed approved leave" if leave_reversed else "face scan overrode a manual entry"
@@ -692,7 +706,21 @@ def mark_by_face(
             late_fine=assessed["fine"], late_half_day=assessed["half_day"],
         )
 
-    # First scan of the day.
+    # First scan of the day. Close to shift end it can only be the person leaving.
+    if in_checkout_only_window(storage, employee, now_clock):
+        kind = orgtime.day_kind(storage, day)
+        off_note = {orgtime.STATUS_WEEK_OFF: "worked on a weekly off",
+                    orgtime.STATUS_HOLIDAY: "worked on a holiday"}.get(kind)
+        try:
+            return _record_check_out_only(storage, settings, employee, day, now_clock, None, source=source,
+                                          device_label=device_label, photo_bytes=photo_bytes,
+                                          similarity=similarity, note_prefix=off_note)
+        except sqlite3.IntegrityError:
+            if _retry:
+                raise
+            return mark_by_face(storage, settings, employee, device_label=device_label, moment=moment,
+                                similarity=similarity, source=source, photo_bytes=None, _retry=True)
+
     in_photo = None
     if photo_bytes:
         try:
@@ -750,39 +778,39 @@ def mark_by_face(
     )
 
 
-def _correct_early_check_out(storage: Storage, settings: Settings, employee: dict, existing: dict, day: date,
-                             now_clock: str, *, source: str, device_label: str | None) -> MarkOutcome | None:
-    """A later scan replaces a check-out recorded *before the shift ended*.
+def _update_check_out(storage: Storage, settings: Settings, employee: dict, existing: dict, day: date,
+                      now_clock: str, *, source: str, device_label: str | None) -> MarkOutcome | None:
+    """A later scan replaces the check-out: the last scan of the day is when the person left.
 
-    Walking past the gate at lunch must not lock the day as a half day. A check-out at
-    or after shift end stays final (a third scan in the evening is still refused).
+    Someone who scanned out at 18:30 but stayed on and scans again at 20:00 is recorded as
+    leaving at 20:00, and a lunchtime walk past the gate no longer locks the day as a half day.
     """
     shift = orgtime.shift_for(storage, employee)
     old_out = str(existing.get("check_out") or "")
-    end_m = orgtime.shift_minutes(shift.get("end_time"), shift)
     out_m = orgtime.shift_minutes(old_out, shift)
     now_m = orgtime.shift_minutes(now_clock, shift)
-    if orgtime.crosses_midnight(shift) and end_m is not None:
-        end_m += 1440  # the shift ends on the next calendar day
-    if (end_m is None or out_m is None or now_m is None or not existing.get("check_in")
-            or out_m >= end_m or now_m <= out_m):
+    if out_m is None or now_m is None or now_m <= out_m:
         return None
-    worked = orgtime.minutes_between(existing["check_in"], now_clock)
+    check_in = existing.get("check_in")
+    worked = orgtime.minutes_between(check_in, now_clock) if check_in else None
     status = existing["status"]
-    shift_start = str(shift.get("start_time") or "")[:5]
-    shift_end = str(shift.get("end_time") or "")[:5]
-    full_day_mins = orgtime.minutes_between(shift_start, shift_end) if shift_start and shift_end else None
-    # compared in shift-relative minutes so a night shift's 06:00 end is after its 22:00 start
-    is_full_day = now_m >= end_m or (full_day_mins is not None and worked is not None and worked >= full_day_mins)
-    if status == orgtime.STATUS_HALF_DAY and not existing.get("leave_type") and is_full_day:
-        # only undo a half day the early check-out caused, never one from a late arrival
-        clock = orgtime.parse_clock(existing["check_in"])
-        arrived = datetime.combine(day, clock, tzinfo=settings.tz) if clock else None
-        if arrived is None or not orgtime.late_assessment(storage, arrived, shift=shift)["half_day"]:
-            status = orgtime.STATUS_PRESENT
+    if check_in and status == orgtime.STATUS_HALF_DAY and not existing.get("leave_type"):
+        end_m = orgtime.shift_minutes(shift.get("end_time"), shift)
+        shift_start = str(shift.get("start_time") or "")[:5]
+        shift_end = str(shift.get("end_time") or "")[:5]
+        full_day_mins = orgtime.minutes_between(shift_start, shift_end) if shift_start and shift_end else None
+        # compared in shift-relative minutes so a night shift's 06:00 end is after its 22:00 start
+        is_full_day = (end_m is not None and now_m >= end_m) or (
+            full_day_mins is not None and worked is not None and worked >= full_day_mins)
+        if is_full_day:
+            # only undo a half day the early check-out caused, never one from a late arrival
+            clock = orgtime.parse_clock(check_in)
+            arrived = datetime.combine(day, clock, tzinfo=settings.tz) if clock else None
+            if arrived is None or not orgtime.late_assessment(storage, arrived, shift=shift)["half_day"]:
+                status = orgtime.STATUS_PRESENT
     storage.execute(
         "UPDATE attendance SET check_out = ?, worked_minutes = ?, status = ?, source = ?, device_label = ?, "
-        "note = TRIM(COALESCE(note, '') || ' check-out corrected from ' || ?), updated_at = ? WHERE id = ?",
+        "note = TRIM(COALESCE(note, '') || ' check-out moved from ' || ?), updated_at = ? WHERE id = ?",
         (now_clock, worked, status, source, device_label, old_out[:5], utcnow_iso(), existing["id"]),
     )
     updated = get_row(storage, employee["id"], day)
@@ -790,7 +818,72 @@ def _correct_early_check_out(storage: Storage, settings: Settings, employee: dic
         ok=True, action="check_out", kind="success",
         message=f"{employee['name']}'s check-out updated to {orgtime.format_clock(now_clock)}",
         employee=employee, attendance=updated, status=status,
-        check_in=existing["check_in"], check_out=now_clock, worked_minutes=worked,
+        check_in=check_in, check_out=now_clock, worked_minutes=worked,
+    )
+
+
+def in_checkout_only_window(storage: Storage, employee: dict, now_clock: str, shift: dict | None = None) -> bool:
+    """True when a first scan is this close to shift end that it must be the person leaving.
+
+    ``checkout_only_window_minutes`` before shift end (default 2 hours) and any time after it,
+    until the day ends (for night shifts: until the scan belongs to the next shift).
+    """
+    window = storage.get_int("checkout_only_window_minutes", 120)
+    if window <= 0:
+        return False
+    shift = shift or orgtime.shift_for(storage, employee)
+    end_m = orgtime.shift_minutes(shift.get("end_time"), shift)  # night shifts: already +24 h
+    now_m = orgtime.shift_minutes(now_clock, shift)
+    return end_m is not None and now_m is not None and now_m >= end_m - window
+
+
+def _record_check_out_only(storage: Storage, settings: Settings, employee: dict, day: date, now_clock: str,
+                           existing: dict | None, *, source: str, device_label: str | None,
+                           photo_bytes: bytes | None, similarity: float | None, note_prefix: str | None = None,
+                           ) -> MarkOutcome:
+    """A first scan near shift end: record when the person left, and leave the check-in empty.
+
+    The day then shows as a missing punch, so HR adds the check-in through a correction; the
+    missing-punch policy decides what an uncorrected day costs.
+    """
+    out_photo = None
+    if photo_bytes:
+        try:
+            from ..uploads import save_upload
+            stored = save_upload(settings, "punches", photo_bytes, original_name=f"out_{employee['id']}_{day.isoformat()}.jpg")
+            out_photo = stored.stored_name
+        except Exception as exc:
+            logger.warning("could not save punch out photo: %s", exc)
+    note = "; ".join(part for part in (note_prefix, CHECKOUT_ONLY_NOTE) if part)
+    now = utcnow_iso()
+    if existing:
+        storage.execute(
+            """
+            UPDATE attendance SET status = ?, check_in = NULL, check_out = ?, worked_minutes = NULL,
+                                  late_minutes = 0, late_fine = 0, source = ?,
+                                  punch_out_photo = COALESCE(?, punch_out_photo), device_label = ?, note = ?,
+                                  leave_type = NULL, leave_id = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (orgtime.STATUS_PRESENT, now_clock, source, out_photo, device_label, note, now, existing["id"]),
+        )
+    else:
+        storage.execute(
+            """
+            INSERT INTO attendance (employee_id, work_date, status, check_out, late_minutes, late_fine, source,
+                                    punch_out_photo, device_label, note, created_at, updated_at)
+            VALUES (?,?,?,?,0,0,?,?,?,?,?,?)
+            """,
+            (employee["id"], day.isoformat(), orgtime.STATUS_PRESENT, now_clock, source, out_photo,
+             device_label, note, now, now),
+        )
+    updated = get_row(storage, employee["id"], day)
+    return MarkOutcome(
+        ok=True, action="check_out", kind="success",
+        message=f"{employee['name']} checked out at {orgtime.format_clock(now_clock)}. "
+                "There was no check-in today, so HR needs to add it.",
+        employee=employee, attendance=updated, similarity=similarity, status=orgtime.STATUS_PRESENT,
+        check_in=None, check_out=now_clock,
     )
 
 
@@ -857,6 +950,13 @@ def mark_manual(
     locks.assert_period_open(storage, day)
     if status not in orgtime.ALL_STATUSES:
         raise employees_service.ValidationError(f"Unknown status '{status}'.")
+    # Nobody can have been present, absent or on a half day on a date that has not come yet.
+    # Planned time off is the one thing that can be entered ahead.
+    if status in FUTURE_BLOCKED_STATUSES and day > orgtime.today(storage.settings):
+        raise employees_service.ValidationError(
+            f"{orgtime.human_date(day)} has not come yet, so it cannot be marked "
+            f"{orgtime.STATUS_LABELS.get(status, status).lower()}. For planned time off, mark it as leave."
+        )
     if leave_type not in orgtime.ALL_LEAVE_TYPES:
         leave_type = None
     if status == orgtime.STATUS_LEAVE and leave_type is None:
@@ -991,7 +1091,7 @@ def waive_fine(
     locks.assert_period_open(storage, day)
     existing = get_row(storage, employee_id, day)
     if not existing:
-        raise employees_service.ValidationError(f"No attendance entry found on {work_date}.")
+        raise employees_service.ValidationError(f"No attendance entry found on {orgtime.human_date(work_date)}.")
     old_fine = float(existing.get("late_fine") or 0.0)
     now = utcnow_iso()
     user_note = (reason or "").strip() or "Fine waived by HR"
@@ -1173,6 +1273,7 @@ def monthly_register(
     marks_per_half_lop = orgtime.late_marks_rule(storage)
     missing_policy = storage.get_setting("missing_punch_policy", "absent")
     shifts = orgtime.shifts_by_id(storage)
+    future_entries = []  # present/absent/half day typed in for a date that has not come (before that was refused)
     for person in staff:
         window = employment_window(storage, person, start, end)
         tally = {key: 0 for key in DAY_CLASSES}
@@ -1180,6 +1281,11 @@ def monthly_register(
         cells = []
         for day, day_date in zip(days, orgtime.each_day(start, end)):
             record = rows_by_key.get((person["id"], day["iso"]))
+            if record and day["is_future"] and record["status"] in FUTURE_BLOCKED_STATUSES:
+                # not counted, and listed above the register so HR can clear it
+                future_entries.append({"employee": person, "iso": day["iso"], "label": orgtime.human_date(day_date),
+                                       "status": orgtime.STATUS_LABELS.get(record["status"], record["status"])})
+                record = None
             kind = (orgtime.STATUS_HOLIDAY if day["is_holiday"]
                     else orgtime.STATUS_WEEK_OFF if day["is_week_off"] else "working")
             cls = classify_day(record, kind, day_date, today_date, window, missing_punch_policy=missing_policy)
@@ -1189,7 +1295,7 @@ def monthly_register(
                 fine_amount = float(record.get("late_fine") or 0.0)
                 has_in = bool(record.get("check_in") and str(record.get("check_in")).strip())
                 has_out = bool(record.get("check_out") and str(record.get("check_out")).strip())
-                missing_out = has_in and not has_out
+                missing_out = has_in != has_out  # either punch missing: forgot to scan in, or to scan out
                 cell.update(
                     check_in=orgtime.format_clock(record["check_in"]),
                     check_out=orgtime.format_clock(record["check_out"]),
@@ -1246,6 +1352,7 @@ def monthly_register(
         "days": days,
         "day_totals": day_totals,
         "rows": register_rows,
+        "future_entries": future_entries,
         "total_fines": grand_total_fines,
         "department": department,
         "departments": employees_service.departments(storage),
@@ -1292,8 +1399,9 @@ _CLASS_STATUS = {
     "future": orgtime.STATUS_PENDING, "not_employed": orgtime.STATUS_NOT_EMPLOYED,
 }
 _CLASS_CODE = {
-    "present": "P", "half_paid": "½", "half_unpaid": "½", "leave_paid": "L", "leave_unpaid": "L",
-    "absent": "A", "week_off": "W", "holiday": "H", "pending": "·", "future": "·", "not_employed": "–",
+    # ui-ux.md 5.2: P present, A absent, H half day, L paid leave, U unpaid leave, – off.
+    "present": "P", "half_paid": "H", "half_unpaid": "H", "leave_paid": "L", "leave_unpaid": "U",
+    "absent": "A", "week_off": "–", "holiday": "–", "pending": "·", "future": "·", "not_employed": "",
 }
 _CLASS_CSS = {
     "present": "P", "half_paid": "half", "half_unpaid": "half", "leave_paid": "leave", "leave_unpaid": "leave",
@@ -1306,10 +1414,10 @@ def _cell_code(status: str) -> str:
     return {
         orgtime.STATUS_PRESENT: "P",
         orgtime.STATUS_ABSENT: "A",
-        orgtime.STATUS_HALF_DAY: "½",
+        orgtime.STATUS_HALF_DAY: "H",
         orgtime.STATUS_LEAVE: "L",
-        orgtime.STATUS_WEEK_OFF: "W",
-        orgtime.STATUS_HOLIDAY: "H",
+        orgtime.STATUS_WEEK_OFF: "–",
+        orgtime.STATUS_HOLIDAY: "–",
         orgtime.STATUS_PENDING: "·",
     }.get(status, "?")
 
@@ -1326,6 +1434,8 @@ def _cell_title(record: dict, *, effective_status: str | None = None) -> str:
         bits.append(f"out {orgtime.format_clock(record['check_out'])}")
     elif record.get("check_in"):
         bits.append("⚠️ no check-out")
+    if record.get("check_out") and not record.get("check_in"):
+        bits.append("⚠️ no check-in")
     if record.get("late_minutes"):
         bits.append(f"late {record['late_minutes']}m" + (f" · fine ₹{record['late_fine']:g}" if record.get("late_fine") else ""))
     if record.get("worked_minutes"):

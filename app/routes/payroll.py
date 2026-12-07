@@ -10,7 +10,7 @@ from fastapi.responses import PlainTextResponse
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from .. import notify
-from ..deps import get_settings_dep, get_storage, redirect, render
+from ..deps import get_settings_dep, get_storage, redirect, render, return_target
 from ..pdf import filename_for, payslip_document, render_payslip
 from ..services import employees as employees_service
 from ..services import attendance as attendance_service
@@ -227,8 +227,10 @@ def update_slip(
     other_deduction_note: str = Form(""),
     tds_note: str = Form(""),
     period: str = Form(""),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, (f"/payroll?period={period}" if period else "/payroll") + f"#slip-{slip_id}")
     slip_row = payroll.get_slip(storage, slip_id)
     if slip_row is not None:
         from ..rbac import check_employee_dept_scope
@@ -246,8 +248,8 @@ def update_slip(
             actor=user.username,
         )
     except employees_service.ValidationError as exc:
-        return redirect("/payroll", err=str(exc), period=period or None)
-    return redirect("/payroll", period=period or None, ok="Payslip adjusted.")
+        return redirect(back, err=str(exc))
+    return redirect(back, ok="Payslip adjusted.")
 
 
 @router.get("/slip/{slip_id}.pdf")
@@ -354,23 +356,25 @@ def set_single_slip_status(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     slip = payroll.get_slip(storage, slip_id)
     if not slip:
         return redirect("/payroll", err="Payslip not found.")
+    back = return_target(return_to, f"/payroll?period={slip['period']}#slip-{slip_id}")
     if user.role == "staff":
         from ..rbac import check_employee_dept_scope
         check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     try:
         payroll.set_slip_status(storage, slip_id, status, actor=user.username, reason=reason)
     except employees_service.ValidationError as exc:
-        return redirect(f"/payroll?period={slip['period']}", err=str(exc))
+        return redirect(back, err=str(exc))
     if status == "finalized":
         updated_slip = payroll.get_slip(storage, slip_id)
         if updated_slip:
             _notify_slips_ready(storage, settings, updated_slip["period"], [updated_slip])
-    return redirect(f"/payroll?period={slip['period']}", ok=f"Payslip for {slip['name']} marked {status}.")
+    return redirect(back, ok=f"Payslip for {slip['name']} marked {status}.")
 
 
 @router.post("/slip/{slip_id}/email")
@@ -381,11 +385,13 @@ def email_single_slip(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     slip = payroll.get_slip(storage, slip_id)
     if not slip:
         return redirect("/payroll", err="Payslip not found.")
+    back = return_target(return_to, f"/payroll?period={slip['period']}#slip-{slip_id}")
     if user.role == "staff":
         from ..rbac import check_employee_dept_scope
         check_employee_dept_scope(storage, user, int(slip["employee_id"]))
@@ -395,7 +401,7 @@ def email_single_slip(
     has_whatsapp = bool(getattr(settings, "notify_whatsapp_payslip", True) and phone)
     if not email and not has_whatsapp:
         return redirect(
-            f"/payroll?period={slip['period']}",
+            back,
             err=f"Cannot send payslip: {slip['name']} has neither an email address nor a phone number on file.",
         )
     months = orgtime.month_label(slip["period"])
@@ -430,7 +436,7 @@ def email_single_slip(
 
     notify.wake()  # sent by the background worker within seconds; the page does not wait
     channels_label = " & ".join(queued_channels) if queued_channels else "notification queue"
-    return redirect(f"/payroll?period={slip['period']}",
+    return redirect(back,
                     ok=f"Payslip for {slip['name']} queued via {channels_label} — it goes out within a minute.")
 
 

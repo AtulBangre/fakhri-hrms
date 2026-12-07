@@ -3,17 +3,18 @@
 {% block title %}Employees · {{ org_name }} HRMS{% endblock %}
 
 {% block content %}
+{% set _bq = back_query(request) %}
 <div class="page-head">
   <div class="titles">
     <h1>Employees</h1>
     <div class="sub">{{ stats.active }} active · {{ stats.remote_work or 0 }} WFH · {{ stats.face_enrolled }} with face enrolled · monthly payroll {{ stats.monthly_payroll | money }}</div>
   </div>
   <div class="page-actions">
-    <button class="btn" id="openVerifyPayslipBtn" type="button">{{ icon('shield') }} Verify Payslip</button>
-    <a class="btn" href="/employees/chart">Org Chart</a>
-    <a class="btn" href="/employees/bulk-update">Bulk Update</a>
+    <button class="btn" id="openVerifyPayslipBtn" type="button">{{ icon('shield') }} Verify payslip</button>
+    <a class="btn" href="/employees/chart">Org chart</a>
+    <a class="btn" href="/employees/bulk-update">Bulk update</a>
     <a class="btn" href="/attendance/register">Monthly register</a>
-    <button class="btn" id="openBulkUploadBtn" type="button">Bulk Upload</button>
+    <button class="btn" id="openBulkUploadBtn" type="button">Bulk upload</button>
     <a class="btn" href="/employees/export.xlsx{% if export_query %}?{{ export_query }}{% endif %}" title="Download complete details of all employees in Excel (.xlsx) file">
       {{ icon('download') }} Export Excel
     </a>
@@ -54,11 +55,11 @@
         </select>
       </div>
       <div class="field">
-        <label for="work_mode">Work Mode</label>
+        <label for="work_mode">Work mode</label>
         <select id="work_mode" name="work_mode">
-          <option value="">All Work Modes</option>
-          <option value="office" {{ 'selected' if filters.work_mode == 'office' }}>🏢 Office / On-Site</option>
-          <option value="remote" {{ 'selected' if filters.work_mode in ('remote', 'wfh') }}>🏠 Work From Home (WFH)</option>
+          <option value="">All work modes</option>
+          <option value="office" {{ 'selected' if filters.work_mode == 'office' }}>Office / on-site</option>
+          <option value="remote" {{ 'selected' if filters.work_mode in ('remote', 'wfh') }}>Work from home (WFH)</option>
         </select>
       </div>
       <div class="field">
@@ -110,17 +111,17 @@
                 <span class="avatar">{{ person.name | initials }}</span>
               {% endif %}
               <div class="who">
-                <a href="/employees/{{ person.id }}"><strong>{{ person.name }}</strong></a>
-                <span class="sub">{{ person.code }}{% if person.designation %} · {{ person.designation }}{% endif %}{% if person.remote_work_enabled %}<span class="chip chip-ok" style="font-size:0.68rem;padding:0.12rem 0.45rem;margin-left:0.35rem;background:#eef2ff;color:#4338ca;border-color:#c7d2fe;font-weight:600;">🏠 WFH</span>{% endif %}{% if person.status != 'active' %}<span class="m-only"> · {{ person.status | status_label }}</span>{% endif %}</span>
+                <a href="/employees/{{ person.id }}{{ _bq }}"><strong>{{ person.name }}</strong></a>
+                <span class="sub">{{ person.code }}{% if person.designation %} · {{ person.designation }}{% endif %}{% if person.remote_work_enabled %}<span class="chip chip-ok t-cap py-2xs px-sm ml-xs bg-info-soft c-info bc-info-soft w-600">{{ icon('home') }} WFH</span>{% endif %}{% if person.status != 'active' %}<span class="m-only"> · {{ person.status | status_label }}</span>{% endif %}</span>
               </div>
             </div>
           </td>
           <td data-label="Department" class="m-trunc m-hide-xs">{{ person.department or '—' }}</td>
           <td data-label="Shift" class="m-hide-xs">
-            <span class="chip chip-muted" style="font-size:0.75rem;padding:0.12rem 0.45rem;font-weight:500;">
+            <span class="chip chip-muted t-cap py-2xs px-sm w-400">
               {{ person.shift_name }}
             </span>
-            <div class="muted" style="font-size:0.72rem;margin-top:2px;">{{ person.shift_start }} – {{ person.shift_end }}</div>
+            <div class="muted t-cap mt-2xs">{{ person.shift_start }} – {{ person.shift_end }}</div>
           </td>
           <td data-label="Joined" class="m-hide">{{ person.joined_on | nice_date }}</td>
           <td data-label="Monthly gross" class="num">{{ person.monthly_gross | money }}</td>
@@ -128,14 +129,14 @@
             {% if person.face_id %}
               <span class="chip chip-ok">enrolled</span>
             {% else %}
-              <a class="chip chip-warn" href="/employees/{{ person.id }}">pending</a>
+              <a class="chip chip-warn" href="/employees/{{ person.id }}{{ _bq }}">pending</a>
             {% endif %}
           </td>
           <td data-label="Status" class="m-hide">
             <span class="chip {{ 'chip-ok' if person.status == 'active' else 'chip-muted' }}">{{ person.status | status_label }}</span>
           </td>
           <td class="actions-cell m-hide">
-            <a class="btn btn-sm " href="/employees/{{ person.id }}">
+            <a class="btn btn-sm " href="/employees/{{ person.id }}{{ _bq }}">
               {{ 'Enrol face' if person.id in missing_face and person.status == 'active' else 'Open' }}
             </a>
           </td>
@@ -156,23 +157,23 @@
 <div id="bulkUploadModal" class="modal-overlay">
   <div class="modal-box modal-lg" role="dialog" aria-modal="true">
     <div class="modal-head">
-      <div style="display:flex;align-items:center;gap:.6rem">
-        <h3 style="margin:0">Bulk Upload Employees</h3>
-        <span class="chip chip-muted" style="font-size:.7rem">18-Month Salary Support</span>
+      <div class="d-flex items-center gap-sm">
+        <h3 class="m-0">Bulk upload employees</h3>
+        <span class="chip chip-muted t-cap">18-Month Salary Support</span>
       </div>
-      <button type="button" class="btn btn-sm btn-ghost" id="closeBulkUploadBtn">✕</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="closeBulkUploadBtn" aria-label="Close">{{ icon('x') }}</button>
     </div>
     <div class="modal-body">
       <!-- Step 1: Info & Template Download -->
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.85rem 1rem;margin-bottom:1rem">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap">
+      <div class="bg-ground bordered r-sm py-md px-lg mb-lg">
+        <div class="d-flex items-center justify-between gap-lg wrap">
           <div>
-            <div style="font-weight:600;font-size:.86rem;color:var(--ink)">1. Download CSV Template</div>
-            <div class="sub muted" style="font-size:.76rem">Includes core employee fields + columns for the last 18 months' disbursed salary.</div>
+            <div class="w-600 t-cap ink">1. Download CSV Template</div>
+            <div class="sub muted t-cap">Includes core employee fields + columns for the last 18 months' disbursed salary.</div>
           </div>
           <a href="/employees/bulk-template" class="btn btn-sm" download>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:.3rem;vertical-align:middle"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            Download Sample CSV
+            <svg class="mr-xs va-middle" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            Download sample CSV
           </a>
         </div>
       </div>
@@ -181,56 +182,56 @@
       <form id="bulkUploadForm">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="field mb-3" id="fileSelectField">
-          <label style="font-weight:600;font-size:.86rem;margin-bottom:.4rem;display:block">2. Choose Completed CSV File</label>
-          <div id="dropZone" style="border:2px dashed var(--border-strong);border-radius:var(--radius);padding:1.6rem 1rem;text-align:center;cursor:pointer;background:#fff;transition:border-color .15s ease, background .15s ease">
-            <input type="file" id="csvFileInput" name="file" accept=".csv,text/csv" style="display:none" required>
+          <label class="w-600 t-cap mb-sm d-block">2. Choose completed CSV file</label>
+          <div class="r-sm py-2xl px-lg center pointer bg-paper dropzone" id="dropZone">
+            <input type="file" id="csvFileInput" name="file" accept=".csv,text/csv" required style="display: none">
             <div id="dropPrompt">
-              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8" style="margin:0 auto .5rem;display:block"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-              <div style="font-size:.88rem;font-weight:600;color:var(--ink)">Click to browse or drop CSV here</div>
+              <svg class="d-block mx-auto mb-sm" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <div class="t-cap w-600 ink">Click to browse or drop CSV here</div>
               <div class="muted small mt-1">Empty salary columns will be skipped automatically.</div>
             </div>
-            <div id="fileSelectedInfo" class="hidden" style="font-weight:600;color:var(--primary);font-size:.9rem">
+            <div id="fileSelectedInfo" class="hidden w-600 c-primary t-cap">
               <span id="selectedFileName"></span>
-              <button type="button" class="btn btn-xs btn-ghost" id="clearFileBtn" style="margin-left:.6rem">Change</button>
+              <button type="button" class="btn btn-xs btn-ghost ml-sm" id="clearFileBtn">Change</button>
             </div>
           </div>
         </div>
 
         <!-- Progress Spinner -->
-        <div id="uploadProgress" class="hidden mb-3" style="text-align:center;padding:1.5rem">
-          <div class="spinner" style="margin:0 auto .8rem"></div>
-          <div style="font-weight:600;font-size:.92rem;color:var(--ink)">Importing employees & generating historical salary slips…</div>
-          <div class="sub muted small mt-1">Please wait, this will take just a few seconds.</div>
+        <div id="uploadProgress" class="hidden mb-3 center p-2xl">
+          <div class="spinner mx-auto mb-md"></div>
+          <div class="w-600 t-body ink">Importing employees & generating historical salary slips…</div>
+          <div class="sub muted small mt-1">This takes a few seconds.</div>
         </div>
 
         <!-- Step 3: Results Summary -->
         <div id="uploadResults" class="hidden mb-3">
-          <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:.75rem;margin-bottom:1rem">
-            <div class="stat" style="padding:.6rem .8rem;text-align:center;background:var(--surface);border-radius:var(--radius);border:1px solid var(--border)">
-              <div class="label" style="font-size:.72rem">Total Processed</div>
-              <div id="resTotal" style="font-size:1.3rem;font-weight:700">0</div>
+          <div class="d-grid gap-md mb-lg cols-3">
+            <div class="stat py-sm px-md center bg-ground r-sm bordered">
+              <div class="label t-cap">Total processed</div>
+              <div class="t-h2 w-700" id="resTotal">0</div>
             </div>
-            <div class="stat" style="padding:.6rem .8rem;text-align:center;background:var(--success-soft);border-radius:var(--radius);border:1px solid rgba(15,123,82,.2)">
-              <div class="label" style="font-size:.72rem;color:var(--success)">Successful</div>
-              <div id="resSuccess" style="font-size:1.3rem;font-weight:700;color:var(--success)">0</div>
+            <div class="stat py-sm px-md center bg-ok-soft r-sm bc-ok-soft">
+              <div class="label t-cap c-ok">Successful</div>
+              <div class="t-h2 w-700 c-ok" id="resSuccess">0</div>
             </div>
-            <div class="stat" style="padding:.6rem .8rem;text-align:center;background:var(--danger-soft);border-radius:var(--radius);border:1px solid rgba(201,29,29,.2)">
-              <div class="label" style="font-size:.72rem;color:var(--danger)">Failed</div>
-              <div id="resFailed" style="font-size:1.3rem;font-weight:700;color:var(--danger)">0</div>
+            <div class="stat py-sm px-md center bg-danger-soft r-sm bc-danger-soft">
+              <div class="label t-cap c-danger">Failed</div>
+              <div class="t-h2 w-700 c-danger" id="resFailed">0</div>
             </div>
           </div>
 
           <div id="failedSection" class="hidden">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.5rem">
-              <h4 style="margin:0;color:var(--danger);font-size:.86rem;font-weight:600">Failed Rows & Error Details</h4>
+            <div class="d-flex items-center justify-between mb-sm">
+              <h4 class="m-0 c-danger t-cap w-600">Failed rows & error details</h4>
               <button type="button" id="downloadFailedBtn" class="btn btn-xs btn-danger">
-                Download Failed Rows CSV
+                Download failed rows CSV
               </button>
             </div>
-            <div style="max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);font-size:.78rem;background:#fff">
-              <table class="data compact" style="margin:0;width:100%">
+            <div class="ov-y-auto bordered r-sm t-cap bg-paper maxh-sm">
+              <table class="data compact m-0 w-full">
                 <thead>
-                  <tr style="background:var(--surface)"><th>Row</th><th>Employee</th><th>Error Reason</th></tr>
+                  <tr class="bg-ground"><th>Row</th><th>Employee</th><th>Error reason</th></tr>
                 </thead>
                 <tbody id="failedRowsTbody"></tbody>
               </table>
@@ -240,8 +241,8 @@
 
         <div class="modal-foot">
           <button type="button" class="btn btn-ghost" id="cancelBulkUploadBtn">Cancel</button>
-          <button type="submit" id="submitBulkUploadBtn" class="btn btn-primary" disabled>Upload & Import</button>
-          <button type="button" id="refreshAfterUploadBtn" class="btn btn-primary hidden" onclick="window.location.reload()">Done (Refresh Employee List)</button>
+          <button type="submit" id="submitBulkUploadBtn" class="btn btn-primary" disabled>Upload & import</button>
+          <button type="button" id="refreshAfterUploadBtn" class="btn btn-primary hidden" data-reload>Done (refresh employee list)</button>
         </div>
       </form>
     </div>
@@ -302,12 +303,12 @@
     dropZone.addEventListener("dragleave", function(e) {
       e.preventDefault();
       dropZone.style.borderColor = "var(--border-strong)";
-      dropZone.style.background = "#fff";
+      dropZone.style.background = "var(--paper)";
     });
     dropZone.addEventListener("drop", function(e) {
       e.preventDefault();
       dropZone.style.borderColor = "var(--border-strong)";
-      dropZone.style.background = "#fff";
+      dropZone.style.background = "var(--paper)";
       if (e.dataTransfer.files && e.dataTransfer.files.length) {
         fileInput.files = e.dataTransfer.files;
         handleFileChosen();
@@ -359,7 +360,7 @@
         progress.classList.add("hidden");
 
         if (!data.ok) {
-          alert(data.error || "Upload failed. Please check the file.");
+          alert(data.error || "Upload failed. Check that the file is the .xlsx template and try again.");
           fileSelectField.classList.remove("hidden");
           submitBtn.classList.remove("hidden");
           cancelBtn.classList.remove("hidden");
@@ -433,19 +434,19 @@
 })();
 </script>
 
-<dialog id="verifyPayslipModal" class="modal-dialog" style="max-width:440px;width:92%">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem">
-    <h3 style="margin:0">Verify / Search Payslip</h3>
+<dialog id="verifyPayslipModal" class="modal-dialog modal-sm">
+  <div class="d-flex justify-between items-center mb-md">
+    <h3 class="m-0">Verify / search payslip</h3>
     <button type="button" class="btn btn-sm" id="closeVerifyPayslipBtn">Close</button>
   </div>
-  <p class="muted" style="font-size:.86rem;margin-top:0">
+  <p class="muted t-cap mt-0">
     Enter a Payslip No. (e.g. <code>508</code> or <code>FIS-2026-0508</code>) to verify its authenticity and view details.
   </p>
-  <form method="get" action="/verify-payslip" style="display:flex;flex-direction:column;gap:.75rem">
+  <form class="d-flex col gap-md" method="get" action="/verify-payslip">
     <input type="text" name="number" placeholder="Enter Payslip No…" required autofocus>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
-      <a class="btn btn-sm" href="/payslips">Browse All Payslips</a>
-      <button type="submit" class="btn btn-primary">Verify Payslip</button>
+    <div class="d-flex justify-between items-center gap-sm">
+      <a class="btn btn-sm" href="/payslips">Browse all payslips</a>
+      <button type="submit" class="btn btn-primary">Verify payslip</button>
     </div>
   </form>
 </dialog>

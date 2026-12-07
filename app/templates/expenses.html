@@ -25,7 +25,7 @@
     <h2>All claims</h2><span class="spacer"></span>
     <form class="filters" method="get" action="/expenses">
       <div class="field">
-        <select name="status" aria-label="Status" onchange="this.form.submit()">
+        <select name="status" aria-label="Status" data-autosubmit>
           {% for value in ('all', 'pending', 'approved', 'rejected') %}
             <option value="{{ value }}" {{ 'selected' if status_filter == value }}>{{ value }}</option>
           {% endfor %}
@@ -38,7 +38,7 @@
       <thead><tr><th>Employee</th><th>Type</th><th>Date</th><th class="num">Amount</th><th>Receipt</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for row in rows %}
-        <tr>
+        <tr id="claim-{{ row.id }}">
           <td data-label="Employee"><a href="/employees/{{ row.employee_id }}">{{ row.employee_name }}</a>
             <span class="sub">{{ row.employee_code }}</span></td>
           <td data-label="Type"><span class="chip chip-info">{{ row.category_label }}</span>
@@ -55,27 +55,30 @@
           </td>
           <td class="actions-cell">
             {% if row.status == 'pending' %}
-              <div style="display:flex;gap:.3rem;justify-content:flex-end">
-                <form method="post" action="/expenses/{{ row.id }}/approve">
+              <div class="d-flex gap-xs justify-end">
+                <form method="post" action="/expenses/{{ row.id }}/approve" data-inplace>
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  {{ return_field(request) }}
                   <button class="btn btn-sm btn-primary" type="submit">Approve</button>
                 </form>
-                <form method="post" action="/expenses/{{ row.id }}/reject" data-confirm="Reject this claim?">
+                <form method="post" action="/expenses/{{ row.id }}/reject" data-confirm="Reject this claim?" data-inplace>
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  {{ return_field(request) }}
                   <button class="btn btn-sm btn-danger" type="submit">Reject</button>
                 </form>
               </div>
             {% elif row.status == 'approved' %}
               <span class="small muted">{{ 'in a payroll draft' if row.payroll_run_id else 'next payroll' }}</span>
-              <form method="post" action="/expenses/{{ row.id }}/paid" data-confirm="Mark this claim as paid outside payroll?">
+              <form method="post" action="/expenses/{{ row.id }}/paid" data-confirm="Mark this claim as paid outside payroll?" data-inplace>
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                {{ return_field(request) }}
                 <button class="btn btn-sm" type="submit">Mark paid</button>
               </form>
             {% endif %}
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="7" class="empty-state">No claims submitted yet.</td></tr>
+        <tr><td colspan="7" class="empty-state">Claims staff send from their own portal appear here for you to approve or reject. None have come in yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>

@@ -9,7 +9,7 @@ from fastapi.responses import PlainTextResponse
 
 from .. import notify
 from ..auth import SessionUser, require_hr, verify_form_csrf
-from ..deps import get_settings_dep, get_storage, paginate, redirect, render
+from ..deps import get_settings_dep, get_storage, paginate, redirect, render, return_target
 from ..services import attendance as attendance_service
 from ..services import employees as employees_service
 from ..services import locks, orgtime
@@ -108,6 +108,7 @@ def daily(
         day_iso=target.isoformat(),
         day_label=orgtime.human_day(target),
         is_today=(target == orgtime.today(settings)),
+        is_future=(target > orgtime.today(settings)),
         kind=orgtime.day_kind(storage, target),
         holiday=orgtime.holiday_name(storage, target),
         rows=filtered_rows,
@@ -156,13 +157,14 @@ def mark(
     early_leave: str = Form(""),
     allow_negative: str = Form(""),
     return_url: str = Form(""),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     _require_attendance_manage(storage, user)
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     target = return_day or work_date
-    safe_return = _local(return_url) if return_url else ""
+    safe_return = return_target(return_to or return_url, "")  # return_url: older pages
     try:
         parsed_fine = float(late_fine) if late_fine.strip() else None
     except ValueError:
@@ -186,7 +188,7 @@ def mark(
     notify.push_employee(storage, settings, employee_id, "HR updated your attendance",
                          f"{orgtime.human_date(work_date)} is now marked {orgtime.STATUS_LABELS.get(status, status)}.",
                          "/me/attendance", category="attendance_manual")
-    msg = f"{employee['name'] if employee else 'Employee'} marked {orgtime.STATUS_LABELS.get(status, status)} on {work_date}."
+    msg = f"{employee['name'] if employee else 'Employee'} marked {orgtime.STATUS_LABELS.get(status, status)} on {orgtime.human_date(work_date)}."
     if safe_return:
         return redirect(safe_return, ok=msg)
     return redirect("/attendance", day=target, ok=msg)
@@ -202,12 +204,13 @@ def waive_fine_route(
     work_date: str = Form(...),
     reason: str = Form(""),
     return_url: str = Form(""),
+    return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     _require_attendance_manage(storage, user)
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
-    safe_return = _local(return_url) if return_url else ""
+    safe_return = return_target(return_to or return_url, "")  # return_url: older pages
     try:
         attendance_service.waive_fine(storage, employee_id=employee_id, work_date=work_date, reason=reason, actor=user.username)
     except Exception as exc:
@@ -357,8 +360,8 @@ def summary_csv(
 
 
 def _local(path: str) -> str:
-    """Only redirect back to one of our own pages."""
-    return path if path.startswith("/") and not path.startswith("//") else "/attendance"
+    """Only redirect back to one of our own pages (shared rule in app.navigation)."""
+    return return_target(path, "/attendance")
 
 
 @router.post("/holidays")
@@ -383,13 +386,13 @@ def add_holiday(
         return redirect(return_to, err=str(exc) if isinstance(exc, employees_service.ValidationError)
                         else "Pick a valid date.")
     if storage.query_one("SELECT id FROM holidays WHERE day = ?", (holiday.isoformat(),)):
-        return redirect(return_to, err=f"{day} is already a holiday.")
+        return redirect(return_to, err=f"{orgtime.human_date(holiday)} is already a holiday. Pick another date or edit the existing one.")
     storage.execute(
         "INSERT INTO holidays (day, name, created_at) VALUES (?,?,?)",
         (holiday.isoformat(), name.strip(), utcnow_iso()),
     )
     storage.audit(actor=user.username, action="add_holiday", entity="holiday", detail=f"{day} {name}")
-    return redirect(return_to, ok=f"Holiday added: {name} on {day}.")
+    return redirect(return_to, ok=f"Holiday added: {name} on {orgtime.human_date(holiday)}.")
 
 
 @router.post("/holidays/delete")

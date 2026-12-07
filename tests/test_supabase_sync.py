@@ -79,8 +79,7 @@ def test_settings_supabase_routes(hr_client, storage):
         follow_redirects=False,
     )
     assert res.status_code == 303
-    assert res.headers["location"].startswith("/settings?")
-    assert res.headers["location"].endswith("#supabase")
+    assert res.headers["location"] == "/settings/integrations#supabase"
 
     assert storage.get_setting("supabase_sync_enabled") == "1"
     assert "postgres:secret" in storage.get_setting("supabase_db_url")
@@ -93,13 +92,12 @@ def test_settings_supabase_routes(hr_client, storage):
         follow_redirects=False,
     )
     assert res_test.status_code == 303
-    assert res_test.headers["location"].startswith("/settings?")
-    assert res_test.headers["location"].endswith("#supabase")
+    assert res_test.headers["location"] == "/settings/integrations#supabase"
 
     # 3. Test settings page renders Supabase card
-    page = hr_client.get("/settings")
+    page = hr_client.get("/settings/integrations")
     assert page.status_code == 200
-    assert "Supabase Cloud Database Mirror" in page.text
+    assert "Supabase cloud database mirror" in page.text
     assert "••••••••" in page.text
 
 

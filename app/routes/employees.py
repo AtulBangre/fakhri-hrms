@@ -14,7 +14,8 @@ from urllib.parse import urlencode
 
 from .. import auth, notify
 from ..auth import SessionUser, generate_password, get_user_for_employee, require_hr
-from ..deps import get_face, get_settings_dep, get_storage, paginate, redirect, render
+from ..deps import get_face, get_settings_dep, get_storage, paginate, redirect, render, return_target
+from ..forms import failed, keep_form, submitted_values
 from ..face import FaceServiceBusy, FaceServiceError, FaceServiceUnavailable
 from ..services import records
 from ..uploads import UploadError, read_capped
@@ -279,7 +280,7 @@ def bulk_update_apply(
             recalc_count += res.get("updated", 0)
 
     storage.audit(actor=user.username, action="bulk_update_employees", detail=f"Updated {len(employee_ids)} employees")
-    msg = f"Successfully updated {len(employee_ids)} employees."
+    msg = f"Updated {len(employee_ids)} employee{'' if len(employee_ids) == 1 else 's'}."
     if recalc_count > 0:
         msg += f" Recalculated {recalc_count} current month attendance records."
     return redirect("/employees", ok=msg)
@@ -413,15 +414,31 @@ def new_page(
     )
 
 
+#: Tabs of the employee profile; ``?tab=`` opens one directly (reloads and redirects keep it).
+PROFILE_TABS = ("overview", "attendance", "leave", "salary", "documents")
+
 IDENTITY_FIELDS = ("address", "emergency_contact", "pan", "aadhaar", "bank_name", "account_holder",
                    "account_number", "ifsc", "date_of_birth", "anniversary", "uan", "esic_ip")
 KYC_UPLOADS = (("doc_aadhaar", "aadhaar"), ("doc_pan", "pan"), ("doc_resume", "resume"))
 
 
-def _form_error(request, user, storage, data, message):
+def _opt_number(value: str, field: str, kind=float):
+    """A number typed into an optional field (blank means none)."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        return kind(value)
+    except ValueError:
+        raise employees_service.ValidationError(
+            "Enter a whole number." if kind is int else "Enter a number.", field=field) from None
+
+
+def _form_error(request, user, storage, data, message, errors: dict | None = None):
+    keep_form(request, "employee", message, page="/employees/new", errors=errors)
     return render(
         request, "employee_form.html", active="employees", user=user, employee=None,
-        form=data, error=message, suggested_code=data.get("code") or employees_service.next_employee_code(storage),
+        form=data, suggested_code=data.get("code") or employees_service.next_employee_code(storage),
         departments=employees_service.departments(storage),
         employment_types=employees_service.EMPLOYMENT_TYPES,
         employment_labels=employees_service.EMPLOYMENT_LABELS,
@@ -488,16 +505,18 @@ async def create(
         "skip_documents": text("skip_documents"), "create_login": text("create_login"),
         "send_welcome": text("send_welcome"), "portal_username": text("portal_username"),
     }
-    missing = [label for key, label in (("name", "name"), ("code", "employee code"), ("joined_on", "date of joining"))
-               if not data.get(key)]
+    required = (("name", "Name"), ("code", "Employee code"), ("joined_on", "Date of joining"))
+    missing = {key: f"{label} is required." for key, label in required if not data.get(key)}
     if data["monthly_gross"] <= 0:
-        missing.append("monthly gross")
+        missing["monthly_gross"] = "Monthly gross is required."
     if missing:
-        return _form_error(request, user, storage, data, "Please fill in: " + ", ".join(missing) + ".")
+        names = ", ".join(text.replace(" is required.", "").lower() for text in missing.values())
+        return _form_error(request, user, storage, data, f"Please fill in: {names}.", errors=missing)
     try:
         employee_id = employees_service.create_employee(storage, dict(data))
     except employees_service.ValidationError as exc:
-        return _form_error(request, user, storage, data, str(exc))
+        return _form_error(request, user, storage, data, str(exc),
+                           errors={exc.field: str(exc)} if exc.field else None)
     storage.audit(actor=user.username, action="create_employee", entity="employee", entity_id=employee_id,
                   detail=data["name"])
     employee = employees_service.get_employee(storage, employee_id)
@@ -613,6 +632,12 @@ def edit_page(
     employee = employees_service.get_employee(storage, employee_id)
     if employee is None:
         return redirect("/employees", err="Employee not found.")
+    return _render_edit(request, user, storage, employee)
+
+
+def _render_edit(request, user, storage, employee, submitted: dict | None = None):
+    """The edit form; ``submitted`` refills it after a refused save (values typed win)."""
+    employee_id = employee["id"]
     today = orgtime.today(storage.settings)
     today_iso = today.isoformat()
     history = employees_service.salary_history(storage, employee_id)
@@ -635,6 +660,8 @@ def edit_page(
         "custom_shift_start": str(employee.get("custom_shift_start") or ""),
         "custom_shift_end": str(employee.get("custom_shift_end") or ""),
     }
+    if submitted:
+        salary_form.update(submitted)
     return render(
         request,
         "employee_form.html",
@@ -666,6 +693,8 @@ def detail(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     period: str | None = None,
+    tab: str = "",
+    back: str = "",
 ):
     _require_emp_access(storage, user, employee_id, perm="employees.view")
     employee = employees_service.get_employee(storage, employee_id)
@@ -673,6 +702,7 @@ def detail(
         return redirect("/employees", err="Employee not found.")
 
     today = orgtime.today(settings)
+    month_asked = bool(period)  # picking a month means "show me attendance"
     parsed_period = orgtime.parse_period(period[:7] if period else None)
     period = parsed_period or orgtime.period_of(today)
     summary = attendance_service.employee_month_summary(storage, settings, employee_id, period)
@@ -744,6 +774,16 @@ def detail(
         2,
     )
     masked_aadhaar = employees_service.masked_aadhaar(employee.get("aadhaar_last4"))
+    # Overview (ui-ux.md 9.2): the latest payslip and where the paperwork stands.
+    latest_slip = storage.query_one(
+        "SELECT id, period, net_pay, status FROM payslips WHERE employee_id = ? ORDER BY period DESC, id DESC LIMIT 1",
+        (employee_id,),
+    )
+    docs_status = {
+        "total": len(docs),
+        "unverified": sum(1 for d in docs if not d.get("verified")),
+        "has_id": any(d.get("category") in ("aadhaar", "pan") for d in docs),
+    }
 
     return render(
         request,
@@ -751,6 +791,8 @@ def detail(
         active="employees",
         user=user,
         employee=employee,
+        active_tab=tab if tab in PROFILE_TABS else ("attendance" if month_asked else "overview"),
+        back_url=return_target(back, "/employees"),
         manager=manager,
         period=period,
         period_label=orgtime.month_label(period),
@@ -783,6 +825,9 @@ def detail(
         emp_deductions=emp_deductions,
         total_deductions_amount=total_deductions_amount,
         masked_aadhaar=masked_aadhaar,
+        latest_slip=latest_slip,
+        latest_slip_label=orgtime.month_label(latest_slip["period"]) if latest_slip else "",
+        docs_status=docs_status,
     )
 
 
@@ -848,90 +893,102 @@ def update(
     before = employees_service.get_employee(storage, employee_id)
     if before is None:
         return redirect("/employees", err="Employee not found.")
-    data = {
-        "name": name, "code": code, "email": email, "phone": phone, "department": department,
-        "designation": designation, "joined_on": joined_on or None, "employment_type": employment_type,
-        "notes": notes, "_actor": user.username, "address": address, "emergency_contact": emergency_contact,
-        "pan": pan, "bank_name": bank_name, "account_holder": account_holder,
-        "account_number": account_number, "ifsc": ifsc,
-        "date_of_birth": date_of_birth.strip() or None,
-        "anniversary": anniversary.strip() or None,
-        "shift_id": int(shift_id) if shift_id.strip() else None,
-        "manager_id": int(manager_id) if manager_id.strip() else None,
-        "custom_pl_accrual": float(custom_pl_accrual) if custom_pl_accrual.strip() else None,
-        "custom_sl_quota": float(custom_sl_quota) if custom_sl_quota.strip() else None,
-        "custom_cl_quota": float(custom_cl_quota) if custom_cl_quota.strip() else None,
-        "remote_work_enabled": 1 if remote_work_enabled in ("1", "on", "true") else 0,
-        "custom_grace_minutes": int(custom_grace_minutes) if custom_grace_minutes.strip() else None,
-        "custom_shift_start": custom_shift_start.strip() or None,
-        "custom_shift_end": custom_shift_end.strip() or None,
-        "uan": uan.strip() or None,
-        "esic_ip": esic_ip.strip() or None,
-        "retention_enabled": 1 if retention_enabled in ("1", "on", "true") else 0,
-        "retention_percent": _as_float(retention_percent) if retention_percent.strip() else 20.0,
-        "retention_months": int(retention_months) if retention_months.strip() else 3,
-    }
+
+    def refused(exc: Exception):
+        """Show the form again with everything typed and the error by its field (F1)."""
+        keep_form(request, "employee", exc, page=f"/employees/{employee_id}/edit")
+        typed = {key: values[-1] for key, values in submitted_values(request).items()}
+        return failed(_render_edit(request, user, storage, before, typed))
+
+    try:
+        data = {
+            "name": name, "code": code, "email": email, "phone": phone, "department": department,
+            "designation": designation, "joined_on": joined_on or None, "employment_type": employment_type,
+            "notes": notes, "_actor": user.username, "address": address, "emergency_contact": emergency_contact,
+            "pan": pan, "bank_name": bank_name, "account_holder": account_holder,
+            "account_number": account_number, "ifsc": ifsc,
+            "date_of_birth": date_of_birth.strip() or None,
+            "anniversary": anniversary.strip() or None,
+            "shift_id": _opt_number(shift_id, "shift_id", int),
+            "manager_id": _opt_number(manager_id, "manager_id", int),
+            "custom_pl_accrual": _opt_number(custom_pl_accrual, "custom_pl_accrual"),
+            "custom_sl_quota": _opt_number(custom_sl_quota, "custom_sl_quota"),
+            "custom_cl_quota": _opt_number(custom_cl_quota, "custom_cl_quota"),
+            "remote_work_enabled": 1 if remote_work_enabled in ("1", "on", "true") else 0,
+            "custom_grace_minutes": _opt_number(custom_grace_minutes, "custom_grace_minutes", int),
+            "custom_shift_start": custom_shift_start.strip() or None,
+            "custom_shift_end": custom_shift_end.strip() or None,
+            "uan": uan.strip() or None,
+            "esic_ip": esic_ip.strip() or None,
+            "retention_enabled": 1 if retention_enabled in ("1", "on", "true") else 0,
+            "retention_percent": _as_float(retention_percent) if retention_percent.strip() else 20.0,
+            "retention_months": _opt_number(retention_months, "retention_months", int) or 3,
+        }
+    except employees_service.ValidationError as exc:
+        return refused(exc)
     if aadhaar.strip():  # empty means "keep what is on file"
         data["aadhaar"] = aadhaar
     if self_punch_mode:
         data["self_punch_mode"] = self_punch_mode
     try:
-        if status != before["status"] and status == "active":
-            tenant = getattr(request.state, "tenant", None)
-            if getattr(storage.settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
-                active_emp = int((storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'") or {}).get("n") or 0)
-                max_emp = int(tenant.get("max_employees") or 25)
-                if active_emp >= max_emp:
-                    return redirect(
-                        f"/employees/{employee_id}",
-                        err=f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to reactivate.",
-                    )
-        employees_service.update_employee(storage, employee_id, data)
-        if status != before["status"]:
-            # through set_status, so going inactive also closes the portal login (SEC-05)
-            employees_service.set_status(storage, employee_id, status, actor=user.username)
-            if status == "active" and enable_portal:
-                portal = auth.get_user_for_employee(storage, employee_id)
-                if portal:
-                    auth.set_user_active(storage, portal["id"], True)
+        # One unit: a refused salary revision must not leave the profile half saved.
+        with storage.transaction():
+            if status != before["status"] and status == "active":
+                tenant = getattr(request.state, "tenant", None)
+                if getattr(storage.settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
+                    active_emp = int((storage.query_one("SELECT COUNT(*) AS n FROM employees WHERE status = 'active'") or {}).get("n") or 0)
+                    max_emp = int(tenant.get("max_employees") or 25)
+                    if active_emp >= max_emp:
+                        return redirect(
+                            f"/employees/{employee_id}",
+                            err=f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to reactivate.",
+                        )
+            employees_service.update_employee(storage, employee_id, data)
+            if status != before["status"]:
+                # through set_status, so going inactive also closes the portal login (SEC-05)
+                employees_service.set_status(storage, employee_id, status, actor=user.username)
+                if status == "active" and enable_portal:
+                    portal = auth.get_user_for_employee(storage, employee_id)
+                    if portal:
+                        auth.set_user_active(storage, portal["id"], True)
 
-        # Update salary structure if provided and changed
-        if monthly_gross.strip():
-            new_gross = _as_float(monthly_gross)
-            if new_gross > 0:
-                today_iso = orgtime.today(storage.settings).isoformat()
-                history = employees_service.salary_history(storage, employee_id)
-                latest = next(
-                    (r for r in history if (r.get("effective_from") or "") <= today_iso),
-                    history[0] if history else {},
-                )
-                gross_changed = abs(float(latest.get("monthly_gross") or 0) - new_gross) > 0.01
-                structure_changed = (
-                    abs(float(latest.get("basic") or 0) - _as_float(basic)) > 0.01
-                    or abs(float(latest.get("hra") or 0) - _as_float(hra)) > 0.01
-                    or abs(float(latest.get("other_allowances") or 0) - _as_float(other_allowances)) > 0.01
-                    or abs(float(latest.get("pf") or 0) - _as_float(pf)) > 0.01
-                    or abs(float(latest.get("esi") or 0) - _as_float(esi)) > 0.01
-                    or abs(float(latest.get("professional_tax") or 0) - _as_float(professional_tax)) > 0.01
-                )
-                if (gross_changed or structure_changed) or not history:
-                    employees_service.set_salary(
-                        storage,
-                        employee_id,
-                        monthly_gross=new_gross,
-                        basic=_as_float(basic),
-                        hra=_as_float(hra),
-                        other_allowances=_as_float(other_allowances),
-                        pf=_as_float(pf),
-                        esi=_as_float(esi),
-                        professional_tax=_as_float(professional_tax),
-                        statutory_mode=statutory_mode or "fixed",
-                        effective_from=effective_from or None,
-                        note=salary_note.strip() or "Updated via Edit Employee profile",
-                        actor=user.username,
+            # Update salary structure if provided and changed
+            if monthly_gross.strip():
+                new_gross = _as_float(monthly_gross)
+                if new_gross > 0:
+                    today_iso = orgtime.today(storage.settings).isoformat()
+                    history = employees_service.salary_history(storage, employee_id)
+                    latest = next(
+                        (r for r in history if (r.get("effective_from") or "") <= today_iso),
+                        history[0] if history else {},
                     )
+                    gross_changed = abs(float(latest.get("monthly_gross") or 0) - new_gross) > 0.01
+                    structure_changed = (
+                        abs(float(latest.get("basic") or 0) - _as_float(basic)) > 0.01
+                        or abs(float(latest.get("hra") or 0) - _as_float(hra)) > 0.01
+                        or abs(float(latest.get("other_allowances") or 0) - _as_float(other_allowances)) > 0.01
+                        or abs(float(latest.get("pf") or 0) - _as_float(pf)) > 0.01
+                        or abs(float(latest.get("esi") or 0) - _as_float(esi)) > 0.01
+                        or abs(float(latest.get("professional_tax") or 0) - _as_float(professional_tax)) > 0.01
+                    )
+                    if (gross_changed or structure_changed) or not history:
+                        employees_service.set_salary(
+                            storage,
+                            employee_id,
+                            monthly_gross=new_gross,
+                            basic=_as_float(basic),
+                            hra=_as_float(hra),
+                            other_allowances=_as_float(other_allowances),
+                            pf=_as_float(pf),
+                            esi=_as_float(esi),
+                            professional_tax=_as_float(professional_tax),
+                            statutory_mode=statutory_mode or "fixed",
+                            effective_from=effective_from or None,
+                            note=salary_note.strip() or "Updated via Edit Employee profile",
+                            actor=user.username,
+                        )
     except employees_service.ValidationError as exc:
-        return redirect(f"/employees/{employee_id}/edit", err=str(exc))
+        return refused(exc)
 
     recalc_count = 0
     new_shift = int(shift_id) if shift_id.strip() else None
@@ -960,10 +1017,12 @@ def toggle_remote(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
 ):
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=overview")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     emp = employees_service.get_employee(storage, employee_id)
     if emp is None:
@@ -972,7 +1031,8 @@ def toggle_remote(
     employees_service.update_employee(storage, employee_id, {"remote_work_enabled": new_val})
     storage.audit(actor=user.username, action="toggle_remote_work", entity="employee", entity_id=employee_id, detail=f"remote_work={new_val}")
     status_label = "enabled" if new_val else "disabled"
-    return redirect(f"/employees/{employee_id}", ok=f"Remote work {status_label} for {emp['name']}.")
+    return redirect(back, ok=f"Remote work {status_label} for {emp['name']}.",
+                    undo=f"/employees/{employee_id}/toggle-remote")
 
 
 @router.post("/{employee_id}/documents")
@@ -988,13 +1048,15 @@ async def upload_document(
 
     form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
+    # Back to the tab (and row) the upload was sent from; the Documents tab by default.
+    back = return_target(str(form.get("return_to") or ""), f"/employees/{employee_id}?tab=documents")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     category = str(form.get("category") or "other").strip()
     title = str(form.get("title") or "").strip() or None
     notes = str(form.get("notes") or "").strip() or None
     file_item = form.get("file")
     if not file_item or not getattr(file_item, "filename", ""):
-        return redirect(f"/employees/{employee_id}#documents", err="Please select a document file to upload.")
+        return redirect(back, err="Choose a file to upload (PDF, JPG or PNG).")
 
     try:
         from ..uploads import enforce_storage_quota
@@ -1013,9 +1075,9 @@ async def upload_document(
             uploaded_by=user.username,
         )
     except (UploadError, ValueError) as exc:
-        return redirect(f"/employees/{employee_id}#documents", err=str(exc))
+        return redirect(back, err=str(exc))
 
-    return redirect(f"/employees/{employee_id}#documents", ok="Document uploaded successfully.")
+    return redirect(back, ok="Document uploaded.")
 
 
 @router.post("/{employee_id}/documents/{document_id}/delete")
@@ -1026,10 +1088,12 @@ def delete_document(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
 ):
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=documents")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     try:
         doc_row = records.get_document(storage, document_id)
@@ -1037,9 +1101,9 @@ def delete_document(
             raise HTTPException(status_code=404, detail="Document not found for this employee.")
         records.delete_document(storage, settings, document_id, actor=user.username)
     except ValueError as exc:
-        return redirect(f"/employees/{employee_id}#documents", err=str(exc))
+        return redirect(back, err=str(exc))
 
-    return redirect(f"/employees/{employee_id}#documents", ok="Document deleted.")
+    return redirect(back, ok="Document deleted.")
 
 
 @router.post("/{employee_id}/salary")
@@ -1049,6 +1113,7 @@ def set_salary(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     monthly_gross: str = Form(...),
     basic: str = Form("0"),
     hra: str = Form("0"),
@@ -1063,6 +1128,7 @@ def set_salary(
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=salary")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     if user.role == "staff":
         from ..rbac import user_has_permission
@@ -1079,8 +1145,8 @@ def set_salary(
         )
         eff_nice = orgtime.human_date(rev["effective_from"])
     except employees_service.ValidationError as exc:
-        return redirect(f"/employees/{employee_id}", err=str(exc))
-    return redirect(f"/employees/{employee_id}", ok=f"Salary structure updated — effective from {eff_nice}.")
+        return redirect(back, err=str(exc))
+    return redirect(back, ok=f"Salary structure updated — effective from {eff_nice}.")
 
 
 @router.post("/{employee_id}/face")
@@ -1091,19 +1157,21 @@ def enrol_face(
     storage=Depends(get_storage),
     face=Depends(get_face),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     image: UploadFile = File(...),
 ):
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=overview")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     payload = image.file.read(MAX_FACE_IMAGE_BYTES + 1)
     if not payload:
-        return redirect(f"/employees/{employee_id}", err="Empty capture — try again in better light.")
+        return redirect(back, err="Empty capture — try again in better light.")
     if len(payload) > MAX_FACE_IMAGE_BYTES:
-        return redirect(f"/employees/{employee_id}", err=f"Image too large ({len(payload) / 1_048_576:.1f} MB); limit is 8 MB.")
+        return redirect(back, err=f"Image too large ({len(payload) / 1_048_576:.1f} MB); limit is 8 MB.")
     if image.content_type and image.content_type not in ALLOWED_IMAGE_TYPES:
-        return redirect(f"/employees/{employee_id}", err=f"Unsupported image type {image.content_type}.")
+        return redirect(back, err=f"Unsupported image type {image.content_type}.")
 
     try:
         from ..uploads import enforce_storage_quota
@@ -1112,18 +1180,18 @@ def enrol_face(
             storage, face, employee_id, payload, actor=user.username
         )
     except UploadError as exc:
-        return redirect(f"/employees/{employee_id}", err=str(exc))
+        return redirect(back, err=str(exc))
     except employees_service.DuplicateFaceError as exc:
-        return redirect(f"/employees/{employee_id}", err=str(exc))
+        return redirect(back, err=str(exc))
     except FaceServiceBusy:
-        return redirect(f"/employees/{employee_id}", err="The face service is currently busy processing another photo. Please wait a moment and try again.")
+        return redirect(back, err="The face service is busy with another photo. Wait a few seconds and enrol again.")
     except FaceServiceUnavailable as exc:
-        return redirect(f"/employees/{employee_id}", err=f"Face service offline: {exc}")
+        return redirect(back, err=f"Face service offline: {exc}")
     except FaceServiceError as exc:
-        return redirect(f"/employees/{employee_id}", err=f"Enrolment failed: {exc.message}")
+        return redirect(back, err=f"Enrolment failed: {exc.message}")
 
     score = f"{result.det_score:.2f}" if result.det_score is not None else "n/a"
-    return redirect(f"/employees/{employee_id}", ok=f"Face enrolled (detection score {score}).")
+    return redirect(back, ok=f"Face enrolled (detection score {score}).")
 
 
 @router.post("/{employee_id}/face/delete")
@@ -1134,16 +1202,18 @@ def remove_face(
     storage=Depends(get_storage),
     face=Depends(get_face),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
 ):
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=overview")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     try:
         employees_service.unenrol_face(storage, face, employee_id, actor=user.username)
     except FaceServiceUnavailable as exc:
-        return redirect(f"/employees/{employee_id}", err=f"Face service offline: {exc}")
-    return redirect(f"/employees/{employee_id}", ok="Face removed — this person can no longer scan.")
+        return redirect(back, err=f"Face service offline: {exc}")
+    return redirect(back, ok="Face removed — this person can no longer scan.")
 
 
 @router.post("/{employee_id}/status")
@@ -1153,12 +1223,14 @@ def toggle_status(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     status: str = Form(...),
     enable_portal: str = Form(""),
 ):
     from ..auth import verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=overview")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     if status == "active":
         before = employees_service.get_employee(storage, employee_id)
@@ -1169,13 +1241,13 @@ def toggle_status(
                 max_emp = int(tenant.get("max_employees") or 25)
                 if active_emp >= max_emp:
                     return redirect(
-                        f"/employees/{employee_id}",
+                        back,
                         err=f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to reactivate.",
                     )
     try:
         employees_service.set_status(storage, employee_id, status, actor=user.username)
     except employees_service.ValidationError as exc:
-        return redirect(f"/employees/{employee_id}", err=str(exc))
+        return redirect(back, err=str(exc))
     message = f"Marked {status}."
     if status == "inactive":
         message += " Their portal login is disabled."
@@ -1184,7 +1256,7 @@ def toggle_status(
         if portal:
             auth.set_user_active(storage, portal["id"], True)
             message += " Portal login re-enabled."
-    return redirect(f"/employees/{employee_id}", ok=message)
+    return redirect(back, ok=message)
 
 
 @router.post("/{employee_id}/delete")
@@ -1241,6 +1313,7 @@ def create_portal_login(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
     password: str = Form(...),
 ):
     """Create (or reset) the employee's self-service login.
@@ -1251,9 +1324,10 @@ def create_portal_login(
     from ..auth import ensure_employee_login, verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=overview")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     if len(password) < 8:
-        return redirect(f"/employees/{employee_id}", err="Portal password must be at least 8 characters.")
+        return redirect(back, err="Portal password must be at least 8 characters.")
     employee = employees_service.get_employee(storage, employee_id)
     if employee is None:
         return redirect("/employees", err="Employee not found.")
@@ -1286,7 +1360,7 @@ def create_portal_login(
             except Exception:
                 pass
     except ValueError as exc:
-        return redirect(f"/employees/{employee_id}", err=str(exc))
+        return redirect(back, err=str(exc))
     storage.audit(
         actor=user.username, action="ess_login", entity="employee", entity_id=employee_id,
         detail=f"username={portal_user['username']}",
@@ -1306,13 +1380,15 @@ def disable_portal_login(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
 ):
     from ..auth import disable_employee_login, verify_form_csrf
 
     verify_form_csrf(user, csrf)
+    back = return_target(return_to, f"/employees/{employee_id}?tab=overview")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
     disabled = disable_employee_login(storage, employee_id)
     storage.audit(actor=user.username, action="ess_login_disabled", entity="employee", entity_id=employee_id)
     if not disabled:
-        return redirect(f"/employees/{employee_id}", err="This employee has no portal login yet.")
-    return redirect(f"/employees/{employee_id}", ok="Portal login disabled — they can no longer sign in.")
+        return redirect(back, err="This employee has no portal login yet.")
+    return redirect(back, ok="Portal login disabled — they can no longer sign in.")
