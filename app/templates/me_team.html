@@ -85,7 +85,7 @@
     <div class="card-head bg-subtle py-md px-lg">
       <h3 class="m-0 t-body c-primary">Approve & recommend leave</h3>
     </div>
-    <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/approve" data-inplace data-row-leaves data-row-of="team-leave-{{ }}">
+    <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/approve" data-inplace data-row-leaves data-row-of="team-leave-{{ item.id }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {{ return_field(request) }}
       
@@ -117,7 +117,7 @@
     <div class="card-head bg-subtle py-md px-lg">
       <h3 class="m-0 t-body c-danger">Reject leave request</h3>
     </div>
-    <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/reject" data-inplace data-row-leaves data-row-of="team-leave-{{ }}">
+    <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/reject" data-inplace data-row-leaves data-row-of="team-leave-{{ item.id }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {{ return_field(request) }}
       
