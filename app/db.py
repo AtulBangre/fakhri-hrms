@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+import weakref
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -675,7 +676,7 @@ class Storage:
         self._lock = threading.RLock()
         self._tx_local = threading.local()
         self._read_local = threading.local()
-        self._read_conns: list[sqlite3.Connection] = []
+        self._read_conns: list[tuple[weakref.ref[threading.Thread], sqlite3.Connection]] = []
         #: Read-mostly lookups that calendar code hits once per *day*. Cleared by
         #: any write that touches the table (see ``_invalidate``).
         self._settings_cache: dict[str, str] | None = None
@@ -1191,13 +1192,25 @@ class Storage:
             conn.execute(f"PRAGMA mmap_size={self._mmap_size};")
             conn.execute("PRAGMA temp_store=MEMORY;")
             self._read_local.conn = conn
+            cur_ref = weakref.ref(threading.current_thread())
             with self._lock:
-                self._read_conns.append(conn)
+                # Reap read connections from worker threads that have exited (e.g. AnyIO idle threads)
+                alive: list[tuple[weakref.ref[threading.Thread], sqlite3.Connection]] = []
+                for ref, old_conn in self._read_conns:
+                    if ref() is None:
+                        try:
+                            old_conn.close()
+                        except Exception:
+                            pass
+                    else:
+                        alive.append((ref, old_conn))
+                alive.append((cur_ref, conn))
+                self._read_conns = alive
         return conn
 
     def close(self) -> None:
         with self._lock:
-            for conn in self._read_conns:
+            for _ref, conn in self._read_conns:
                 try:
                     conn.close()
                 except Exception:
