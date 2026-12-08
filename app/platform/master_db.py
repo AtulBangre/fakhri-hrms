@@ -136,6 +136,37 @@ CREATE TABLE IF NOT EXISTS invoice_counters (
     fy       TEXT PRIMARY KEY,
     last_seq INTEGER NOT NULL DEFAULT 0
 );
+
+-- Public demo requests from the marketing website.
+CREATE TABLE IF NOT EXISTS demo_requests (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    name           TEXT NOT NULL,
+    company        TEXT NOT NULL,
+    email          TEXT NOT NULL,
+    phone          TEXT NOT NULL DEFAULT '',
+    staff_count    INTEGER NOT NULL DEFAULT 10,
+    preferred_time TEXT NOT NULL DEFAULT 'morning',
+    source_json    TEXT NOT NULL DEFAULT '{}',
+    status         TEXT NOT NULL DEFAULT 'pending',
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Active login OTPs mirrored across tenants for the Platform Super-Admin OTPs view.
+-- Encrypted at rest; expired/used rows are deleted automatically.
+CREATE TABLE IF NOT EXISTS platform_live_otps (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_slug    TEXT NOT NULL,
+    org_name       TEXT NOT NULL DEFAULT '',
+    user_id        INTEGER NOT NULL,
+    username       TEXT NOT NULL,
+    role           TEXT NOT NULL DEFAULT 'employee',
+    target_email   TEXT NOT NULL DEFAULT '',
+    code_encrypted TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    expires_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_platform_live_otps_exp ON platform_live_otps(expires_at);
+CREATE INDEX IF NOT EXISTS idx_platform_live_otps_tenant ON platform_live_otps(tenant_slug, user_id);
 """
 
 #: Columns added after the first release (``ALTER TABLE`` is idempotent via a check).
@@ -153,6 +184,7 @@ MASTER_COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("verify_token_hash", "TEXT"),
         ("verified_at", "TEXT"),
         ("tenant_slug", "TEXT"),
+        ("industry_preset", "TEXT NOT NULL DEFAULT 'services'"),
     ],
     "tenant_subscriptions": [
         ("taxable_amount_inr", "REAL NOT NULL DEFAULT 0"),

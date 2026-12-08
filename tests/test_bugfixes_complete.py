@@ -100,7 +100,7 @@ def test_login_otp_flow_and_fail_closed_without_email(tmp_path: Path):
         # Read OTP from notification outbox and verify
         notif = ts.query_one("SELECT body FROM notifications WHERE category = 'login_otp' ORDER BY id DESC LIMIT 1")
         assert notif is not None
-        m = re.search(r"(\d{6})", notif["body"])
+        m = re.search(r">(\d{6})<", notif["body"]) or re.search(r"(\d{6})", notif["body"])
         assert m is not None
         r_verify = client.post(
             "http://acme.localhost/login/otp",

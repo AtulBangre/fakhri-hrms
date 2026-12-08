@@ -180,7 +180,14 @@ async def lifespan(app: FastAPI):
 
         def _directory_loop() -> None:
             # New employees can use the mobile app without a company code within minutes.
-            while not directory_stop.wait(300):
+            while not directory_stop.wait(60):
+                try:
+                    from datetime import datetime, timezone
+
+                    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    master_db.execute("DELETE FROM platform_live_otps WHERE expires_at <= ?", (now_iso,))
+                except Exception:  # pragma: no cover
+                    logger.exception("platform OTP purge failed")
                 try:
                     login_directory.sync_all(master_db, settings)
                 except Exception:  # pragma: no cover

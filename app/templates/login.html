@@ -16,9 +16,9 @@
   <div class="auth-wrap">
     <div class="auth-card">
       <div class="auth-head">
-        <span class="brand-mark">{{ (org_name or 'H')[0] | upper }}</span>
-        <h1>{{ org_name }}</h1>
-        <p>{{ brand.tagline }}</p>
+        <span class="brand-mark">{{ 'F' if centralized else ((org_name or 'H')[0] | upper) }}</span>
+        <h1>{{ 'Fakhri HRMS' if centralized else org_name }}</h1>
+        <p>{{ 'Centralized Sign-In · All Workspaces, Staff & Kiosks' if centralized else brand.tagline }}</p>
       </div>
       <div class="auth-body">
         {% if error %}<div class="alert alert-err">

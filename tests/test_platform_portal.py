@@ -94,6 +94,8 @@ def test_public_api_cors_leads_provisioning_and_no_default_hr_leak(tmp_path, mon
         body = plans_resp.json()
         assert body["meta_whatsapp_min_employees"] == 50
         assert len(body["plans"]) >= 3
+        # No supplier GSTIN yet: no GST is charged, and the website shows that.
+        assert body["gst_rate"] == 0.0 and body["prices_include_gst"] is False
 
         # Public signup creates a pending lead (not immediate tenant)
         lead_resp = client.post(
@@ -267,5 +269,30 @@ def test_billing_idempotency_encrypted_meta_secret_and_support_token(tmp_path):
         assert row is not None and row["amount_paid_inr"] == 2499.0 and row["razorpay_order_id"] == "order_rzp_1"
         assert _webhook("pay_rzp_999", 249900).status_code == 200  # Razorpay retries are idempotent
         assert master.query_one("SELECT COUNT(*) AS n FROM tenant_subscriptions WHERE gateway_payment_id = 'pay_rzp_999'")["n"] == 1
+
+        # Website CMS (/website) and Demo Requests (/leads)
+        assert client.get("/website").status_code == 200
+        cms_resp = client.post(
+            "/website",
+            data={
+                "_csrf": csrf,
+                "site_announcement_text": "Spring Release Live",
+                "site_trial_days": "21",
+                "site_faqs_json": '[{"question":"Q1","answer":"A1","category":"Payroll","published":true}]',
+                "site_changelog_json": '[{"date":"Dec 2026","title":"CMS Sync","items":["Live"],"published":true}]',
+            },
+            follow_redirects=False,
+        )
+        assert cms_resp.status_code == 303
+        assert master.query_one("SELECT value FROM platform_settings WHERE key = 'site_trial_days'")["value"] == "21"
+
+        master.execute(
+            "INSERT INTO demo_requests (name, company, email, phone, staff_count) VALUES ('Asha', 'Acme', 'asha@acme.in', '9876543210', 80)"
+        )
+        demo_row = master.query_one("SELECT id FROM demo_requests WHERE email = 'asha@acme.in'")
+        assert client.get("/leads").status_code == 200
+        demo_resp = client.post(f"/leads/demo/{demo_row['id']}/contacted", data={"_csrf": csrf}, follow_redirects=False)
+        assert demo_resp.status_code == 303
+        assert master.query_one("SELECT status FROM demo_requests WHERE id = ?", (demo_row["id"],))["status"] == "contacted"
     finally:
         master.close()

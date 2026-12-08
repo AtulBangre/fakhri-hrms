@@ -38,4 +38,39 @@
     </table>
   </div>
 </div>
+
+<div class="card" style="margin-top:20px;">
+  <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;">
+    <strong>Demo Requests (from /demo)</strong>
+    <span style="font-size:12px;color:var(--muted);">{{ demo_requests|length }} total</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Company</th><th>Contact</th><th>Phone</th><th>Staff Est.</th><th>Preferred Time</th><th>Created</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for d in demo_requests %}
+        <tr>
+          <td><strong>{{ d.company }}</strong></td>
+          <td>{{ d.name }}<br><span style="color:var(--muted);font-size:12px;">{{ d.email }}</span></td>
+          <td>{{ d.phone or '-' }}</td>
+          <td>{{ d.staff_count }}</td>
+          <td>{{ d.preferred_time }}</td>
+          <td>{{ d.created_at[:10] }}</td>
+          <td><span class="badge {{ d.status }}">{{ d.status }}</span></td>
+          <td style="text-align:right;white-space:nowrap;">
+            {% if d.status == 'pending' %}
+            <form method="post" action="/leads/demo/{{ d.id }}/contacted" style="display:inline;">
+              <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+              <button type="submit" class="btn btn-sm">Mark Contacted</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="empty-row">No demo requests submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}

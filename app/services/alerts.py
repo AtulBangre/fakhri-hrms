@@ -278,8 +278,8 @@ def _housekeeping(storage: Storage, today: date) -> dict[str, int]:
     purged["password_tokens"] = cur.rowcount
 
     # 4. OTP codes: permanently delete expired or already-used codes
-    now_iso = datetime.now(timezone.utc).isoformat()
-    cur = storage.execute("DELETE FROM otp_codes WHERE expires_at < ? OR used_at IS NOT NULL", (now_iso,))
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cur = storage.execute("DELETE FROM otp_codes WHERE expires_at <= ? OR used_at IS NOT NULL", (now_iso,))
     purged["otp_codes"] = cur.rowcount
 
     # 5. Login attempts: delete attempts older than 1 day

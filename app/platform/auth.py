@@ -205,16 +205,23 @@ def create_mobile_handoff_token(
     *,
     session_version: int = 0,
     ttl_seconds: int = 60,
+    otp_verified: bool = False,
+    next_url: str = "",
 ) -> str:
-    """Create a short-lived, single-use signed handoff token for mobile auto-login.
+    """Create a short-lived, single-use signed handoff token for mobile or central-login auto-login.
 
     ``sv`` pins the token to the user's current ``session_version``: a password change,
     deactivation or role change made in the next minute invalidates it.
     """
+    payload: dict[str, Any] = {"slug": tenant_slug, "uid": int(user_id), "sv": int(session_version or 0)}
+    if otp_verified:
+        payload["ov"] = 1
+    if next_url:
+        payload["next"] = next_url
     return _sign_scoped_token(
         settings,
         _MOBILE_HANDOFF_DOMAIN,
-        {"slug": tenant_slug, "uid": int(user_id), "sv": int(session_version or 0)},
+        payload,
         ttl_seconds,
     )
 

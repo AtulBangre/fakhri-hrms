@@ -12,12 +12,14 @@ Security rules every endpoint here follows:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import json
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -32,6 +34,7 @@ from ..deps import get_client_ip
 from ..shared_state import store
 from ..tenant_resolver import check_tenant_active
 from .auth import create_mobile_handoff_token
+from .billing import gst_config
 from .login_directory import candidates as directory_candidates
 from .login_directory import identifiers_for_user, ident_hash, remember
 from .master_db import MasterStorage
@@ -95,6 +98,21 @@ class TrialSignupPayload(BaseModel):
     website: str = Field(default="", max_length=200)
     #: Cloudflare Turnstile token (required only when a Turnstile secret is configured).
     captcha_token: str = Field(default="", max_length=4096)
+    industry_preset: str = Field(default="services", max_length=32)
+    onboarding_excel_b64: str = Field(default="", max_length=3_000_000)
+
+
+class DemoRequestPayload(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    company: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=120)
+    phone: str = Field(..., min_length=6, max_length=30)
+    staff_count: int = Field(default=25, ge=1, le=50000)
+    preferred_time: str = Field(default="morning", max_length=40)
+    website: str = Field(default="", max_length=200)
+    captcha_token: str = Field(default="", max_length=4096)
+    source: dict[str, Any] = Field(default_factory=dict)
+    consent_version: str = Field(default="", max_length=32)
 
 
 class MobileLoginPayload(BaseModel):
@@ -160,7 +178,10 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
     router = APIRouter(prefix="/api/public", tags=["platform-public"])
 
     @router.options("/plans")
+    @router.options("/site")
+    @router.options("/slug-available")
     @router.options("/signup-trial")
+    @router.options("/demo-request")
     @router.options("/mobile-login")
     def public_options(request: Request) -> Response:
         return Response(status_code=204, headers=_cors_headers(request))
@@ -192,15 +213,19 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
                 "modules": json.loads(row["modules_json"] or "[]"),
                 "whatsapp_tier": row["whatsapp_tier"],
                 "is_popular": bool(row["is_popular"]),
+                "display_order": idx,
             }
-            for row in rows
+            for idx, row in enumerate(rows, start=1)
         ]
         min_emp_row = master.query_one("SELECT value FROM platform_settings WHERE key = 'meta_min_employees'")
         min_emp = int(min_emp_row["value"]) if min_emp_row and str(min_emp_row["value"]).isdigit() else 50
         settings = _settings(request)
+        gst = gst_config(master)  # 0% until a supplier GSTIN is set (bill of supply)
         return JSONResponse(
             {
                 "plans": plans,
+                "gst_rate": gst["rate"],
+                "prices_include_gst": gst["prices_include_gst"],
                 "meta_whatsapp_min_employees": min_emp,
                 "turnstile_site_key": settings.turnstile_site_key or None,
             },
@@ -253,13 +278,34 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
         ) is not None:
             raise HTTPException(status_code=409, detail="A pending trial request already exists for this workspace slug.")
 
+        pending_xlsx_bytes: bytes | None = None
+        if payload.onboarding_excel_b64.strip():
+            from .onboarding_excel import parse_and_validate_onboarding_xlsx
+
+            raw_b64 = payload.onboarding_excel_b64.strip()
+            if "," in raw_b64 and raw_b64.startswith("data:"):
+                raw_b64 = raw_b64.split(",", 1)[1]
+            try:
+                pending_xlsx_bytes = base64.b64decode(raw_b64, validate=True)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid Excel file encoding.") from exc
+            if len(pending_xlsx_bytes) > 2 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="Excel file is too large (max 2 MB).")
+            try:
+                parse_and_validate_onboarding_xlsx(pending_xlsx_bytes)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"Excel sheet error: {exc}") from exc
+
         token = secrets.token_urlsafe(32)
+        preset = (payload.industry_preset or "services").strip().lower()
+        if preset not in ("services", "factory", "school", "generic"):
+            preset = "services"
         master.execute(
             """
             INSERT INTO trial_leads (
                 company_name, requested_slug, contact_name, email,
-                phone, employee_count_est, plan_slug, status, verify_token_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unverified', ?)
+                phone, employee_count_est, plan_slug, industry_preset, status, verify_token_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unverified', ?)
             """,
             (
                 payload.company_name.strip(),
@@ -269,9 +315,14 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
                 payload.phone.strip(),
                 payload.employee_count_est,
                 plan_slug,
+                preset,
                 hashlib.sha256(token.encode()).hexdigest(),
             ),
         )
+        if pending_xlsx_bytes is not None:
+            pending_dir = Path(settings.data_dir) / "pending_onboarding"
+            pending_dir.mkdir(parents=True, exist_ok=True)
+            (pending_dir / f"{clean_slug}.xlsx").write_bytes(pending_xlsx_bytes)
         link = f"https://{settings.platform_host}/api/public/verify-trial?token={token}"
         if settings.platform_host.endswith("localhost"):
             link = f"http://{settings.platform_host}/api/public/verify-trial?token={token}"
@@ -373,6 +424,118 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
         )
 
     # ------------------------------------------------------------ mobile sign-in
+    @router.get("/slug-available")
+    def slug_available(request: Request, slug: str = "") -> JSONResponse:
+        cors = _cors_headers(request)
+        master: MasterStorage = get_master_fn(request)
+        try:
+            clean = validate_slug(slug)
+        except ValueError as exc:
+            return JSONResponse({"available": False, "error": str(exc)}, headers=cors)
+
+        def _taken(candidate: str) -> bool:
+            if master.get_tenant_by_slug(candidate) is not None:
+                return True
+            return master.query_one(
+                "SELECT id FROM trial_leads WHERE requested_slug = ? AND status = 'pending'",
+                (candidate,),
+            ) is not None
+
+        if not _taken(clean):
+            return JSONResponse({"available": True, "slug": clean}, headers=cors)
+        suggestion = next((f"{clean[:28]}-{i}" for i in range(2, 20) if not _taken(f"{clean[:28]}-{i}")), None)
+        return JSONResponse({"available": False, "slug": clean, "suggestion": suggestion}, headers=cors)
+
+    @router.get("/onboarding-template.xlsx")
+    def public_onboarding_template(request: Request) -> Response:
+        from .onboarding_excel import build_onboarding_template_xlsx
+
+        payload = build_onboarding_template_xlsx()
+        return Response(
+            content=payload,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                **_cors_headers(request),
+                "Content-Disposition": 'attachment; filename="hrms_org_setup_template.xlsx"',
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
+
+    @router.get("/site")
+    def public_site_content(request: Request) -> JSONResponse:
+        master: MasterStorage = get_master_fn(request)
+        rows = {r["key"]: r["value"] for r in master.query("SELECT key, value FROM platform_settings")}
+
+        def _json_list(key: str) -> list[Any]:
+            try:
+                val = json.loads(rows.get(key) or "[]")
+                return val if isinstance(val, list) else []
+            except Exception:
+                return []
+
+        ann_text = (rows.get("site_announcement_text") or "").strip()
+        ann_href = (rows.get("site_announcement_href") or "").strip()
+        auto_row = rows.get("auto_approve_trials")
+        auto_approve = True if auto_row is None else str(auto_row).strip() not in ("0", "no", "false")
+        trial_days = int(rows["site_trial_days"]) if str(rows.get("site_trial_days", "")).isdigit() else 14
+
+        return JSONResponse(
+            {
+                "announcement": {"text": ann_text, "href": ann_href or None} if ann_text else None,
+                "contact": {
+                    "sales_email": rows.get("site_sales_email") or None,
+                    "sales_phone": rows.get("site_sales_phone") or None,
+                    "whatsapp": rows.get("site_whatsapp") or None,
+                    "address": rows.get("site_address") or None,
+                },
+                "faqs": [f for f in _json_list("site_faqs_json") if isinstance(f, dict) and f.get("published", True)],
+                "changelog": [c for c in _json_list("site_changelog_json") if isinstance(c, dict) and c.get("published", True)],
+                "trial_days": trial_days,
+                "auto_approve_trials": auto_approve,
+            },
+            headers={**_cors_headers(request), "Cache-Control": "public, max-age=300"},
+        )
+
+    @router.post("/demo-request")
+    def public_demo_request(
+        request: Request, payload: DemoRequestPayload, background: BackgroundTasks
+    ) -> JSONResponse:
+        settings = _settings(request)
+        ip = get_client_ip(request)
+        cors = _cors_headers(request)
+        accepted = JSONResponse(
+            {"ok": True, "message": "Demo request received. Our team will reach out shortly."},
+            status_code=201,
+            headers=cors,
+        )
+        if payload.website.strip():
+            return accepted
+        if not store().allow(f"demo_ip:{ip}", limit=8, window_seconds=3600):
+            return _too_many(request, "Too many demo requests. Please try again later.")
+        if not _verify_captcha(settings, payload.captcha_token, ip):
+            raise HTTPException(status_code=400, detail="Please complete the security check and try again.")
+        clean_email = payload.email.strip().lower()
+        if "@" not in clean_email or "." not in clean_email.split("@")[-1] or " " in clean_email:
+            raise HTTPException(status_code=400, detail="Valid work email address is required.")
+
+        master: MasterStorage = get_master_fn(request)
+        master.execute(
+            """
+            INSERT INTO demo_requests (name, company, email, phone, staff_count, preferred_time, source_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.name.strip(),
+                payload.company.strip(),
+                clean_email,
+                payload.phone.strip(),
+                payload.staff_count,
+                payload.preferred_time.strip() or "morning",
+                json.dumps(payload.source or {}),
+            ),
+        )
+        return accepted
+
     @router.post("/mobile-login")
     def mobile_auto_login(request: Request, payload: MobileLoginPayload) -> Response:
         settings = _settings(request)

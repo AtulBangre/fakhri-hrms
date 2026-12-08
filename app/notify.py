@@ -292,6 +292,31 @@ def render(template: str, settings: Settings, **ctx: Any) -> tuple[str, str, str
         )
         footer = "Never share this code with anyone, including HR."
 
+    elif template == "login_otp":
+        minutes = escape(str(ctx.get("minutes", 5)))
+        uname = escape(ctx.get("username") or "")
+        role_label = escape(str(ctx.get("role") or "user").upper())
+        name = escape(ctx.get("name") or uname or "there")
+        subject = f"{ctx['code']} is your {settings.org_name} sign-in verification code"
+        body = (
+            f"<p>Hi <b>{name}</b>,</p>"
+            f"<p>Use the verification code below to complete your sign-in to <b>{org}</b>.</p>"
+            f"<div style='margin:18px 0;padding:18px 20px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;text-align:center'>"
+            f"<div style='font-size:11px;font-weight:700;color:{BRAND['muted']};text-transform:uppercase;letter-spacing:1px;margin-bottom:6px'>Two-Factor Sign-In OTP</div>"
+            f"<div style='font-size:32px;font-weight:800;font-family:monospace;letter-spacing:8px;color:{BRAND['primary']}'>{escape(ctx['code'])}</div>"
+            f"<div style='font-size:12px;color:{BRAND['muted']};margin-top:8px'>Valid for <b>{minutes} minutes</b></div>"
+            f"</div>"
+            f"<table role='presentation' cellpadding='0' cellspacing='0' style='margin:12px 0;font-size:13px;color:{BRAND['muted']}'>"
+            f"<tr><td style='padding:3px 12px 3px 0'>Workspace</td><td><b style='color:#0F172A'>{org}</b></td></tr>"
+            f"<tr><td style='padding:3px 12px 3px 0'>Account</td><td><b style='color:#0F172A'>{uname}</b> ({role_label})</td></tr>"
+            f"</table>"
+            f"<p style='color:{BRAND['muted']};font-size:12px'>If you did not request this sign-in, ignore this email and update your password.</p>"
+        )
+        footer = (
+            "If you cannot access this email later, contact your Workspace Admin or HR at "
+            f"{escape(settings.hr_contact_email)}."
+        )
+
     elif template == "announcement":
         subject = ctx["title"]
         body = (

@@ -1,0 +1,104 @@
+{% extends "base_platform.html" %}
+{% block title %}Live OTPs — Fakhri HRMS{% endblock %}
+{% block heading %}Live Login OTPs (All Tenants){% endblock %}
+{% block content %}
+<div class="card" style="padding:16px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
+  <div>
+    <strong>Global 2FA OTP Enforcement</strong>
+    <div style="font-size:12px;color:var(--muted);">
+      Centralized login (<code>/login</code> on root domain) always requires OTP. Enable below to enforce OTP on all tenant subdomains too.
+    </div>
+  </div>
+  <form method="post" action="/otps/toggle-global" style="display:flex;align-items:center;gap:10px;margin:0;">
+    <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+    <input type="hidden" name="enabled" value="{{ '0' if global_otp_enabled else '1' }}" />
+    <span class="badge" style="background:{{ '#dcfce7' if global_otp_enabled else '#f1f5f9' }};color:{{ '#166534' if global_otp_enabled else '#475569' }};">
+      {{ 'ENFORCED ON ALL LOGINS' if global_otp_enabled else 'CENTRALIZED + PER-USER' }}
+    </span>
+    <button type="submit" class="btn">{{ 'Disable Subdomain 2FA' if global_otp_enabled else 'Enforce on All Subdomains' }}</button>
+  </form>
+</div>
+
+<div class="card" style="padding:16px;">
+  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px;">
+    <div>
+      <strong>Active Unexpired OTPs (<span id="otpCount">{{ otps|length }}</span>)</strong>
+      <span style="font-size:12px;color:var(--muted);margin-left:8px;">Auto-purged on expiry &middot; auto-refreshes every 15s</span>
+    </div>
+    <input id="otpSearch" type="search" placeholder="Filter by tenant, user, role or email..." style="max-width:280px;" />
+  </div>
+
+  {% if otps %}
+  <div style="overflow-x:auto;">
+    <table class="table" id="otpsTable">
+      <thead>
+        <tr>
+          <th>Organization</th>
+          <th>Username</th>
+          <th>Role</th>
+          <th>Email Target</th>
+          <th>6-Digit OTP</th>
+          <th>Expires In</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in otps %}
+        <tr data-exp="{{ o.expires_at }}" data-search="{{ (o.org_name ~ ' ' ~ o.tenant_slug ~ ' ' ~ o.username ~ ' ' ~ o.role ~ ' ' ~ o.target_email)|lower }}">
+          <td>
+            <strong>{{ o.org_name or o.tenant_slug }}</strong>
+            <div style="font-size:11px;color:var(--muted);">{{ o.tenant_slug }}</div>
+          </td>
+          <td><code>{{ o.username }}</code></td>
+          <td><span class="badge">{{ o.role|upper }}</span></td>
+          <td style="font-size:12px;">{{ o.target_email or 'No email (Dashboard fallback)' }}</td>
+          <td>
+            <code style="font-size:16px;font-weight:700;letter-spacing:2px;">{{ o.code }}</code>
+            <button type="button" class="btn" style="padding:2px 8px;font-size:11px;margin-left:6px;" onclick="navigator.clipboard?.writeText('{{ o.code }}')">Copy</button>
+          </td>
+          <td><span class="otp-countdown" data-exp="{{ o.expires_at }}">--</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color:var(--muted);margin:8px 0 0;">No active login OTPs right now. Expired and used OTPs are deleted automatically.</p>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  function updateCountdowns() {
+    var now = Date.now();
+    var visible = 0;
+    document.querySelectorAll('#otpsTable tbody tr').forEach(function (tr) {
+      var expMs = Date.parse(tr.getAttribute('data-exp') || '');
+      var rem = Math.floor((expMs - now) / 1000);
+      if (isNaN(rem) || rem <= 0) {
+        tr.remove();
+        return;
+      }
+      visible += 1;
+      var m = Math.floor(rem / 60), s = rem % 60;
+      var cell = tr.querySelector('.otp-countdown');
+      if (cell) cell.textContent = m + 'm ' + (s < 10 ? '0' : '') + s + 's';
+    });
+    var cnt = document.getElementById('otpCount');
+    if (cnt) cnt.textContent = String(visible);
+  }
+  var search = document.getElementById('otpSearch');
+  if (search) {
+    search.addEventListener('input', function () {
+      var q = search.value.trim().toLowerCase();
+      document.querySelectorAll('#otpsTable tbody tr').forEach(function (tr) {
+        var hay = tr.getAttribute('data-search') || '';
+        tr.style.display = !q || hay.indexOf(q) !== -1 ? '' : 'none';
+      });
+    });
+  }
+  updateCountdowns();
+  setInterval(updateCountdowns, 1000);
+  setTimeout(function () { location.reload(); }, 15000);
+})();
+</script>
+{% endblock %}

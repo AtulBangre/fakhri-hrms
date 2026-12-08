@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Live Login OTPs · {{ org_name }} HRMS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Live Login OTPs</h1>
+    <p class="muted">Active sign-in verification codes for {{ org_name }} (Employees, HR, Admin &amp; Kiosks). Expired or used codes are removed automatically.</p>
+  </div>
+  <button type="button" class="btn btn-sm" id="tenantOtpRefreshBtn">Refresh</button>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h2>Active OTPs (<span id="tenantOtpCount">{{ otps|length }}</span>)</h2>
+    <input id="tenantOtpSearch" type="search" placeholder="Search username, role or email…" style="max-width:260px;">
+  </div>
+  {% if otps %}
+  <div class="table-wrap">
+    <table class="table" id="tenantOtpsTable">
+      <thead>
+        <tr>
+          <th>Username</th>
+          <th>Name</th>
+          <th>Role</th>
+          <th>Email Sent To</th>
+          <th>6-Digit OTP</th>
+          <th>Expires In</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in otps %}
+        <tr data-exp="{{ o.expires_at }}" data-search="{{ (o.username ~ ' ' ~ o.full_name ~ ' ' ~ o.role ~ ' ' ~ o.target_email)|lower }}">
+          <td><code>{{ o.username }}</code></td>
+          <td>{{ o.full_name or '—' }}</td>
+          <td><span class="badge">{{ o.role|upper }}</span></td>
+          <td class="small">{{ o.target_email or 'Dashboard fallback' }}</td>
+          <td>
+            <code style="font-size:1.05rem;font-weight:500;letter-spacing:2px;">{{ o.code }}</code>
+            <button type="button" class="btn btn-sm" style="margin-left:6px;" data-copy-otp="{{ o.code }}">Copy</button>
+          </td>
+          <td><span class="otp-countdown" data-exp="{{ o.expires_at }}">--</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p class="muted">No active login OTPs right now. Codes appear here while a team member or kiosk is verifying sign-in, and are automatically deleted on expiry.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  function tick() {
+    var now = Date.now(), count = 0;
+    document.querySelectorAll('#tenantOtpsTable tbody tr').forEach(function (tr) {
+      var expMs = Date.parse(tr.getAttribute('data-exp') || '');
+      var rem = Math.floor((expMs - now) / 1000);
+      if (isNaN(rem) || rem <= 0) { tr.remove(); return; }
+      count += 1;
+      var m = Math.floor(rem / 60), s = rem % 60;
+      var el = tr.querySelector('.otp-countdown');
+      if (el) el.textContent = m + 'm ' + (s < 10 ? '0' : '') + s + 's';
+    });
+    var c = document.getElementById('tenantOtpCount');
+    if (c) c.textContent = String(count);
+  }
+  var q = document.getElementById('tenantOtpSearch');
+  if (q) {
+    q.addEventListener('input', function () {
+      var val = q.value.trim().toLowerCase();
+      document.querySelectorAll('#tenantOtpsTable tbody tr').forEach(function (tr) {
+        var hay = tr.getAttribute('data-search') || '';
+        tr.style.display = !val || hay.indexOf(val) !== -1 ? '' : 'none';
+      });
+    });
+  }
+  var refreshBtn = document.getElementById('tenantOtpRefreshBtn');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', function () { location.reload(); });
+  }
+  document.querySelectorAll('[data-copy-otp]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var code = btn.getAttribute('data-copy-otp') || '';
+      if (navigator.clipboard) navigator.clipboard.writeText(code);
+    });
+  });
+  tick();
+  setInterval(tick, 1000);
+  setTimeout(function () { location.reload(); }, 15000);
+})();
+</script>
+{% endblock %}

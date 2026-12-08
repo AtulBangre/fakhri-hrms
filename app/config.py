@@ -112,6 +112,7 @@ class Settings:
 
     # --- multi-tenant SaaS (disabled by default for v1 safety) ------------
     saas_mode: bool = field(default_factory=lambda: _env_bool("HRMS_SAAS_MODE", False))
+    require_login_otp: bool = field(default_factory=lambda: _env_bool("HRMS_REQUIRE_LOGIN_OTP", False))
     platform_host: str = field(default_factory=lambda: _env("HRMS_PLATFORM_HOST", "platform.hrms.fakhriitservices.com"))
     base_domain: str = field(default_factory=lambda: _env("HRMS_BASE_DOMAIN", "hrms.fakhriitservices.com"))
     pool_max_dbs: int = field(default_factory=lambda: int(_env("HRMS_POOL_MAX_DBS", "32")))

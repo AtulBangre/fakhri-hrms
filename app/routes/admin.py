@@ -80,6 +80,52 @@ def settings_page(
     return _settings_section(request, user, storage, settings, face, "organisation", explicit=False)
 
 
+@router.get("/otps")
+def tenant_otps_page(
+    request: Request,
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+):
+    from datetime import datetime, timezone
+    from ..platform.auth import decrypt_secret
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    storage.execute("DELETE FROM otp_codes WHERE expires_at <= ? OR used_at IS NOT NULL", (now_iso,))
+    rows = storage.query(
+        """
+        SELECT o.id, o.code_encrypted, o.target_email, o.created_at, o.expires_at,
+               u.username, u.role, COALESCE(e.name, u.username) AS full_name
+        FROM otp_codes o
+        JOIN users u ON u.id = o.user_id
+        LEFT JOIN employees e ON e.id = u.employee_id
+        WHERE o.used_at IS NULL AND o.expires_at > ?
+        ORDER BY o.id DESC
+        LIMIT 200
+        """,
+        (now_iso,),
+    )
+    otps = []
+    for r in rows:
+        try:
+            code = decrypt_secret(settings, r["code_encrypted"]) if r["code_encrypted"] else "------"
+        except Exception:
+            code = "------"
+        otps.append(
+            {
+                "id": r["id"],
+                "username": r["username"],
+                "full_name": r["full_name"],
+                "role": r["role"],
+                "target_email": r["target_email"],
+                "code": code,
+                "created_at": r["created_at"],
+                "expires_at": r["expires_at"],
+            }
+        )
+    return render(request, "settings_otps.html", active="otps", user=user, otps=otps)
+
+
 @router.get("/{section}")
 def settings_section(
     request: Request,
@@ -792,5 +838,6 @@ def manual_housekeeping(
         f"{purged.get('punch_photos', 0)} gate photos (>180d)."
     )
     return redirect("/settings/data#server-notes", ok=msg)
+
 
 

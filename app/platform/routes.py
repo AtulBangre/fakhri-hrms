@@ -1208,11 +1208,21 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             return admin
         master = _get_master(request)
         leads = master.query("SELECT * FROM trial_leads ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, id DESC")
+        demo_requests = master.query("SELECT * FROM demo_requests ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, id DESC")
         return templates.TemplateResponse(
             request,
             "leads.html",
-            {"admin": admin, "active_nav": "leads", **_flash_ctx(request), "leads": leads},
+            {"admin": admin, "active_nav": "leads", **_flash_ctx(request), "leads": leads, "demo_requests": demo_requests},
         )
+
+    @router.post("/leads/demo/{demo_id}/contacted")
+    def mark_demo_contacted(request: Request, demo_id: int, csrf: str = Form(..., alias="_csrf")):
+        admin = _require_admin(request)
+        verify_platform_csrf(admin, csrf)
+        master = _get_master(request)
+        master.execute("UPDATE demo_requests SET status = 'contacted' WHERE id = ?", (demo_id,))
+        master.log_audit(admin.email, "MARK_DEMO_CONTACTED", details={"demo_id": demo_id})
+        return _redir("/leads", ok="Demo request marked as contacted.")
 
     @router.post("/leads/{lead_id}/approve")
     def approve_lead_submit(
@@ -1250,6 +1260,163 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         master.execute("UPDATE trial_leads SET status = 'rejected', reviewed_by = ? WHERE id = ?", (admin.email, lead_id))
         master.log_audit(admin.email, "REJECT_TRIAL_LEAD", details={"lead_id": lead_id, "company": lead["company_name"]})
         return _redir("/leads", ok=f"Lead '{lead['company_name']}' rejected.")
+
+    @router.get("/website", response_class=HTMLResponse)
+    def website_cms_page(request: Request):
+        admin = _require_admin_or_redirect(request)
+        if isinstance(admin, RedirectResponse):
+            return admin
+        master = _get_master(request)
+        rows = {r["key"]: r["value"] for r in master.query("SELECT key, value FROM platform_settings")}
+        keys = (
+            "site_announcement_text", "site_announcement_href", "site_sales_email", "site_sales_phone",
+            "site_whatsapp", "site_address", "site_trial_days", "site_faqs_json", "site_changelog_json",
+            "website_revalidate_url", "website_revalidate_secret",
+        )
+        cfg = {k: rows.get(k, "") for k in keys}
+        return templates.TemplateResponse(
+            request,
+            "website.html",
+            {"admin": admin, "active_nav": "website", **_flash_ctx(request), "cfg": cfg},
+        )
+
+    @router.post("/website")
+    def website_cms_save(
+        request: Request,
+        csrf: str = Form(..., alias="_csrf"),
+        site_announcement_text: str = Form(""),
+        site_announcement_href: str = Form(""),
+        site_sales_email: str = Form(""),
+        site_sales_phone: str = Form(""),
+        site_whatsapp: str = Form(""),
+        site_address: str = Form(""),
+        site_trial_days: str = Form("14"),
+        site_faqs_json: str = Form("[]"),
+        site_changelog_json: str = Form("[]"),
+        website_revalidate_url: str = Form(""),
+        website_revalidate_secret: str = Form(""),
+    ):
+        import hmac as _hmac
+
+        admin = _require_admin(request)
+        verify_platform_csrf(admin, csrf)
+        for label, raw in (("FAQs JSON", site_faqs_json), ("Changelog JSON", site_changelog_json)):
+            try:
+                parsed = json.loads(raw or "[]")
+                if not isinstance(parsed, list):
+                    raise ValueError("must be a JSON array")
+            except Exception as exc:
+                return _redir("/website", err=f"Invalid {label}: {exc}")
+
+        try:
+            trial_days = max(1, min(90, int((site_trial_days or "14").strip())))
+        except ValueError:
+            return _redir("/website", err="Invalid Free Trial Days: must be a number between 1 and 90.")
+
+        master = _get_master(request)
+        updates = {
+            "site_announcement_text": site_announcement_text.strip(),
+            "site_announcement_href": site_announcement_href.strip(),
+            "site_sales_email": site_sales_email.strip(),
+            "site_sales_phone": site_sales_phone.strip(),
+            "site_whatsapp": site_whatsapp.strip(),
+            "site_address": site_address.strip(),
+            "site_trial_days": str(trial_days),
+            "site_faqs_json": site_faqs_json.strip() or "[]",
+            "site_changelog_json": site_changelog_json.strip() or "[]",
+            "website_revalidate_url": website_revalidate_url.strip(),
+            "website_revalidate_secret": website_revalidate_secret.strip(),
+        }
+        for k, v in updates.items():
+            master.execute(
+                "INSERT INTO platform_settings (key, value, updated_at) VALUES (?, ?, datetime('now')) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')",
+                (k, v),
+            )
+        master.log_audit(admin.email, "UPDATE_WEBSITE_CMS")
+
+        reval_note = ""
+        if updates["website_revalidate_url"]:
+            body = json.dumps({"tags": ["site", "plans"]}).encode()
+            headers = {"Content-Type": "application/json"}
+            if updates["website_revalidate_secret"]:
+                sig = _hmac.new(updates["website_revalidate_secret"].encode(), body, "sha256").hexdigest()
+                headers["x-revalidate-signature"] = sig
+            try:
+                import httpx as _httpx
+
+                _httpx.post(updates["website_revalidate_url"], content=body, headers=headers, timeout=5)
+                reval_note = " Website cache refreshed."
+            except Exception:
+                reval_note = " (Website revalidate ping could not be reached.)"
+        return _redir("/website", ok="Website CMS saved." + reval_note)
+
+    @router.get("/otps", response_class=HTMLResponse)
+    def platform_otps_page(request: Request):
+        admin = _require_admin_or_redirect(request)
+        if isinstance(admin, RedirectResponse):
+            return admin
+        from datetime import datetime, timezone
+        from .auth import decrypt_secret
+
+        master = _get_master(request)
+        settings = _get_base_settings(request)
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        master.execute("DELETE FROM platform_live_otps WHERE expires_at <= ?", (now_iso,))
+        rows = master.query(
+            "SELECT * FROM platform_live_otps WHERE expires_at > ? ORDER BY id DESC LIMIT 200",
+            (now_iso,),
+        )
+        otps = []
+        for r in rows:
+            try:
+                code = decrypt_secret(settings, r["code_encrypted"])
+            except Exception:
+                code = "------"
+            otps.append(
+                {
+                    "id": r["id"],
+                    "tenant_slug": r["tenant_slug"],
+                    "org_name": r["org_name"],
+                    "username": r["username"],
+                    "role": r["role"],
+                    "target_email": r["target_email"],
+                    "code": code,
+                    "created_at": r["created_at"],
+                    "expires_at": r["expires_at"],
+                }
+            )
+        flag_row = master.query_one("SELECT value FROM platform_settings WHERE key = 'require_global_login_otp'")
+        global_otp_enabled = bool(flag_row and str(flag_row["value"]).strip() == "1")
+        return templates.TemplateResponse(
+            request,
+            "otps.html",
+            {
+                "admin": admin,
+                "active_nav": "otps",
+                **_flash_ctx(request),
+                "otps": otps,
+                "global_otp_enabled": global_otp_enabled,
+            },
+        )
+
+    @router.post("/otps/toggle-global")
+    def platform_otps_toggle_global(
+        request: Request,
+        csrf: str = Form(..., alias="_csrf"),
+        enabled: str = Form("0"),
+    ):
+        admin = _require_admin(request)
+        verify_platform_csrf(admin, csrf)
+        master = _get_master(request)
+        val = "1" if enabled.strip() == "1" else "0"
+        master.execute(
+            "INSERT INTO platform_settings (key, value, updated_at) VALUES ('require_global_login_otp', ?, datetime('now')) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')",
+            (val,),
+        )
+        master.log_audit(admin.email, "TOGGLE_GLOBAL_LOGIN_OTP", details={"enabled": val})
+        return _redir("/otps", ok=("2FA OTP enforced on all subdomain logins." if val == "1" else "Subdomain 2FA OTP set to centralized + per-user mode."))
 
     @router.get("/billing", response_class=HTMLResponse)
     def billing_ledger_page(request: Request):

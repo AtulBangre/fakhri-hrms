@@ -99,6 +99,7 @@
     {% endif %}
     {% if _all_p or ('settings.manage' in _perms) %}
     {{ navlink('/settings', 'settings', 'settings', 'Settings') }}
+    {{ navlink('/settings/otps', 'otps', 'shield', 'Live OTPs') }}
     {% if show_billing %}{{ navlink('/billing', 'billing', 'receipt', 'Plan & billing') }}{% endif %}
     {% endif %}
     {% if 'ai_cloud' in _mods and (_all_p or ('audit.view' in _perms)) %}

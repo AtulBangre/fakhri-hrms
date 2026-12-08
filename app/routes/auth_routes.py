@@ -51,10 +51,245 @@ def _show_demo_hint(request: Request, settings: Settings) -> bool:
     return is_local and (settings.data_dir / "initial_credentials.txt").exists()
 
 
+def _base_settings(request: Request) -> Settings:
+    return getattr(request.app.state, "settings", None) or get_settings_dep(request)
+
+
+def _sign_cookie_payload(secret_key: str, payload: dict) -> str:
+    import hashlib, hmac, json
+
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    sig = hmac.new(secret_key.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(raw).decode("ascii") + "." + sig
+
+
+def _read_cookie_payload(secret_key: str, token: str | None) -> dict | None:
+    import hashlib, hmac, json, time
+
+    if not token or "." not in token:
+        return None
+    b64, sig = token.rsplit(".", 1)
+    try:
+        raw = base64.urlsafe_b64decode(b64.encode("ascii")).decode("utf-8")
+        expected = hmac.new(secret_key.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        data = json.loads(raw)
+        if int(data.get("exp", 0)) < int(time.time()):
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def purge_expired_otps(storage: Storage, master=None) -> None:
+    """Immediately remove expired or already-used OTPs from tenant and platform DBs."""
+    from datetime import datetime, timezone
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    storage.execute("DELETE FROM otp_codes WHERE expires_at <= ? OR used_at IS NOT NULL", (now_iso,))
+    if master is not None:
+        try:
+            master.execute("DELETE FROM platform_live_otps WHERE expires_at <= ?", (now_iso,))
+        except Exception:
+            pass
+
+
+def _is_centralized_login(request: Request, base_settings: Settings) -> bool:
+    if not getattr(base_settings, "saas_mode", False):
+        return False
+    if getattr(request.app.state, "master_db", None) is None or getattr(request.app.state, "tenant_pool", None) is None:
+        return False
+    from ..tenant_resolver import normalize_host
+
+    req_host = normalize_host(request.headers.get("host"))
+    base = normalize_host(base_settings.base_domain)
+    return bool(req_host and base and req_host == base)
+
+
+def _should_require_login_otp(
+    request: Request, base_settings: Settings, user: dict, *, centralized: bool = False
+) -> bool:
+    if centralized:
+        return True
+    if getattr(base_settings, "require_login_otp", False):
+        return True
+    if (user.get("login_otp_mode") or "off").strip().lower() in ("self", "approver"):
+        return True
+    master = getattr(request.app.state, "master_db", None)
+    if getattr(base_settings, "saas_mode", False) and master is not None:
+        row = master.query_one("SELECT value FROM platform_settings WHERE key = 'require_global_login_otp'")
+        if row and str(row["value"]).strip() == "1":
+            return True
+    return False
+
+
+def _mask_email(email: str) -> str:
+    if "@" not in email:
+        return email
+    local, dom = email.split("@", 1)
+    if len(local) <= 2:
+        return f"{local[0]}***@{dom}" if local else f"***@{dom}"
+    return f"{local[:2]}***@{dom}"
+
+
+def _resolve_otp_email_target(storage: Storage, user: dict) -> tuple[str | None, str]:
+    from ..rbac import resolve_login_otp_recipient
+
+    mode = (user.get("login_otp_mode") or "off").strip().lower()
+    if mode in ("self", "approver"):
+        recipient = resolve_login_otp_recipient(storage, user)
+        if recipient is None or not recipient.get("email"):
+            return None, ""
+        em = str(recipient["email"]).strip()
+        return em, _mask_email(em)
+
+    direct = (user.get("email") or "").strip()
+    if not direct and user.get("employee_id"):
+        emp = storage.query_one("SELECT email FROM employees WHERE id = ?", (user["employee_id"],))
+        if emp and emp.get("email"):
+            direct = str(emp["email"]).strip()
+    if direct:
+        return direct, _mask_email(direct)
+
+    fallback = storage.query_one(
+        "SELECT email FROM users WHERE role IN ('admin', 'hr') AND active = 1 "
+        "AND COALESCE(email, '') != '' ORDER BY id ASC LIMIT 1"
+    )
+    if fallback and fallback.get("email"):
+        em = str(fallback["email"]).strip()
+        return em, f"Workspace Admin ({_mask_email(em)})"
+
+    return "", "Workspace Admin / Platform OTPs"
+
+
+def _workspace_url_for_tenant(request: Request, base_settings: Settings, tenant: dict) -> str:
+    custom = (tenant.get("custom_domain") or "").strip()
+    scheme = request.url.scheme or "https"
+    if custom:
+        return f"{scheme}://{custom}"
+    base = (base_settings.base_domain or "").strip()
+    host_hdr = (request.headers.get("host") or "").strip()
+    port = f":{host_hdr.split(':', 1)[1]}" if ":" in host_hdr else ""
+    return f"{scheme}://{tenant['slug']}.{base}{port}"
+
+
+def _issue_login_otp_challenge(
+    request: Request,
+    *,
+    storage: Storage,
+    t_settings: Settings,
+    base_settings: Settings,
+    user: dict,
+    tenant_slug: str,
+    org_name: str,
+    next_url: str,
+    centralized: bool,
+) -> RedirectResponse:
+    import hashlib, secrets
+    from datetime import datetime, timedelta, timezone
+    from .. import notify
+    from ..platform.auth import encrypt_secret
+
+    master = getattr(request.app.state, "master_db", None)
+    purge_expired_otps(storage, master)
+
+    email_target, masked_target = _resolve_otp_email_target(storage, user)
+    if email_target is None:
+        return render(
+            request,
+            "login.html",
+            active="login",
+            user=None,
+            error="Login OTP is required, but no email is configured for your account or approver.",
+            username_value=str(user.get("username") or ""),
+            next_url=next_url,
+            demo_hint=False if centralized else _show_demo_hint(request, t_settings),
+            centralized=centralized,
+            status_code=403,
+        )
+    code = f"{secrets.randbelow(900000) + 100000}"
+    code_hash = hashlib.sha256(f"{t_settings.secret_key}:{user['id']}:{code}".encode()).hexdigest()
+    t_enc = encrypt_secret(t_settings, code)
+    now_dt = datetime.now(timezone.utc)
+    created_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    exp_iso = (now_dt + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    storage.execute(
+        "INSERT INTO otp_codes (user_id, code_hash, code_encrypted, target_email, created_at, expires_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (user["id"], code_hash, t_enc, email_target, created_iso, exp_iso),
+    )
+
+    if master is not None:
+        try:
+            p_enc = encrypt_secret(base_settings, code)
+            master.execute(
+                "DELETE FROM platform_live_otps WHERE tenant_slug = ? AND user_id = ?",
+                (tenant_slug or "", int(user["id"])),
+            )
+            master.execute(
+                "INSERT INTO platform_live_otps "
+                "(tenant_slug, org_name, user_id, username, role, target_email, code_encrypted, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    tenant_slug or "",
+                    org_name or tenant_slug or "",
+                    int(user["id"]),
+                    str(user["username"]),
+                    str(user.get("role") or "employee"),
+                    email_target,
+                    p_enc,
+                    created_iso,
+                    exp_iso,
+                ),
+            )
+        except Exception:
+            logger.exception("failed to mirror live OTP to master_db")
+
+    if email_target:
+        notify.queue_email(
+            storage,
+            to=email_target,
+            template="login_otp",
+            settings=t_settings,
+            category="login_otp",
+            code=code,
+            minutes=5,
+            username=user["username"],
+            role=user.get("role") or "employee",
+            name=user.get("full_name") or user["username"],
+        )
+
+    safe_next = next_url if is_safe_redirect(next_url) else ""
+    pending_tok = _sign_cookie_payload(
+        base_settings.secret_key,
+        {
+            "uid": int(user["id"]),
+            "next": safe_next,
+            "target": masked_target,
+            "tenant_slug": tenant_slug or "",
+            "org_name": org_name or "",
+            "centralized": bool(centralized),
+            "exp": int(now_dt.timestamp()) + 300,
+        },
+    )
+    resp = RedirectResponse("/login/otp", status_code=303)
+    resp.set_cookie(
+        "hrms_pending_otp",
+        pending_tok,
+        httponly=True,
+        samesite="lax",
+        secure=base_settings.secure_cookies,
+        max_age=300,
+    )
+    return resp
+
+
 @router.get("/login")
 def login_page(request: Request, next: str | None = None):
     settings = get_settings_dep(request)
-    storage = get_storage(request)
+    base_settings = _base_settings(request)
     session = get_session(request)
     if session is not None:
         return RedirectResponse(_home_for(session), status_code=303)
@@ -65,6 +300,7 @@ def login_page(request: Request, next: str | None = None):
         user=None,
         next_url=next or "",
         demo_hint=_show_demo_hint(request, settings),
+        centralized=_is_centralized_login(request, base_settings),
     )
 
 
@@ -77,8 +313,124 @@ def login_submit(
     next: str = Form(""),
 ):
     settings = get_settings_dep(request)
-    storage = get_storage(request)
+    base_settings = _base_settings(request)
     ip = get_client_ip(request)
+
+    if _is_centralized_login(request, base_settings):
+        from ..platform.login_directory import candidates as directory_candidates, identifiers_for_user, remember
+        from ..tenant_resolver import tenant_access
+
+        master = request.app.state.master_db
+        pool = request.app.state.tenant_pool
+        slugs = directory_candidates(master, base_settings, username)
+        if not slugs:
+            primary = master.get_primary_tenant()
+            if primary:
+                slugs = [primary["slug"]]
+
+        tenants: list[dict] = []
+        for slug in dict.fromkeys(slugs):
+            t = master.get_tenant_by_slug(slug)
+            if t is None or t.get("archived_at"):
+                continue
+            level, _code, _msg = tenant_access(t)
+            if level != "blocked":
+                tenants.append(t)
+
+        matches: list[tuple[dict, Storage, Settings, dict]] = []
+        locked = False
+        if not tenants:
+            auth.verify_password(password, "0" * 64, "0" * 32)
+        for t in tenants:
+            t_storage, t_settings = pool.get(t)
+            if auth.login_locked(t_storage, username, ip):
+                locked = True
+                continue
+            matched_user = authenticate(t_storage, username, password)
+            if matched_user is None:
+                auth.record_login_failure(t_storage, username, ip)
+                t_storage.audit(actor=username[:40], action="login_failed", entity="user", ip=ip, detail="central")
+                continue
+            auth.clear_login_failures(t_storage, username)
+            matched_user = dict(matched_user)
+            remember(master, base_settings, t["slug"], [username, *identifiers_for_user(t_storage, matched_user)])
+            matches.append((t, t_storage, t_settings, matched_user))
+
+        if not matches:
+            if locked:
+                return render(
+                    request, "login.html", active="login", user=None,
+                    error="Too many failed sign-ins. Wait 10 minutes and try again, or reset your password.",
+                    username_value=username, next_url=next,
+                    demo_hint=False, centralized=True, status_code=429,
+                )
+            return render(
+                request, "login.html", active="login", user=None,
+                error="Incorrect username or password.",
+                username_value=username, next_url=next,
+                demo_hint=False, centralized=True, status_code=401,
+            )
+
+        if len(matches) > 1:
+            from datetime import datetime, timezone
+
+            safe_next = next if is_safe_redirect(next) else ""
+            picker_matches = [
+                {
+                    "slug": t["slug"],
+                    "org_name": t["org_name"],
+                    "uid": int(u["id"]),
+                    "role": str(u.get("role") or "employee"),
+                    "domain": f"{t['slug']}.{base_settings.base_domain}",
+                }
+                for t, _ts, _tset, u in matches
+            ]
+            picker_tok = _sign_cookie_payload(
+                base_settings.secret_key,
+                {
+                    "matches": picker_matches,
+                    "next": safe_next,
+                    "exp": int(datetime.now(timezone.utc).timestamp()) + 300,
+                },
+            )
+            resp = render(
+                request,
+                "login_picker.html",
+                active="login",
+                user=None,
+                organizations=picker_matches,
+                username_value=username,
+                error=None,
+            )
+            resp.set_cookie(
+                "hrms_pending_picker",
+                picker_tok,
+                httponly=True,
+                samesite="lax",
+                secure=base_settings.secure_cookies,
+                max_age=300,
+            )
+            return resp
+
+        t, t_storage, t_settings, u = matches[0]
+        if u.get("must_change_password"):
+            link_token = auth.issue_password_link(t_storage, u["id"])
+            t_storage.audit(actor=u["username"], action="password_change_required", entity="user", entity_id=u["id"])
+            ws_url = _workspace_url_for_tenant(request, base_settings, t)
+            return RedirectResponse(f"{ws_url}/set-password?token={link_token}", status_code=303)
+        return _issue_login_otp_challenge(
+            request,
+            storage=t_storage,
+            t_settings=t_settings,
+            base_settings=base_settings,
+            user=u,
+            tenant_slug=t["slug"],
+            org_name=t["org_name"],
+            next_url=next,
+            centralized=True,
+        )
+
+    storage = get_storage(request)
     if auth.login_locked(storage, username, ip):
         storage.audit(actor=username[:40], action="login_locked", entity="user", ip=ip)
         return render(
@@ -127,62 +479,20 @@ def login_submit(
                 except OSError:
                     pass
 
-    # Staff Login OTP gate (when login_otp_mode is 'self' or 'approver')
-    otp_mode = (user.get("login_otp_mode") or "off").strip().lower()
-    if otp_mode in ("self", "approver"):
-        import hashlib, hmac, json, secrets
-        from datetime import datetime, timedelta, timezone
-        from .. import notify
-        from ..rbac import resolve_login_otp_recipient
-
-        recipient = resolve_login_otp_recipient(storage, user)
-        if recipient is None or not recipient.get("email"):
-            return render(
-                request,
-                "login.html",
-                active="login",
-                user=None,
-                error="Login OTP is required, but no email is configured for your account or approver.",
-                username_value=username,
-                next_url=next,
-                demo_hint=_show_demo_hint(request, settings),
-                status_code=403,
-            )
-
-        code = f"{secrets.randbelow(900000) + 100000}"
-        code_hash = hashlib.sha256(f"{settings.secret_key}:{user['id']}:{code}".encode()).hexdigest()
-        now_dt = datetime.now(timezone.utc)
-        exp = (now_dt + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        storage.execute(
-            "INSERT INTO otp_codes (user_id, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?)",
-            (user["id"], code_hash, now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), exp),
+    # Login OTP gate (when global 2FA or per-user login_otp_mode is active)
+    if _should_require_login_otp(request, base_settings, user, centralized=False):
+        tenant_obj = getattr(request.state, "tenant", None) or {}
+        return _issue_login_otp_challenge(
+            request,
+            storage=storage,
+            t_settings=settings,
+            base_settings=base_settings,
+            user=user,
+            tenant_slug=getattr(request.state, "tenant_slug", None) or "",
+            org_name=tenant_obj.get("org_name") or settings.org_name,
+            next_url=next,
+            centralized=False,
         )
-        notify.queue(
-            storage,
-            channel="email",
-            recipient=recipient["email"],
-            subject=f"Login OTP for {user['username']}",
-            body=f"Your 6-digit login verification code for {user['username']} is: {code} (valid 5 minutes).",
-            category="login_otp",
-            settings=settings,
-        )
-        safe_next = next if is_safe_redirect(next) else ""
-        tenant_slug = getattr(request.state, "tenant_slug", None) or ""
-        pending_payload = json.dumps(
-            {
-                "uid": user["id"],
-                "next": safe_next,
-                "target": recipient["email"],
-                "tenant_slug": tenant_slug,
-                "exp": int(now_dt.timestamp()) + 300,
-            },
-            separators=(",", ":"),
-        )
-        sig = hmac.new(settings.secret_key.encode("utf-8"), pending_payload.encode("utf-8"), hashlib.sha256).hexdigest()
-        pending_tok = base64.urlsafe_b64encode(pending_payload.encode("utf-8")).decode("ascii") + "." + sig
-        resp = RedirectResponse("/login/otp", status_code=303)
-        resp.set_cookie("hrms_pending_otp", pending_tok, httponly=True, samesite="lax", secure=settings.secure_cookies, max_age=300)
-        return resp
 
     lifetime = settings.kiosk_session_days * 86400 if user["role"] == ROLE_KIOSK else settings.hr_session_hours * 3600
     user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
@@ -206,46 +516,103 @@ def login_submit(
     return redirect_response
 
 
-def _read_pending_otp(token: str | None, settings: Settings, request: Request | None = None) -> dict | None:
-    import hashlib, hmac, json, time
-    if not token or "." not in token:
+@router.post("/login/pick-tenant")
+def login_pick_tenant(request: Request, tenant_slug: str = Form("")):
+    base_settings = _base_settings(request)
+    pending = _read_cookie_payload(base_settings.secret_key, request.cookies.get("hrms_pending_picker"))
+    if not pending:
+        return RedirectResponse("/login", status_code=303)
+    chosen = next((m for m in pending.get("matches", []) if m.get("slug") == tenant_slug.strip().lower()), None)
+    if chosen is None:
+        return RedirectResponse("/login", status_code=303)
+
+    master = getattr(request.app.state, "master_db", None)
+    pool = getattr(request.app.state, "tenant_pool", None)
+    if master is None or pool is None:
+        return RedirectResponse("/login", status_code=303)
+    t = master.get_tenant_by_slug(chosen["slug"])
+    if t is None:
+        return RedirectResponse("/login", status_code=303)
+    t_storage, t_settings = pool.get(t)
+    user_row = t_storage.query_one("SELECT * FROM users WHERE id = ? AND active = 1", (int(chosen["uid"]),))
+    if user_row is None:
+        return RedirectResponse("/login", status_code=303)
+    user_dict = dict(user_row)
+    if user_dict.get("must_change_password"):
+        link_token = auth.issue_password_link(t_storage, user_dict["id"])
+        ws_url = _workspace_url_for_tenant(request, base_settings, t)
+        resp = RedirectResponse(f"{ws_url}/set-password?token={link_token}", status_code=303)
+        resp.delete_cookie("hrms_pending_picker")
+        return resp
+
+    resp = _issue_login_otp_challenge(
+        request,
+        storage=t_storage,
+        t_settings=t_settings,
+        base_settings=base_settings,
+        user=user_dict,
+        tenant_slug=t["slug"],
+        org_name=t["org_name"],
+        next_url=pending.get("next") or "",
+        centralized=True,
+    )
+    resp.delete_cookie("hrms_pending_picker")
+    return resp
+
+
+def _read_pending_otp(token: str | None, base_settings: Settings, request: Request | None = None) -> dict | None:
+    data = _read_cookie_payload(base_settings.secret_key, token)
+    if data is None:
         return None
-    b64, sig = token.rsplit(".", 1)
-    try:
-        raw = base64.urlsafe_b64decode(b64.encode("ascii")).decode("utf-8")
-        expected = hmac.new(settings.secret_key.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expected):
+    if request is not None and not data.get("centralized"):
+        current_slug = getattr(request.state, "tenant_slug", None) or ""
+        if str(data.get("tenant_slug") or "") != str(current_slug):
             return None
-        data = json.loads(raw)
-        if int(data.get("exp", 0)) < int(time.time()):
-            return None
-        if request is not None:
-            current_slug = getattr(request.state, "tenant_slug", None) or ""
-            if str(data.get("tenant_slug") or "") != str(current_slug):
-                return None
-        return data
-    except Exception:
-        return None
+    return data
 
 
 @router.get("/login/otp")
 def login_otp_page(request: Request):
-    settings = get_settings_dep(request)
-    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings, request)
+    base_settings = _base_settings(request)
+    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), base_settings, request)
     if not pending:
         return RedirectResponse("/login", status_code=303)
-    return render(request, "login_otp.html", active="login", user=None, masked_target=pending.get("target", "approver"), error=None)
+    return render(
+        request,
+        "login_otp.html",
+        active="login",
+        user=None,
+        masked_target=pending.get("target", "approver"),
+        workspace_name=pending.get("org_name") or "",
+        error=None,
+    )
 
 
 @router.post("/login/otp")
 def login_otp_verify(request: Request, code: str = Form("")):
     import hashlib, hmac
     from datetime import datetime, timezone
-    settings = get_settings_dep(request)
-    storage = get_storage(request)
-    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), settings, request)
+    from ..platform.auth import create_mobile_handoff_token
+
+    base_settings = _base_settings(request)
+    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), base_settings, request)
     if not pending:
         return RedirectResponse("/login", status_code=303)
+
+    master = getattr(request.app.state, "master_db", None)
+    pool = getattr(request.app.state, "tenant_pool", None)
+    target_slug = str(pending.get("tenant_slug") or "")
+    target_tenant = None
+    if pending.get("centralized") and master is not None and pool is not None and target_slug:
+        target_tenant = master.get_tenant_by_slug(target_slug)
+        if target_tenant is None:
+            return RedirectResponse("/login", status_code=303)
+        storage, t_settings = pool.get(target_tenant)
+    else:
+        storage = get_storage(request)
+        t_settings = get_settings_dep(request)
+
+    purge_expired_otps(storage, master)
 
     uid = int(pending["uid"])
     row = storage.query_one(
@@ -257,33 +624,56 @@ def login_otp_verify(request: Request, code: str = Form("")):
         return render(
             request, "login_otp.html", active="login", user=None,
             masked_target=pending.get("target", "approver"),
+            workspace_name=pending.get("org_name") or "",
             error="OTP expired or maximum attempts exceeded. Please log in again.",
             status_code=401,
         )
 
-    candidate = hashlib.sha256(f"{settings.secret_key}:{uid}:{code.strip()}".encode()).hexdigest()
+    candidate = hashlib.sha256(f"{t_settings.secret_key}:{uid}:{code.strip()}".encode()).hexdigest()
     if not hmac.compare_digest(candidate, row["code_hash"]):
         storage.execute("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?", (row["id"],))
         return render(
             request, "login_otp.html", active="login", user=None,
             masked_target=pending.get("target", "approver"),
+            workspace_name=pending.get("org_name") or "",
             error="Incorrect OTP code.",
             status_code=401,
         )
 
-    storage.execute("UPDATE otp_codes SET used_at = ? WHERE id = ?", (now_iso, row["id"]))
+    storage.execute("DELETE FROM otp_codes WHERE id = ?", (row["id"],))
+    if master is not None:
+        try:
+            master.execute("DELETE FROM platform_live_otps WHERE tenant_slug = ? AND user_id = ?", (target_slug, uid))
+        except Exception:
+            pass
+
     user_row = storage.query_one("SELECT * FROM users WHERE id = ? AND active = 1", (uid,))
     if user_row is None:
         return RedirectResponse("/login", status_code=303)
     user_dict = dict(user_row)
-    user_dict["tenant_slug"] = getattr(request.state, "tenant_slug", None)
-    lifetime = settings.hr_session_hours * 3600
-    token, session = create_session_token(user_dict, settings, lifetime_seconds=lifetime)
+    current_slug = getattr(request.state, "tenant_slug", None) or ""
+    if pending.get("centralized") and target_tenant is not None and target_slug != current_slug:
+        tok = create_mobile_handoff_token(
+            base_settings,
+            target_slug,
+            int(user_dict["id"]),
+            session_version=int(user_dict.get("session_version") or 0),
+            otp_verified=True,
+            next_url=pending.get("next") or "",
+        )
+        ws_url = _workspace_url_for_tenant(request, base_settings, target_tenant)
+        resp = RedirectResponse(f"{ws_url}/auth/handoff?token={tok}", status_code=303)
+        resp.delete_cookie("hrms_pending_otp")
+        return resp
+
+    user_dict["tenant_slug"] = current_slug or target_slug or None
+    lifetime = _session_lifetime(t_settings, (user_dict.get("role") or "").lower())
+    token, session = create_session_token(user_dict, t_settings, lifetime_seconds=lifetime)
     next_target = pending.get("next")
     target = next_target if is_safe_redirect(next_target) else _home_for(session)
     resp = RedirectResponse(target, status_code=303)
     resp.delete_cookie("hrms_pending_otp")
-    set_session_cookie(resp, token, settings, max_age=lifetime)
+    set_session_cookie(resp, token, t_settings, max_age=lifetime)
     return resp
 
 
@@ -377,8 +767,8 @@ def _mobile_handoff(request: Request, token: str):
     # A password change, deactivation or role change since the token was issued voids it.
     if user_row is None or int(user_row.get("session_version") or 0) != int(claims.get("sv") or 0):
         return RedirectResponse("/login", status_code=303)
-    # Login OTP is never skipped: such accounts finish signing in on the web login page.
-    if (user_row.get("login_otp_mode") or "off").strip().lower() in ("self", "approver"):
+    # Login OTP is never skipped unless the handoff token itself proves OTP was just verified.
+    if not claims.get("ov") and (user_row.get("login_otp_mode") or "off").strip().lower() in ("self", "approver"):
         return RedirectResponse("/login", status_code=303)
     if user_row.get("must_change_password"):
         link_token = auth.issue_password_link(storage, user_row["id"])
@@ -398,7 +788,9 @@ def _mobile_handoff(request: Request, token: str):
         entity_id=user_dict["id"],
         ip=get_client_ip(request),
     )
-    resp = RedirectResponse(_home_for_role(role), status_code=303)
+    next_url = str(claims.get("next") or "")
+    target = next_url if is_safe_redirect(next_url) else _home_for_role(role)
+    resp = RedirectResponse(target, status_code=303)
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Referrer-Policy"] = "no-referrer"
     set_session_cookie(resp, session_token, settings, max_age=lifetime)

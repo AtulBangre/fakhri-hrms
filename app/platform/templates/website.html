@@ -1,0 +1,68 @@
+{% extends "base_platform.html" %}
+{% block title %}Website CMS — Fakhri HRMS{% endblock %}
+{% block heading %}Marketing Website CMS (/api/public/site){% endblock %}
+{% block content %}
+<form method="post" action="/website" class="card" style="padding:20px;display:grid;gap:18px;max-width:860px;">
+  <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
+  <div>
+    <h3 style="margin:0 0 8px;">Announcement Bar</h3>
+    <div style="display:grid;gap:10px;grid-template-columns:2fr 1fr;">
+      <label style="display:grid;gap:4px;font-size:13px;">Banner text (leave blank to hide)
+        <input name="site_announcement_text" value="{{ cfg.site_announcement_text }}" maxlength="180" />
+      </label>
+      <label style="display:grid;gap:4px;font-size:13px;">Link URL (optional)
+        <input name="site_announcement_href" value="{{ cfg.site_announcement_href }}" maxlength="240" placeholder="/start-trial" />
+      </label>
+    </div>
+  </div>
+
+  <div>
+    <h3 style="margin:0 0 8px;">Sales Contact &amp; Trial</h3>
+    <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
+      <label style="display:grid;gap:4px;font-size:13px;">Sales Email
+        <input name="site_sales_email" value="{{ cfg.site_sales_email }}" maxlength="120" />
+      </label>
+      <label style="display:grid;gap:4px;font-size:13px;">Sales Phone
+        <input name="site_sales_phone" value="{{ cfg.site_sales_phone }}" maxlength="40" />
+      </label>
+      <label style="display:grid;gap:4px;font-size:13px;">WhatsApp Number
+        <input name="site_whatsapp" value="{{ cfg.site_whatsapp }}" maxlength="40" />
+      </label>
+      <label style="display:grid;gap:4px;font-size:13px;">Free Trial Days
+        <input type="number" min="1" max="90" name="site_trial_days" value="{{ cfg.site_trial_days or '14' }}" />
+      </label>
+    </div>
+    <label style="display:grid;gap:4px;font-size:13px;margin-top:10px;">Office Address
+      <input name="site_address" value="{{ cfg.site_address }}" maxlength="240" />
+    </label>
+  </div>
+
+  <div>
+    <h3 style="margin:0 0 8px;">Published FAQs &amp; Changelog (JSON)</h3>
+    <div style="display:grid;gap:12px;">
+      <label style="display:grid;gap:4px;font-size:13px;">FAQs JSON ([{&quot;question&quot;:&quot;...&quot;,&quot;answer&quot;:&quot;...&quot;,&quot;category&quot;:&quot;Payroll&quot;,&quot;published&quot;:true}])
+        <textarea name="site_faqs_json" rows="4" style="font-family:monospace;font-size:12px;">{{ cfg.site_faqs_json or '[]' }}</textarea>
+      </label>
+      <label style="display:grid;gap:4px;font-size:13px;">Changelog JSON ([{&quot;date&quot;:&quot;Dec 2026&quot;,&quot;title&quot;:&quot;...&quot;,&quot;items&quot;:[&quot;...&quot;],&quot;published&quot;:true}])
+        <textarea name="site_changelog_json" rows="4" style="font-family:monospace;font-size:12px;">{{ cfg.site_changelog_json or '[]' }}</textarea>
+      </label>
+    </div>
+  </div>
+
+  <div>
+    <h3 style="margin:0 0 8px;">Website Cache Revalidation</h3>
+    <div style="display:grid;gap:10px;grid-template-columns:2fr 1fr;">
+      <label style="display:grid;gap:4px;font-size:13px;">Revalidate Endpoint URL
+        <input name="website_revalidate_url" value="{{ cfg.website_revalidate_url }}" placeholder="https://your-website.com/api/revalidate" maxlength="240" />
+      </label>
+      <label style="display:grid;gap:4px;font-size:13px;">Shared Revalidate Secret
+        <input name="website_revalidate_secret" type="password" value="{{ cfg.website_revalidate_secret }}" maxlength="160" />
+      </label>
+    </div>
+  </div>
+
+  <div>
+    <button type="submit" class="btn">Save &amp; Sync Website</button>
+  </div>
+</form>
+{% endblock %}

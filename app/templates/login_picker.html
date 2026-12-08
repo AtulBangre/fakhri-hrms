@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-IN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="{{ brand.primary }}">
+  <title>Choose Workspace · {{ brand.name or 'Fakhri HRMS' }}</title>
+  <link rel="icon" href="/static/img/icon-192.png?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
+</head>
+
+<body>
+  <div class="auth-wrap">
+    <div class="auth-card">
+      <div class="auth-head">
+        <span class="brand-mark">F</span>
+        <h1>Choose your workspace</h1>
+        <p>Your account matches multiple organisations. Pick one to receive your login OTP.</p>
+      </div>
+      <div class="auth-body">
+        {% if error %}<div class="alert alert-err"><div>{{ error }}</div></div>{% endif %}
+        <div style="display:grid;gap:10px;">
+          {% for org in organizations %}
+          <form method="post" action="/login/pick-tenant" style="margin:0;">
+            <input type="hidden" name="tenant_slug" value="{{ org.slug }}">
+            <button type="submit" class="btn btn-block" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;text-align:left;background:var(--surface, var(--bg));border:1px solid var(--border);color:var(--ink);border-radius:10px;">
+              <span>
+                <span style="display:block;font-size:15px;font-weight:500;">{{ org.org_name }}</span>
+                <span class="small muted">{{ org.domain }} · {{ org.role|upper }}</span>
+              </span>
+              <span style="font-weight:500;color:{{ brand.primary }};">Send OTP &rarr;</span>
+            </button>
+          </form>
+          {% endfor %}
+        </div>
+        <div class="center mt-2"><a class="small" href="/login">Back to sign in</a></div>
+      </div>
+    </div>
+  </div>
+</body>
+
+</html>

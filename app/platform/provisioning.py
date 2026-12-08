@@ -649,6 +649,13 @@ def approve_trial_lead(
         raise ValueError("No active subscription plan exists to provision this lead.")
 
     target_slug = (slug_override or "").strip() or lead["requested_slug"]
+    onboarding_payload = None
+    pending_xlsx = Path(base_settings.data_dir) / "pending_onboarding" / f"{lead['requested_slug']}.xlsx"
+    if pending_xlsx.is_file():
+        from .onboarding_excel import parse_and_validate_onboarding_xlsx
+
+        onboarding_payload = parse_and_validate_onboarding_xlsx(pending_xlsx.read_bytes())
+
     result = provision_tenant(
         master,
         base_settings,
@@ -661,7 +668,10 @@ def approve_trial_lead(
         admin_password=admin_password,
         actor_email=actor_email,
         send_welcome=send_welcome,
+        onboarding_payload=onboarding_payload,
     )
+    if pending_xlsx.is_file():
+        pending_xlsx.unlink(missing_ok=True)
     master.execute(
         "UPDATE trial_leads SET status = 'approved', reviewed_by = ?, tenant_slug = ? WHERE id = ?",
         (actor_email, result["tenant"]["slug"], lead_id),

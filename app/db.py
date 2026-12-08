@@ -237,13 +237,15 @@ CREATE TABLE IF NOT EXISTS announcements (
 CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, pinned);
 
 CREATE TABLE IF NOT EXISTS otp_codes (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    code_hash  TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    attempts   INTEGER NOT NULL DEFAULT 0,
-    used_at    TEXT
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash      TEXT NOT NULL,
+    code_encrypted TEXT NOT NULL DEFAULT '',
+    target_email   TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    expires_at     TEXT NOT NULL,
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    used_at        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_otp_user ON otp_codes(user_id, created_at);
 
@@ -968,6 +970,10 @@ class Storage:
             ("login_otp_mode", "TEXT NOT NULL DEFAULT 'off'"),
             ("login_otp_approver_id", "INTEGER"),
             ("must_change_password", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+        "otp_codes": [
+            ("code_encrypted", "TEXT NOT NULL DEFAULT ''"),
+            ("target_email", "TEXT NOT NULL DEFAULT ''"),
         ],
         "payslips": [
             ("tds", "REAL NOT NULL DEFAULT 0"),

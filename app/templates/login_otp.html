@@ -15,11 +15,11 @@
     <div class="auth-card">
       <div class="auth-head">
         <span class="brand-mark">F</span>
-        <h1>{{ org_name }}</h1>
+        <h1>{{ workspace_name or org_name }}</h1>
         <p>Two-Step Login Verification</p>
       </div>
       <div class="auth-body">
-        <p class="small muted mt-0">Enter the 6-digit OTP sent to <strong>{{ masked_target }}</strong>.</p>
+        <p class="small muted mt-0">Enter the 6-digit OTP sent to <strong>{{ masked_target }}</strong>. (Valid for 5 minutes; your Workspace Admin can also share it from the OTPs page.)</p>
         {% if error %}<div class="alert alert-err"><div>{{ error }}</div></div>{% endif %}
         <form method="post" action="/login/otp" autocomplete="one-time-code">
           <div class="field">

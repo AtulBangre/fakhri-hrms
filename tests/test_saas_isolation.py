@@ -218,3 +218,130 @@ def test_face_enrolment_saves_avatar_in_tenant_uploads(tmp_path):
         assert not root_avatar.exists()
 
 
+def test_centralized_login_picker_otp_dashboards_and_autopurge(tmp_path):
+    from app.auth import create_user
+    from app.platform.auth import decrypt_secret, encrypt_secret
+    from app.platform.login_directory import remember
+
+    app, settings = _boot_saas_app(tmp_path)
+    with TestClient(app) as client:
+        master = app.state.master_db
+        growth = master.query_one("SELECT id FROM plans WHERE slug = 'growth'")
+        provision_tenant(
+            master,
+            settings,
+            slug="gamma",
+            org_name="Gamma Corp",
+            plan_id=growth["id"],
+            status="active",
+            admin_name="Gamma Admin",
+            admin_email="admin@gamma.in",
+            admin_password="GammaPassword1!",
+        )
+        acme_row = master.get_tenant_by_slug("acme")
+        gamma_row = master.get_tenant_by_slug("gamma")
+        a_storage, a_settings = app.state.tenant_pool.get(acme_row)
+        g_storage, _g_settings = app.state.tenant_pool.get(gamma_row)
+
+        # Shared user across acme and gamma
+        create_user(a_storage, username="shared@user.in", password="SharedPass123!", role="employee")
+        a_storage.execute("UPDATE users SET email = 'shared@user.in' WHERE username = 'shared@user.in'")
+        create_user(g_storage, username="shared@user.in", password="SharedPass123!", role="kiosk")
+        g_storage.execute("UPDATE users SET email = 'shared@user.in' WHERE username = 'shared@user.in'")
+        remember(master, settings, "acme", ["shared@user.in", "admin@acme.in"])
+        remember(master, settings, "gamma", ["shared@user.in", "admin@gamma.in"])
+
+        # 1. Single-tenant centralized login on base_domain -> always requires 2FA OTP
+        r1 = client.post(
+            "/login",
+            headers={"Host": "hrms.fakhriitservices.com"},
+            data={"username": "admin@acme.in", "password": "AcmePassword1!"},
+            follow_redirects=False,
+        )
+        assert r1.status_code == 303 and r1.headers["location"] == "/login/otp"
+
+        # Verify branded email queued + encrypted OTP stored in both DBs
+        notif = a_storage.query_one("SELECT subject, body, category FROM notifications WHERE category = 'login_otp' ORDER BY id DESC LIMIT 1")
+        assert notif is not None and "sign-in verification code" in notif["subject"]
+        plat_otp = master.query_one("SELECT * FROM platform_live_otps WHERE tenant_slug = 'acme' AND username = 'admin@acme.in'")
+        assert plat_otp is not None
+        live_code = decrypt_secret(settings, plat_otp["code_encrypted"])
+        assert len(live_code) == 6 and live_code in notif["body"]
+
+        # Platform /otps shows it
+        client.post(
+            "/login",
+            headers={"Host": "platform.hrms.fakhriitservices.com"},
+            data={"email": "kuldeepmaurya4296@gmail.com", "password": "Test-Platform-Pass!"},
+            follow_redirects=False,
+        )
+        p_otps = client.get("/otps", headers={"Host": "platform.hrms.fakhriitservices.com"})
+        assert p_otps.status_code == 200 and live_code in p_otps.text
+
+        # Tenant admin /settings/otps: acme sees it, gamma does NOT
+        g_login = client.post(
+            "/login",
+            headers={"Host": "gamma.hrms.fakhriitservices.com"},
+            data={"username": "admin@gamma.in", "password": "GammaPassword1!"},
+            follow_redirects=False,
+        )
+        assert g_login.status_code == 303
+        g_otps = client.get("/settings/otps", headers={"Host": "gamma.hrms.fakhriitservices.com"})
+        assert g_otps.status_code == 200 and live_code not in g_otps.text
+
+        # Verify OTP on centralized host -> redirects to acme /auth/handoff and deletes OTP from both DBs
+        v_resp = client.post(
+            "/login/otp",
+            headers={"Host": "hrms.fakhriitservices.com"},
+            data={"code": live_code},
+            follow_redirects=False,
+        )
+        assert v_resp.status_code == 303
+        assert "acme.hrms.fakhriitservices.com/auth/handoff?token=" in v_resp.headers["location"]
+        assert master.query_one("SELECT id FROM platform_live_otps WHERE tenant_slug = 'acme' AND username = 'admin@acme.in'") is None
+        assert a_storage.query_one("SELECT id FROM otp_codes WHERE used_at IS NULL") is None
+
+        # Follow handoff on acme host -> lands on /dashboard and can see /settings/otps
+        handoff_path = v_resp.headers["location"].split("acme.hrms.fakhriitservices.com", 1)[1]
+        h_resp = client.get(handoff_path, headers={"Host": "acme.hrms.fakhriitservices.com"}, follow_redirects=False)
+        assert h_resp.status_code == 303 and h_resp.headers["location"] == "/dashboard"
+
+        # 2. Multi-tenant picker: pick first, NO OTP sent before picking!
+        pick_page = client.post(
+            "/login",
+            headers={"Host": "hrms.fakhriitservices.com"},
+            data={"username": "shared@user.in", "password": "SharedPass123!"},
+            follow_redirects=False,
+        )
+        assert pick_page.status_code == 200 and "Choose your workspace" in pick_page.text
+        assert master.query_one("SELECT id FROM platform_live_otps WHERE username = 'shared@user.in'") is None
+
+        picked = client.post(
+            "/login/pick-tenant",
+            headers={"Host": "hrms.fakhriitservices.com"},
+            data={"tenant_slug": "gamma"},
+            follow_redirects=False,
+        )
+        assert picked.status_code == 303 and picked.headers["location"] == "/login/otp"
+        g_otp = master.query_one("SELECT * FROM platform_live_otps WHERE tenant_slug = 'gamma' AND username = 'shared@user.in'")
+        assert g_otp is not None and g_otp["role"] == "kiosk"
+
+        # 3. Expired OTP auto-deletion from DB and dashboards
+        master.execute(
+            "INSERT INTO platform_live_otps (tenant_slug, org_name, user_id, username, role, target_email, code_encrypted, created_at, expires_at) "
+            "VALUES ('acme', 'Acme Corp', 1, 'expired_user', 'employee', 'e@acme.in', ?, '2020-01-01T00:00:00Z', '2020-01-01T00:05:00Z')",
+            (encrypt_secret(settings, "111222"),),
+        )
+        a_storage.execute(
+            "INSERT INTO otp_codes (user_id, code_hash, code_encrypted, target_email, created_at, expires_at) "
+            "VALUES (1, 'h', ?, 'e@acme.in', '2020-01-01T00:00:00Z', '2020-01-01T00:05:00Z')",
+            (encrypt_secret(a_settings, "111222"),),
+        )
+        p_after = client.get("/otps", headers={"Host": "platform.hrms.fakhriitservices.com"})
+        a_after = client.get("/settings/otps", headers={"Host": "acme.hrms.fakhriitservices.com"})
+        assert "111222" not in p_after.text and "111222" not in a_after.text
+        assert master.query_one("SELECT id FROM platform_live_otps WHERE username = 'expired_user'") is None
+        assert a_storage.query_one("SELECT id FROM otp_codes WHERE target_email = 'e@acme.in'") is None
+
+
+
