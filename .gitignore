@@ -30,6 +30,7 @@ firebase-service-account.json
 # Scratch
 *.log
 .DS_Store
+deploy/active_upstream.caddy
 
 # Mobile Capacitor build artifacts
 mobile/node_modules/

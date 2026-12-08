@@ -8,10 +8,12 @@
 # (https:// or localhost). This file is what makes the gate phone's browser
 # cooperate.
 
+import /etc/caddy/active_upstream.caddy
+
 {
 	email admin@fakhriitservices.com
 	on_demand_tls {
-		ask http://api:8100/internal/caddy-allow-domain
+		import api_ask
 	}
 }
 
@@ -23,12 +25,7 @@ platform.hrms.fakhriitservices.com {
 	request_body {
 		max_size 10MB
 	}
-	reverse_proxy api:8100 {
-		header_up X-Real-IP {remote_host}
-		transport http {
-			read_timeout 120s
-		}
-	}
+	import api_proxy
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
@@ -60,12 +57,7 @@ hrms.fakhriitservices.com, *.hrms.fakhriitservices.com {
 	}
 
 	# HRMS Web Application
-	reverse_proxy api:8100 {
-		header_up X-Real-IP {remote_host}
-		transport http {
-			read_timeout 120s
-		}
-	}
+	import api_proxy
 
 	# High-performance browser caching for immutable static assets (7 days)
 	@static {
@@ -142,12 +134,7 @@ https:// {
 	request_body {
 		max_size 20MB
 	}
-	reverse_proxy api:8100 {
-		header_up X-Real-IP {remote_host}
-		transport http {
-			read_timeout 120s
-		}
-	}
+	import api_proxy
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
