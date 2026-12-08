@@ -26,7 +26,8 @@ TARGET=""
 
 write_upstream() {
     local target="$1"
-    cat > "${UPSTREAM_FILE}.tmp" <<EOF
+    # Overwrite in place so the single-file Docker bind mount keeps the same inode.
+    cat > "$UPSTREAM_FILE" <<EOF
 (api_ask) {
 	ask http://${target}:8100/internal/caddy-allow-domain
 }
@@ -40,7 +41,6 @@ write_upstream() {
 	}
 }
 EOF
-    mv "${UPSTREAM_FILE}.tmp" "$UPSTREAM_FILE"
 }
 
 app_healthy() {
