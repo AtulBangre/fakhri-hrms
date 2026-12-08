@@ -286,21 +286,39 @@ def _issue_login_otp_challenge(
     return resp
 
 
+def _no_store(resp: Response) -> Response:
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+def _active_session_redirect(request: Request) -> RedirectResponse | None:
+    session = get_session(request)
+    if session is None:
+        return None
+    resp = RedirectResponse(_home_for(session), status_code=303)
+    resp.delete_cookie("hrms_pending_otp")
+    resp.delete_cookie("hrms_pending_picker")
+    return _no_store(resp)
+
+
 @router.get("/login")
 def login_page(request: Request, next: str | None = None):
     settings = get_settings_dep(request)
     base_settings = _base_settings(request)
-    session = get_session(request)
-    if session is not None:
-        return RedirectResponse(_home_for(session), status_code=303)
-    return render(
-        request,
-        "login.html",
-        active="login",
-        user=None,
-        next_url=next or "",
-        demo_hint=_show_demo_hint(request, settings),
-        centralized=_is_centralized_login(request, base_settings),
+    existing = _active_session_redirect(request)
+    if existing is not None:
+        return existing
+    return _no_store(
+        render(
+            request,
+            "login.html",
+            active="login",
+            user=None,
+            next_url=next or "",
+            demo_hint=_show_demo_hint(request, settings),
+            centralized=_is_centralized_login(request, base_settings),
+        )
     )
 
 
@@ -312,6 +330,9 @@ def login_submit(
     password: str = Form(...),
     next: str = Form(""),
 ):
+    existing = _active_session_redirect(request)
+    if existing is not None:
+        return existing
     settings = get_settings_dep(request)
     base_settings = _base_settings(request)
     ip = get_client_ip(request)
@@ -518,6 +539,9 @@ def login_submit(
 
 @router.post("/login/pick-tenant")
 def login_pick_tenant(request: Request, tenant_slug: str = Form("")):
+    existing = _active_session_redirect(request)
+    if existing is not None:
+        return existing
     base_settings = _base_settings(request)
     pending = _read_cookie_payload(base_settings.secret_key, request.cookies.get("hrms_pending_picker"))
     if not pending:
@@ -573,18 +597,23 @@ def _read_pending_otp(token: str | None, base_settings: Settings, request: Reque
 
 @router.get("/login/otp")
 def login_otp_page(request: Request):
+    existing = _active_session_redirect(request)
+    if existing is not None:
+        return existing
     base_settings = _base_settings(request)
     pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), base_settings, request)
     if not pending:
         return RedirectResponse("/login", status_code=303)
-    return render(
-        request,
-        "login_otp.html",
-        active="login",
-        user=None,
-        masked_target=pending.get("target", "approver"),
-        workspace_name=pending.get("org_name") or "",
-        error=None,
+    return _no_store(
+        render(
+            request,
+            "login_otp.html",
+            active="login",
+            user=None,
+            masked_target=pending.get("target", "approver"),
+            workspace_name=pending.get("org_name") or "",
+            error=None,
+        )
     )
 
 
@@ -594,6 +623,9 @@ def login_otp_verify(request: Request, code: str = Form("")):
     from datetime import datetime, timezone
     from ..platform.auth import create_mobile_handoff_token
 
+    existing = _active_session_redirect(request)
+    if existing is not None:
+        return existing
     base_settings = _base_settings(request)
     pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), base_settings, request)
     if not pending:
