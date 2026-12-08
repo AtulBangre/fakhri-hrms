@@ -32,6 +32,14 @@ firebase-service-account.json
 .DS_Store
 deploy/active_upstream.caddy
 
+# Agent & launch video artifacts
+.agents/
+.claude/
+skills-lock.json
+brag-output/
+brag-output-*/
+brochure/
+
 # Mobile Capacitor build artifacts
 mobile/node_modules/
 mobile/android/.gradle/

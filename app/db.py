@@ -669,6 +669,7 @@ class Storage:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self._settings = settings
         self.db_path = Path(settings.db_path)
         self._is_memory = str(settings.db_path) == ":memory:"
         if not self._is_memory:

@@ -846,7 +846,7 @@ def enrol_face(
     try:
         from ..config import Settings
         from ..uploads import save_upload, delete_file
-        app_settings = storage._settings if hasattr(storage, "_settings") and storage._settings else Settings()
+        app_settings = getattr(storage, "settings", None) or getattr(storage, "_settings", None) or Settings()
         stored = save_upload(app_settings, "avatars", image_bytes, original_name=f"avatar_{employee_id}.jpg")
         photo_name = stored.stored_name
         # Delete old photo file if one existed
@@ -878,7 +878,7 @@ def unenrol_face(
         try:
             from ..config import Settings
             from ..uploads import delete_file
-            app_settings = storage._settings if hasattr(storage, "_settings") and storage._settings else Settings()
+            app_settings = getattr(storage, "settings", None) or getattr(storage, "_settings", None) or Settings()
             delete_file(app_settings, "avatars", employee["photo_filename"])
         except Exception:
             pass

@@ -184,3 +184,37 @@ def test_recognition_cache_is_tenant_isolated(tmp_path):
         assert any(k[0].endswith("acme/hrms.db") for k in recognition._CACHE)
         assert not any(k[0].endswith("fakhri/hrms.db") for k in recognition._CACHE)
 
+
+def test_face_enrolment_saves_avatar_in_tenant_uploads(tmp_path):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from app.services import employees as employees_service
+
+    app, settings = _boot_saas_app(tmp_path)
+    with TestClient(app):
+        acme_row = app.state.master_db.get_tenant_by_slug("acme")
+        a_storage, _a_settings = app.state.tenant_pool.get(acme_row)
+        cur = a_storage.execute(
+            "INSERT INTO employees (code, name, status, created_at, updated_at) "
+            "VALUES ('ACME99', 'Acme Face', 'active', datetime('now'), datetime('now'))"
+        )
+        emp_id = cur.lastrowid
+
+        fake_face = SimpleNamespace(
+            identify=lambda *_a, **_k: SimpleNamespace(
+                matched=False, external_id=None, similarity=0.0, threshold=0.5, candidates=()
+            ),
+            enrol_face=lambda *_a, **_k: SimpleNamespace(face_id="face-acme-99", det_score=0.99),
+            delete_face=lambda *_a, **_k: True,
+        )
+        jpeg_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+        employees_service.enrol_face(a_storage, fake_face, emp_id, jpeg_bytes, actor="hr")
+
+        emp = a_storage.query_one("SELECT photo_filename FROM employees WHERE id = ?", (emp_id,))
+        assert emp and emp["photo_filename"]
+        tenant_avatar = Path(acme_row["db_path"]).parent / "uploads" / "avatars" / emp["photo_filename"]
+        root_avatar = Path(settings.data_dir) / "uploads" / "avatars" / emp["photo_filename"]
+        assert tenant_avatar.is_file()
+        assert not root_avatar.exists()
+
+
