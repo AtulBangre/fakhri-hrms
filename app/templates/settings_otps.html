@@ -6,39 +6,48 @@
     <h1>Live Login OTPs</h1>
     <p class="muted">Active sign-in verification codes for {{ org_name }} (Employees, HR, Admin &amp; Kiosks). Expired or used codes are removed automatically.</p>
   </div>
-  <button type="button" class="btn btn-sm" id="tenantOtpRefreshBtn">Refresh</button>
+  <div class="d-flex items-center gap-sm">
+    <span class="badge">Auto-refresh 15s</span>
+    <button type="button" class="btn btn-sm" id="tenantOtpRefreshBtn">Refresh</button>
+  </div>
 </div>
 
 <div class="card">
-  <div class="card-head">
-    <h2>Active OTPs (<span id="tenantOtpCount">{{ otps|length }}</span>)</h2>
-    <input id="tenantOtpSearch" type="search" placeholder="Search username, role or email…" style="max-width:260px;">
+  <div class="card-head" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
+    <div class="d-flex items-center gap-sm">
+      <h2 style="margin:0;">Active OTPs</h2>
+      <span class="badge" id="tenantOtpCount">{{ otps|length }}</span>
+    </div>
+    <input id="tenantOtpSearch" type="search" placeholder="Search username, name, role or email…" style="max-width:280px;">
   </div>
   {% if otps %}
   <div class="table-wrap">
     <table class="table" id="tenantOtpsTable">
       <thead>
         <tr>
-          <th>Username</th>
-          <th>Name</th>
+          <th>User</th>
           <th>Role</th>
           <th>Email Sent To</th>
-          <th>6-Digit OTP</th>
+          <th>Verification Code</th>
           <th>Expires In</th>
         </tr>
       </thead>
       <tbody>
         {% for o in otps %}
         <tr data-exp="{{ o.expires_at }}" data-search="{{ (o.username ~ ' ' ~ o.full_name ~ ' ' ~ o.role ~ ' ' ~ o.target_email)|lower }}">
-          <td><code>{{ o.username }}</code></td>
-          <td>{{ o.full_name or '—' }}</td>
-          <td><span class="badge">{{ o.role|upper }}</span></td>
-          <td class="small">{{ o.target_email or 'Dashboard fallback' }}</td>
           <td>
-            <code style="font-size:1.05rem;font-weight:500;letter-spacing:2px;">{{ o.code }}</code>
-            <button type="button" class="btn btn-sm" style="margin-left:6px;" data-copy-otp="{{ o.code }}">Copy</button>
+            <div style="font-weight:500;">{{ o.full_name or o.username }}</div>
+            <div class="small muted"><code>{{ o.username }}</code></div>
           </td>
-          <td><span class="otp-countdown" data-exp="{{ o.expires_at }}">--</span></td>
+          <td><span class="badge">{{ o.role|upper }}</span></td>
+          <td class="small muted">{{ o.target_email or 'Dashboard fallback' }}</td>
+          <td>
+            <div class="d-flex items-center gap-sm">
+              <code style="font-size:1.05rem;font-weight:500;letter-spacing:3px;padding:4px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);">{{ o.code }}</code>
+              <button type="button" class="btn btn-sm btn-ghost" data-copy-otp="{{ o.code }}">Copy</button>
+            </div>
+          </td>
+          <td><span class="badge otp-countdown" data-exp="{{ o.expires_at }}">--</span></td>
         </tr>
         {% endfor %}
       </tbody>
@@ -86,7 +95,12 @@
   document.querySelectorAll('[data-copy-otp]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var code = btn.getAttribute('data-copy-otp') || '';
-      if (navigator.clipboard) navigator.clipboard.writeText(code);
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(code);
+        var orig = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(function () { btn.textContent = orig; }, 1200);
+      }
     });
   });
   tick();

@@ -215,6 +215,7 @@ def _issue_login_otp_challenge(
     created_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     exp_iso = (now_dt + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    storage.execute("DELETE FROM otp_codes WHERE user_id = ? AND used_at IS NULL", (user["id"],))
     storage.execute(
         "INSERT INTO otp_codes (user_id, code_hash, code_encrypted, target_email, created_at, expires_at) "
         "VALUES (?, ?, ?, ?, ?, ?)",
@@ -596,7 +597,7 @@ def _read_pending_otp(token: str | None, base_settings: Settings, request: Reque
 
 
 @router.get("/login/otp")
-def login_otp_page(request: Request):
+def login_otp_page(request: Request, resent: str = ""):
     existing = _active_session_redirect(request)
     if existing is not None:
         return existing
@@ -612,9 +613,53 @@ def login_otp_page(request: Request):
             user=None,
             masked_target=pending.get("target", "approver"),
             workspace_name=pending.get("org_name") or "",
+            resent=(resent == "1"),
             error=None,
         )
     )
+
+
+@router.post("/login/otp/resend")
+def login_otp_resend(request: Request):
+    existing = _active_session_redirect(request)
+    if existing is not None:
+        return existing
+    base_settings = _base_settings(request)
+    pending = _read_pending_otp(request.cookies.get("hrms_pending_otp"), base_settings, request)
+    if not pending:
+        return RedirectResponse("/login", status_code=303)
+
+    master = getattr(request.app.state, "master_db", None)
+    pool = getattr(request.app.state, "tenant_pool", None)
+    target_slug = str(pending.get("tenant_slug") or "")
+    target_tenant = None
+    if pending.get("centralized") and master is not None and pool is not None and target_slug:
+        target_tenant = master.get_tenant_by_slug(target_slug)
+        if target_tenant is None:
+            return RedirectResponse("/login", status_code=303)
+        storage, t_settings = pool.get(target_tenant)
+        org_name = target_tenant.get("org_name") or pending.get("org_name") or ""
+    else:
+        storage = get_storage(request)
+        t_settings = get_settings_dep(request)
+        org_name = pending.get("org_name") or t_settings.org_name
+
+    user_row = storage.query_one("SELECT * FROM users WHERE id = ? AND active = 1", (int(pending["uid"]),))
+    if user_row is None:
+        return RedirectResponse("/login", status_code=303)
+    resp = _issue_login_otp_challenge(
+        request,
+        storage=storage,
+        t_settings=t_settings,
+        base_settings=base_settings,
+        user=dict(user_row),
+        tenant_slug=target_slug,
+        org_name=org_name,
+        next_url=pending.get("next") or "",
+        centralized=bool(pending.get("centralized")),
+    )
+    resp.headers["location"] = "/login/otp?resent=1"
+    return resp
 
 
 @router.post("/login/otp")
@@ -855,11 +900,7 @@ def logout(request: Request, csrf: str = Form("", alias="_csrf")):
         storage.audit(actor=session.username, action="logout", entity="user", entity_id=session.id)
     response = RedirectResponse("/login", status_code=303)
     clear_session_cookie(response, settings)
-    # Pages are cached privately so Back works; on a shared computer the next person
-    # must not be able to page back through them. "cache" leaves the kiosk's offline
-    # queue (IndexedDB / Cache Storage) alone.
-    response.headers["Clear-Site-Data"] = '"cache"'
-    return response
+    return _no_store(response)
 
 
 def _home_for(session) -> str:

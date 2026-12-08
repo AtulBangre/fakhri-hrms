@@ -20,6 +20,7 @@
       </div>
       <div class="auth-body">
         <p class="small muted mt-0">Enter the 6-digit OTP sent to <strong>{{ masked_target }}</strong>. (Valid for 5 minutes; your Workspace Admin can also share it from the OTPs page.)</p>
+        {% if resent %}<div class="alert alert-ok"><div>A new 6-digit OTP has been sent.</div></div>{% endif %}
         {% if error %}<div class="alert alert-err"><div>{{ error }}</div></div>{% endif %}
         <form method="post" action="/login/otp" autocomplete="one-time-code">
           <div class="field">
@@ -27,8 +28,11 @@
             <input id="otp_code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus placeholder="123456">
           </div>
           <button type="submit" class="btn btn-primary btn-block btn-lg">Verify &amp; sign in</button>
-          <div class="center mt-2"><a class="small" href="/login">Back to sign in</a></div>
         </form>
+        <form method="post" action="/login/otp/resend" class="mt-2">
+          <button type="submit" class="btn btn-ghost btn-block" id="resendOtpBtn">Resend OTP</button>
+        </form>
+        <div class="center mt-2"><a class="small" href="/login">Back to sign in</a></div>
       </div>
     </div>
   </div>

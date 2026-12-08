@@ -363,9 +363,15 @@
   var logoutForm = document.querySelector('form[action="/logout"]');
   if (logoutForm) {
     logoutForm.addEventListener("submit", function (event) {
+      if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return;
       event.preventDefault();
-      var leave = function () { logoutForm.submit(); };
-      window.setTimeout(leave, 1200);
+      var done = false;
+      var leave = function () {
+        if (done) return;
+        done = true;
+        logoutForm.submit();
+      };
+      window.setTimeout(leave, 250);
       currentSubscription().then(function (subscription) {
         if (!subscription) return null;
         post("/api/push/unsubscribe", { endpoint: subscription.endpoint }, true);

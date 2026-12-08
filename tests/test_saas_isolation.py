@@ -268,6 +268,18 @@ def test_centralized_login_picker_otp_dashboards_and_autopurge(tmp_path):
         live_code = decrypt_secret(settings, plat_otp["code_encrypted"])
         assert len(live_code) == 6 and live_code in notif["body"]
 
+        # Resend OTP issues a fresh code and shows confirmation
+        resend_resp = client.post(
+            "/login/otp/resend",
+            headers={"Host": "hrms.fakhriitservices.com"},
+            follow_redirects=False,
+        )
+        assert resend_resp.status_code == 303 and resend_resp.headers["location"] == "/login/otp?resent=1"
+        resent_page = client.get("/login/otp?resent=1", headers={"Host": "hrms.fakhriitservices.com"})
+        assert resent_page.status_code == 200 and "A new 6-digit OTP has been sent." in resent_page.text
+        plat_otp = master.query_one("SELECT * FROM platform_live_otps WHERE tenant_slug = 'acme' AND username = 'admin@acme.in'")
+        live_code = decrypt_secret(settings, plat_otp["code_encrypted"])
+
         # Platform /otps shows it
         client.post(
             "/login",
