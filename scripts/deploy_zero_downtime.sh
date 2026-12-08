@@ -44,8 +44,8 @@ EOF
 }
 
 app_healthy() {
-    docker exec "$CADDY_CONTAINER" wget -q -O - "http://$1:8100/api/health" 2>/dev/null \
-        | grep -q '"database":"ok"'
+    docker exec "$CADDY_CONTAINER" wget -q -O - "http://$1:8100/healthz?deep=1" 2>/dev/null \
+        | grep -q '"status":"ok"'
 }
 
 rollback_on_error() {

@@ -215,3 +215,34 @@ def test_old_future_entries_are_listed_and_not_counted(hr_client, storage, setti
     page = hr_client.get(f"/attendance/register?period={period}").text
     assert "marked for days that have not come yet" in page
     assert f'href="/attendance?day={day.isoformat()}#emp-{staff[0]["id"]}"' in page
+
+
+def test_kiosk_avatar_available_after_checkout_only_scan(client, storage, settings, aarav):
+    from app.auth import create_session_token
+    from app.db import utcnow_iso
+    from app.uploads import save_upload
+
+    app_settings = client.app.state.settings
+    gate_user = client.app.state.storage.query_one("SELECT * FROM users WHERE role = 'kiosk' LIMIT 1")
+    tok, _ = create_session_token(gate_user, app_settings, lifetime_seconds=3600)
+    client.cookies.set(app_settings.session_cookie, tok)
+
+    jpeg_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+    stored = save_upload(settings, "avatars", jpeg_bytes, original_name="aarav.jpg")
+    storage.execute("UPDATE employees SET photo_filename = ? WHERE id = ?", (stored.stored_name, aarav["id"]))
+
+    # Before any scan today, kiosk cannot fetch employee avatar
+    assert client.get(f"/employees/{aarav['id']}/avatar").status_code == 404
+
+    # After a check-out-only scan (check_in IS NULL, check_out IS NOT NULL), kiosk CAN fetch avatar
+    now = utcnow_iso()
+    today_iso = orgtime.today(settings).isoformat()
+    storage.execute(
+        "INSERT INTO attendance (employee_id, work_date, status, check_out, source, created_at, updated_at) "
+        "VALUES (?, ?, 'present', '18:35:00', 'face', ?, ?)",
+        (aarav["id"], today_iso, now, now),
+    )
+    resp = client.get(f"/employees/{aarav['id']}/avatar")
+    assert resp.status_code == 200
+    assert resp.content == jpeg_bytes
+

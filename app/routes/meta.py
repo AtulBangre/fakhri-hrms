@@ -182,7 +182,8 @@ def employee_avatar(
         # the gate only shows the face of someone who just scanned — a stolen gate
         # phone must not be able to download everyone's photo
         scanned = storage.query_one(
-            "SELECT 1 AS ok FROM attendance WHERE employee_id = ? AND work_date = ? AND check_in IS NOT NULL",
+            "SELECT 1 AS ok FROM attendance WHERE employee_id = ? AND work_date = ? "
+            "AND (check_in IS NOT NULL OR check_out IS NOT NULL)",
             (employee_id, orgtime.today_str(settings)),
         )
         if scanned is None:

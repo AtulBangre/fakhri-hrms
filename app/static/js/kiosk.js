@@ -217,6 +217,9 @@
       img.src = info.avatar_url;
       img.alt = info.name || "";
       img.style.cssText = "width:100%;height:100%;border-radius:50%;object-fit:cover;";
+      img.onerror = function () {
+        cardAvatar.textContent = info.initials || "?";
+      };
       cardAvatar.textContent = "";
       cardAvatar.appendChild(img);
     } else {
