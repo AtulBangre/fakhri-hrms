@@ -265,6 +265,8 @@ def my_payslips(
     storage=Depends(get_storage),
 ):
     employee = _me(storage, user)
+    if not payroll.intern_payslip_allowed(storage, employee.get("employment_type")):
+        return redirect("/me")
     slips = storage.query(
         """
         SELECT p.*, r.status AS run_status FROM payslips p
@@ -289,6 +291,9 @@ def my_payslip_pdf(
     settings=Depends(get_settings_dep),
 ):
     """Download my own payslip as a PDF."""
+    employee = _me(storage, user)
+    if not payroll.intern_payslip_allowed(storage, employee.get("employment_type")):
+        return redirect("/me")
     slip = payroll.get_slip(storage, slip_id)
     if (slip is None or slip["employee_id"] != int(user.employee_id or 0)
             or not _is_final_slip(storage, slip)):
@@ -313,6 +318,9 @@ def my_payslip(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
 ):
+    employee = _me(storage, user)
+    if not payroll.intern_payslip_allowed(storage, employee.get("employment_type")):
+        return redirect("/me")
     slip = payroll.get_slip(storage, slip_id)
     # A payslip is a private document: someone else's id must look like it does not exist.
     if (slip is None or slip["employee_id"] != int(user.employee_id or 0)

@@ -339,6 +339,12 @@ def payslip_document(
     tpl_id = template_id if template_id is not None else slip.get("template_id")
     look = branding or payslip_branding(storage, template_id=tpl_id, settings=settings)
     num = numfmt.number
+    from .services.payroll import intern_payslip_mode, is_intern_or_trainee
+    is_stipend = (
+        storage is not None
+        and is_intern_or_trainee(slip.get("employment_type"))
+        and intern_payslip_mode(storage) == "stipend_statement"
+    )
 
     left = [
         ("Name", slip.get("name") or "—"),
@@ -369,20 +375,20 @@ def payslip_document(
     arrears = float(slip.get("arrears") or 0)
     reimbursement = float(slip.get("reimbursement") or 0)
 
-    earnings = [_row("Monthly gross", monthly)]
+    earnings = [_row("Monthly stipend" if is_stipend else "Monthly gross", monthly)]
     if gap - lop_amount > 0.5:
-        earnings.append(_row("Not employed (joined or left mid-month)", gap - lop_amount, minus=True))
+        earnings.append(_row("Not active (joined or left mid-month)" if is_stipend else "Not employed (joined or left mid-month)", gap - lop_amount, minus=True))
     earnings.append(_row(f"Loss of pay ({num(slip.get('lop_days'))} days)", lop_amount, minus=True))
-    earnings.append(_row("Earned gross", earned, total=True))
+    earnings.append(_row("Earned stipend" if is_stipend else "Earned gross", earned, total=True))
     earnings.append(_row("Bonus / incentive", bonus, note=slip.get("bonus_note") or ""))
     if arrears:
-        earnings.append(_row("Salary arrears", arrears, note=slip.get("arrears_note") or ""))
+        earnings.append(_row("Stipend arrears" if is_stipend else "Salary arrears", arrears, note=slip.get("arrears_note") or ""))
     if reimbursement:
         earnings.append(_row("Expense reimbursement", reimbursement))
-    earnings.append(_row("Total earnings", earned + bonus + arrears + reimbursement, total=True))
+    earnings.append(_row("Total stipend & additions" if is_stipend else "Total earnings", earned + bonus + arrears + reimbursement, total=True))
 
     show_notes = bool(look.get("show_deduction_notes", True))
-    show_pf_esi_pt = bool(look.get("show_pf_esi_pt", True))
+    show_pf_esi_pt = bool(look.get("show_pf_esi_pt", True)) and not is_stipend
     show_tds = bool(look.get("show_tds", True))
 
     deductions: list[dict[str, Any]] = []
@@ -470,7 +476,7 @@ def payslip_document(
 
     slip_no = slip.get("payslip_number") or slip.get("id") or ""
     meta = [
-        f"Payslip no. {slip_no}",
+        f"{'Statement' if is_stipend else 'Payslip'} no. {slip_no}",
         f"Dated {doc_date(slip.get('updated_at') or slip.get('created_at'))}",
     ]
     if look.get("show_generated_ts", True):
@@ -485,7 +491,10 @@ def payslip_document(
 
     net = float(slip.get("net_pay") or 0)
     footer = (look.get("footer_note") or "").strip() or (
-        f"This is a computer-generated payslip from {org_name}. Errors and omissions excepted.")
+        f"This is a computer-generated stipend statement from {org_name}. Errors and omissions excepted."
+        if is_stipend else
+        f"This is a computer-generated payslip from {org_name}. Errors and omissions excepted."
+    )
     show_logo = bool(look.get("show_logo", True))
     show_org_name = bool(look.get("show_org_name", True))
     return {
@@ -498,16 +507,16 @@ def payslip_document(
         "show_logo": show_logo,
         "logo_path": look.get("logo_path") if show_logo else None,
         "logo_url": look.get("logo_url") if show_logo else None,
-        "subtitle": look.get("subtitle") or DEFAULT_PAYSLIP_SUBTITLE,
-        "title": f"Payslip for {period_label}",
+        "subtitle": "Internship / Trainee Stipend Breakdown" if is_stipend else (look.get("subtitle") or DEFAULT_PAYSLIP_SUBTITLE),
+        "title": f"{'Stipend Statement' if is_stipend else 'Payslip'} for {period_label}",
         "meta": meta,
         "status": status,
-        "fields_title": "Employee details",
+        "fields_title": "Intern / Trainee details" if is_stipend else "Employee details",
         "fields_left": left,
         "fields_right": right,
-        "table_title": "Earnings and deductions",
-        "left_head": "Earnings",
-        "right_head": "Deductions",
+        "table_title": "Stipend breakdown" if is_stipend else "Earnings and deductions",
+        "left_head": "Stipend & additions" if is_stipend else "Earnings",
+        "right_head": "Adjustments / deductions" if is_stipend else "Deductions",
         "left_rows": earnings,
         "right_rows": deductions,
         "deduction_explanations": deduction_explanations,

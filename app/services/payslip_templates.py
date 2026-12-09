@@ -395,6 +395,8 @@ def list_all_payslips(
 ) -> dict[str, Any]:
     where = ["1=1"]
     params: list[Any] = []
+    if (storage.get_setting("intern_payslip_mode", "off") or "off").strip().lower() == "off":
+        where.append("LOWER(COALESCE(e.employment_type, '')) NOT IN ('intern', 'trainee')")
 
     if q.strip():
         like = f"%{q.strip()}%"

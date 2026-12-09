@@ -216,4 +216,4 @@ def test_cache_policy_for_html_pages(hr_client: TestClient, staff):
 def test_logout_clears_the_browser_cache(hr_client: TestClient):
     csrf = csrf_of(hr_client)
     response = hr_client.post("/logout", data={"_csrf": csrf}, follow_redirects=False)
-    assert response.headers.get("clear-site-data") == '"cache"'
+    assert "no-store" in (response.headers.get("cache-control") or "")

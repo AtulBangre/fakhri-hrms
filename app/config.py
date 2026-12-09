@@ -317,6 +317,8 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "Divide monthly salary by calendar days in the month, or by a fixed 26."),
     ("statutory_deductions_enabled", "no", "Statutory Deductions (PF / ESI / Professional Tax)", "select:no|yes",
      "no = Disabled company-wide (PF, ESI, and Professional Tax will NOT be deducted from payslips) · yes = Enabled (deductions follow employee salary structure)."),
+    ("intern_payslip_mode", "off", "Intern / Trainee Payslip Mode", "select:off|stipend_statement|full_payslip",
+     "off = Payroll amount calculates normally, but no payslip/document is generated or shown to interns/trainees · stipend_statement = Simplified Stipend Statement · full_payslip = Standard salary slip."),
     ("recognition_show_leaderboard", "yes", "Show top-3 leaderboard to employees", "select:yes|no",
      "yes = every employee sees the names and scores of the current top 3 on their home page · no = each person sees only their own score."),
     ("field_require_selfie", "no", "Require a selfie for mobile check-in", "select:no|yes",

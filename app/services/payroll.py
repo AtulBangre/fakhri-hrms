@@ -610,6 +610,21 @@ def _reverse_arrears(storage: Storage, run_id: int, slip_id: int | None = None) 
                            (run_id, slip_id))
 
 
+def is_intern_or_trainee(employment_type: str | None) -> bool:
+    return (employment_type or "").strip().lower() in ("intern", "trainee")
+
+
+def intern_payslip_mode(storage: Storage) -> str:
+    mode = (storage.get_setting("intern_payslip_mode", "off") or "off").strip().lower()
+    return mode if mode in ("off", "stipend_statement", "full_payslip") else "off"
+
+
+def intern_payslip_allowed(storage: Storage, employment_type: str | None) -> bool:
+    if not is_intern_or_trainee(employment_type):
+        return True
+    return intern_payslip_mode(storage) != "off"
+
+
 def generate_run(
     storage: Storage,
     settings: Settings,
@@ -727,8 +742,12 @@ def generate_run(
             emp_hold_row = holds.get(employee["id"]) or {}
             emp_status = "on_hold" if emp_hold_row.get("status") == "on_hold" else "draft"
             emp_hold = emp_hold_row.get("hold_reason") if emp_status == "on_hold" else None
-            slip_number = emp_hold_row.get("payslip_number") or tpl_service.allocate_payslip_number(
-                storage, period=period, emp_code=employee.get("code") or "", in_tx=True
+            slip_number = (
+                (emp_hold_row.get("payslip_number") or tpl_service.allocate_payslip_number(
+                    storage, period=period, emp_code=employee.get("code") or "", in_tx=True
+                ))
+                if intern_payslip_allowed(storage, employee.get("employment_type"))
+                else None
             )
             slip_tpl_id = emp_hold_row.get("template_id") or default_tpl_id
 
@@ -1231,7 +1250,7 @@ def list_slips(storage: Storage, period: str) -> list[dict[str, Any]]:
 def get_slip(storage: Storage, slip_id: int) -> dict[str, Any] | None:
     return storage.query_one(
         """
-        SELECT p.*, e.code, e.name, e.department, e.designation, e.joined_on, e.email, e.phone, e.id AS employee_id,
+        SELECT p.*, e.code, e.name, e.department, e.designation, e.employment_type, e.joined_on, e.email, e.phone, e.id AS employee_id,
                e.bank_name, e.account_number, e.ifsc, e.account_holder
         FROM payslips p JOIN employees e ON e.id = p.employee_id WHERE p.id = ?
         """,
@@ -1341,7 +1360,7 @@ def export_payslips_zip(storage: Storage, settings: Settings, period: str) -> by
             if slip_summary.get("status") == "on_hold":
                 continue
             full_slip = get_slip(storage, slip_summary["id"])
-            if not full_slip:
+            if not full_slip or not intern_payslip_allowed(storage, full_slip.get("employment_type")):
                 continue
             pdf_bytes = pdf.render_payslip(
                 full_slip,

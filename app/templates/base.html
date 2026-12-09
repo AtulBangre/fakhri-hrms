@@ -10,7 +10,7 @@
     {{ navlink('/me', 'me', 'home', 'My day') }}
     {% if 'attendance' in _mods %}{{ navlink('/me/attendance', 'me-attendance', 'calendar', 'Attendance') }}{% endif %}
     {% if 'attendance' in _mods %}{{ navlink('/me/leave', 'me-leave', 'leave', 'Leave') }}{% endif %}
-    {% if 'payroll' in _mods %}{{ navlink('/me/payslips', 'me-payslips', 'file', 'Payslips') }}{% endif %}
+    {% if show_my_payslips %}{{ navlink('/me/payslips', 'me-payslips', 'file', my_payslip_label or 'Payslips') }}{% endif %}
     {% if 'payroll' in _mods %}{{ navlink('/me/tax', 'me-tax', 'calculator', 'Income tax') }}{% endif %}
     {% if 'performance_docs' in _mods %}{{ navlink('/me/appraisal', 'me-appraisal', 'star', 'Appraisal') }}{% endif %}
     {{ navlink('/me/profile', 'me-profile', 'user', 'Profile') }}
@@ -238,8 +238,8 @@
         {{ navlink('/kiosk', 'kiosk', 'scan', 'Punch') }}
       {% elif self_punch and self_punch != 'disabled' %}
         {{ navlink('/me/field', 'me-field', 'pin', 'Punch') }}
-      {% else %}
-        {{ navlink('/me/payslips', 'me-payslips', 'file', 'Payslips') }}
+      {% elif show_my_payslips %}
+        {{ navlink('/me/payslips', 'me-payslips', 'file', my_payslip_label or 'Payslips') }}
       {% endif %}
     {% else %}
       {% set _bmods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}

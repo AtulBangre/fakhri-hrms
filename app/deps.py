@@ -361,18 +361,23 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
     remote_work_enabled = False
     needs_face_enrolment = False
     is_manager = False
+    is_intern = False
     if user and user.is_employee and user.employee_id:
         # drives the "My Team" menu item, which must not vanish between portal pages
         is_manager = storage.query_one(
             "SELECT 1 AS ok FROM employees WHERE manager_id = ? AND status = 'active' LIMIT 1",
             (user.employee_id,),
         ) is not None
-        emp = storage.query_one("SELECT remote_work_enabled, face_id FROM employees WHERE id = ?", (user.employee_id,))
+        emp = storage.query_one(
+            "SELECT remote_work_enabled, face_id, employment_type FROM employees WHERE id = ?",
+            (user.employee_id,),
+        )
         if emp:
             if emp.get("remote_work_enabled"):
                 remote_work_enabled = True
             if not emp.get("face_id"):
                 needs_face_enrolment = True
+            is_intern = (emp.get("employment_type") or "").strip().lower() in ("intern", "trainee")
 
     from .entitlements import ALL_MODULES, effective_modules
     from .rbac import get_user_rbac
@@ -414,6 +419,10 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
                 when = "today" if d_int == 0 else f"in {d_int} day(s)"
                 tenant_expiry_banner = f"Your {what} ends {when} ({end.date().strftime('%d %b %Y')})."
 
+    intern_mode = (storage.get_setting("intern_payslip_mode", "off") or "off").strip().lower()
+    show_my_payslips = ("payroll" in enabled_modules) and (not is_intern or intern_mode != "off")
+    my_payslip_label = "Stipend" if (is_intern and intern_mode == "stipend_statement") else "Payslips"
+
     context: dict[str, Any] = {
         "request": request,
         "active": active,
@@ -421,6 +430,8 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
         "org_name": org_name,
         "settings": settings,
         "enabled_modules": enabled_modules,
+        "show_my_payslips": show_my_payslips,
+        "my_payslip_label": my_payslip_label,
         "user_permissions": user_rbac["permissions"],
         "user_dept_scope": user_rbac["dept_scope"],
         "support_mode": bool(getattr(user, "support_mode", False)),

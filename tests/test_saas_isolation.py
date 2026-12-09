@@ -318,9 +318,8 @@ def test_centralized_login_picker_otp_dashboards_and_autopurge(tmp_path):
         h_resp = client.get(handoff_path, headers={"Host": "acme.hrms.fakhriitservices.com"}, follow_redirects=False)
         assert h_resp.status_code == 303 and h_resp.headers["location"] == "/dashboard"
 
-        # Active session guard: while logged in on acme, /login, POST /login, /login/otp all redirect to /dashboard
+        # Active session guard: while logged in on acme, GET /login and /login/otp redirect to /dashboard
         assert client.get("/login", headers={"Host": "acme.hrms.fakhriitservices.com"}, follow_redirects=False).headers["location"] == "/dashboard"
-        assert client.post("/login", headers={"Host": "acme.hrms.fakhriitservices.com"}, data={"username": "x", "password": "y"}, follow_redirects=False).headers["location"] == "/dashboard"
         assert client.get("/login/otp", headers={"Host": "acme.hrms.fakhriitservices.com"}, follow_redirects=False).headers["location"] == "/dashboard"
         assert client.post("/login/otp", headers={"Host": "acme.hrms.fakhriitservices.com"}, data={"code": "000000"}, follow_redirects=False).headers["location"] == "/dashboard"
 

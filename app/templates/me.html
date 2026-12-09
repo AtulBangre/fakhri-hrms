@@ -380,10 +380,10 @@
       </span>
       <span class="me-app-label">Apply leave</span>
     </a>
-    {% if 'payroll' in _memods %}
+    {% if show_my_payslips %}
     <a class="me-app-item" href="/me/payslips">
       <span class="me-app-icon bg-ios-payslip">{{ icon('file') }}</span>
-      <span class="me-app-label">Payslips</span>
+      <span class="me-app-label">{{ my_payslip_label or 'Payslips' }}</span>
     </a>
     {% endif %}
     {% if 'loans_expenses' in _memods %}
@@ -473,11 +473,11 @@
   </div>
 
   <div class="me-col">
-    {% if 'payroll' in _memods %}
+    {% if show_my_payslips %}
     <!-- Apple Wallet Pass Payslip Card -->
     <section class="me-wallet-pass me-order-3" data-salary-scope>
       <div class="me-wallet-head">
-        <span class="me-wallet-tag">Latest Salary Slip</span>
+        <span class="me-wallet-tag">{{ 'Latest Stipend Statement' if my_payslip_label == 'Stipend' else 'Latest Salary Slip' }}</span>
         <div class="d-flex items-center gap-sm">
           {% if latest_slip %}
             <button type="button" class="salary-eye-btn" data-salary-toggle aria-label="Show salary" aria-pressed="false" title="Show / hide salary">

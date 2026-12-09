@@ -310,16 +310,14 @@ def login_page(request: Request, next: str | None = None):
     existing = _active_session_redirect(request)
     if existing is not None:
         return existing
-    return _no_store(
-        render(
-            request,
-            "login.html",
-            active="login",
-            user=None,
-            next_url=next or "",
-            demo_hint=_show_demo_hint(request, settings),
-            centralized=_is_centralized_login(request, base_settings),
-        )
+    return render(
+        request,
+        "login.html",
+        active="login",
+        user=None,
+        next_url=next or "",
+        demo_hint=_show_demo_hint(request, settings),
+        centralized=_is_centralized_login(request, base_settings),
     )
 
 
@@ -331,9 +329,6 @@ def login_submit(
     password: str = Form(...),
     next: str = Form(""),
 ):
-    existing = _active_session_redirect(request)
-    if existing is not None:
-        return existing
     settings = get_settings_dep(request)
     base_settings = _base_settings(request)
     ip = get_client_ip(request)

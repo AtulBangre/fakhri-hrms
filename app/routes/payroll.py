@@ -127,10 +127,12 @@ def _notify_slips_ready(storage, settings, period: str, slips: list[dict]) -> No
     for slip in slips:
         if slip.get("status") not in ("finalized", "paid"):
             continue
+        emp = employees_service.get_employee(storage, slip["employee_id"])
+        if emp and not payroll.intern_payslip_allowed(storage, emp.get("employment_type")):
+            continue
         notify.push_employee(storage, settings, slip["employee_id"], "Your payslip is ready",
                              f"Your payslip for {months_label} is available.", "/me/payslips",
                              category="payslip")
-        emp = employees_service.get_employee(storage, slip["employee_id"]) if (auto_whatsapp or auto_email) else None
         gross = float(slip.get("monthly_gross") or 0)
         if emp and gross > 0:
             phone = emp.get("phone")
@@ -264,6 +266,8 @@ def payslip_pdf(
     slip = payroll.get_slip(storage, slip_id)
     if slip is None:
         return redirect("/payroll", err="Payslip not found.")
+    if not payroll.intern_payslip_allowed(storage, slip.get("employment_type")):
+        return redirect("/payroll", err="Payslips are disabled for Intern / Trainee in Settings.")
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     data = render_payslip(
@@ -291,6 +295,8 @@ def view_slip(
     slip = payroll.get_slip(storage, slip_id)
     if slip is None:
         return redirect("/payroll", err="Payslip not found.")
+    if not payroll.intern_payslip_allowed(storage, slip.get("employment_type")):
+        return redirect("/payroll", err="Payslips are disabled for Intern / Trainee in Settings.")
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     run = payroll.get_run(storage, slip["period"])
@@ -396,6 +402,8 @@ def email_single_slip(
         from ..rbac import check_employee_dept_scope
         check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     emp = employees_service.get_employee(storage, slip["employee_id"])
+    if not payroll.intern_payslip_allowed(storage, (emp or {}).get("employment_type")):
+        return redirect(back, err="Payslips are disabled for Intern / Trainee in Settings.")
     email = (emp or {}).get("email")
     phone = (emp or {}).get("phone")
     has_whatsapp = bool(getattr(settings, "notify_whatsapp_payslip", True) and phone)
@@ -464,6 +472,8 @@ def email_bulk_slips(
             from ..rbac import check_employee_dept_scope
             check_employee_dept_scope(storage, user, int(slip["employee_id"]))
         emp = employees_service.get_employee(storage, slip["employee_id"])
+        if not payroll.intern_payslip_allowed(storage, (emp or {}).get("employment_type")):
+            continue
         email = (emp or {}).get("email")
         phone = (emp or {}).get("phone")
         has_wa = bool(getattr(settings, "notify_whatsapp_payslip", True) and phone)

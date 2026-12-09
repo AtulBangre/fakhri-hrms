@@ -260,3 +260,61 @@ def test_wide_logo_pdf_renders_cleanly(tmp_path):
     rendered = pdf.render_document_pdf(doc)
     assert rendered.startswith(b"%PDF")
     assert len(rendered) > 1500
+
+
+def test_intern_payslip_modes_payroll_and_stipend_statement(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.auth import create_user
+    from app.config import Settings
+    from app.main import create_app
+    from app.services import employees as emp_svc, payroll as payroll_svc
+
+    settings = Settings(data_dir=tmp_path, secret_key="intern-mode-test-secret", saas_mode=False)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        storage = app.state.storage
+        intern_id = emp_svc.create_employee(
+            storage,
+            {
+                "code": "INT01",
+                "name": "Intern Priya",
+                "employment_type": "intern",
+                "monthly_gross": 12000,
+                "joined_on": "2026-10-01",
+                "email": "priya@example.com",
+            },
+        )
+        create_user(storage, username="priya", password="InternPass123!", role="employee", employee_id=intern_id)
+
+        # 1. Default mode = 'off': payroll calculates amount, but no payslip_number and no ESS access
+        payroll_svc.generate_run(storage, settings, "2026-11")
+        slip = storage.query_one("SELECT * FROM payslips WHERE employee_id = ?", (intern_id,))
+        assert slip is not None
+        assert float(slip["net_pay"]) >= 0
+        assert slip["payslip_number"] is None
+
+        # Log in as intern -> /me hides Payslips, /me/payslips redirects to /me
+        assert client.post("/login", data={"username": "priya", "password": "InternPass123!"}, follow_redirects=False).status_code == 303
+        me_page = client.get("/me")
+        assert me_page.status_code == 200 and "/me/payslips" not in me_page.text
+        me_slips = client.get("/me/payslips", follow_redirects=False)
+        assert me_slips.status_code == 303 and me_slips.headers["location"] == "/me"
+
+        # 2. Switch to 'stipend_statement' -> Stipend Statement doc + PDF + ESS label
+        storage.set_setting("intern_payslip_mode", "stipend_statement")
+        full_slip = payroll_svc.get_slip(storage, slip["id"])
+        doc = pdf.payslip_document(full_slip, org_name="Fakhri", period_label="November 2026", storage=storage, settings=settings)
+        assert doc["title"].startswith("Stipend Statement")
+        assert doc["left_rows"][0]["label"] == "Monthly stipend"
+        assert all("Provident fund" not in r["label"] for r in doc["right_rows"])
+        assert pdf.render_payslip(full_slip, settings=settings, org_name="Fakhri", period_label="November 2026", storage=storage).startswith(b"%PDF")
+
+        me_page2 = client.get("/me")
+        assert me_page2.status_code == 200 and "/me/payslips" in me_page2.text and "Stipend" in me_page2.text
+        assert client.get("/me/payslips").status_code == 200
+
+        # 3. Switch to 'full_payslip' -> standard Payslip title
+        storage.set_setting("intern_payslip_mode", "full_payslip")
+        doc3 = pdf.payslip_document(full_slip, org_name="Fakhri", period_label="November 2026", storage=storage, settings=settings)
+        assert doc3["title"].startswith("Payslip for")
+
