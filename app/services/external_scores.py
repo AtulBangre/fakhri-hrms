@@ -83,12 +83,36 @@ def is_apply_live(storage: Storage) -> bool:
 def get_uri(storage: Storage, settings: Settings, source: str) -> str:
     key = "ext_fakhri_mongo_uri" if source == SOURCE_FAKHRI else "ext_flexsell_mongo_uri"
     enc = storage.get_setting(key, "")
-    if not enc:
-        return ""
-    try:
-        return decrypt_secret(settings, enc)
-    except Exception:
-        return ""
+    if enc:
+        try:
+            val = decrypt_secret(settings, enc)
+            if val:
+                return val
+        except Exception:
+            pass
+    env_val = (
+        getattr(settings, "fakhri_mongodb_uri", "")
+        if source == SOURCE_FAKHRI
+        else getattr(settings, "flexsell_mongodb_uri", "")
+    )
+    return (env_val or "").strip()
+
+
+def uri_status(storage: Storage, settings: Settings, source: str) -> str:
+    key = "ext_fakhri_mongo_uri" if source == SOURCE_FAKHRI else "ext_flexsell_mongo_uri"
+    enc = storage.get_setting(key, "")
+    if enc:
+        try:
+            if decrypt_secret(settings, enc):
+                return "saved"
+        except Exception:
+            pass
+    env_val = (
+        getattr(settings, "fakhri_mongodb_uri", "")
+        if source == SOURCE_FAKHRI
+        else getattr(settings, "flexsell_mongodb_uri", "")
+    )
+    return "env" if (env_val or "").strip() else ""
 
 
 def save_uri(storage: Storage, settings: Settings, source: str, uri: str) -> None:

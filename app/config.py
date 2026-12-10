@@ -130,6 +130,9 @@ class Settings:
     turnstile_secret: str = field(default_factory=lambda: _env("HRMS_TURNSTILE_SECRET", ""))
     #: Refuse to start a SaaS deployment whose security settings are unsafe.
     strict_production: bool = field(default_factory=lambda: _env_bool("HRMS_STRICT_PRODUCTION", False))
+    #: Optional primary-tenant external score MongoDB URIs (env fallback when not overridden in DB).
+    fakhri_mongodb_uri: str = field(default_factory=lambda: _env("FAKHRI_MONGODB_URI", ""))
+    flexsell_mongodb_uri: str = field(default_factory=lambda: _env("FLEXSELL_MONGODB_URI", ""))
 
     # --- misc -------------------------------------------------------------
     public_base_url: str = field(default_factory=lambda: _env("HRMS_PUBLIC_BASE_URL", "https://hrms.fakhriitservices.com"))

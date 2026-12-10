@@ -34,8 +34,10 @@ def external_scores_page(
     weights = ext_svc.get_weights(storage)
     apply_live = ext_svc.is_apply_live(storage)
     last_sync = storage.get_setting("ext_last_sync_at", "")
-    fakhri_uri_set = bool(ext_svc.get_uri(storage, settings, ext_svc.SOURCE_FAKHRI))
-    flexsell_uri_set = bool(ext_svc.get_uri(storage, settings, ext_svc.SOURCE_FLEXSELL))
+    fakhri_uri_status = ext_svc.uri_status(storage, settings, ext_svc.SOURCE_FAKHRI)
+    flexsell_uri_status = ext_svc.uri_status(storage, settings, ext_svc.SOURCE_FLEXSELL)
+    fakhri_uri_set = bool(fakhri_uri_status)
+    flexsell_uri_set = bool(flexsell_uri_status)
 
     rec_data = recognition.get_monthly_recognition(storage, settings, period=sel_period, use_cache=False)
     hrms_by_emp = {
@@ -102,6 +104,8 @@ def external_scores_page(
         last_sync=last_sync,
         fakhri_uri_set=fakhri_uri_set,
         flexsell_uri_set=flexsell_uri_set,
+        fakhri_uri_status=fakhri_uri_status,
+        flexsell_uri_status=flexsell_uri_status,
         rows=rows,
         stats={
             "total": len(employees),
