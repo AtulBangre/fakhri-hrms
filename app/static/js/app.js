@@ -463,10 +463,19 @@
     banner.setAttribute("role", "status");
     banner.textContent = "You are offline. Changes cannot be saved until you reconnect.";
     document.body.appendChild(banner);
-    function update() {
-      var online = navigator.onLine !== false;
+    function setOnline(online) {
       banner.hidden = online;
       banner.classList.toggle("hidden", online);
+    }
+    function update() {
+      if (navigator.onLine !== false) {
+        setOnline(true);
+        return;
+      }
+      // Verify actual connectivity against /healthz before showing offline banner
+      fetch("/healthz", { method: "GET", cache: "no-store", credentials: "same-origin" })
+        .then(function (res) { setOnline(!!(res && res.ok)); })
+        .catch(function () { setOnline(false); });
     }
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
