@@ -102,6 +102,18 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_leave_employee ON leave_requests(employee_id, from_date);
 
+CREATE TABLE IF NOT EXISTS leave_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    leave_id    INTEGER NOT NULL REFERENCES leave_requests(id) ON DELETE CASCADE,
+    event_type  TEXT NOT NULL,
+    old_value   TEXT,
+    new_value   TEXT,
+    actor_name  TEXT,
+    note        TEXT,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_leave_events_leave ON leave_events(leave_id, id);
+
 CREATE TABLE IF NOT EXISTS salary_revisions (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id       INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,

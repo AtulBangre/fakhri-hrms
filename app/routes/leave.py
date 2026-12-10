@@ -370,6 +370,7 @@ def convert_type(
     request: Request,
     leave_id: int,
     leave_type: str = Form(...),
+    note: str = Form(""),
     allow_negative: str = Form(""),
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
@@ -387,6 +388,7 @@ def convert_type(
             leave_id,
             leave_type,
             actor=user.username,
+            note=note,
             allow_negative=(allow_negative == "1"),
         )
     except employees_service.ValidationError as exc:

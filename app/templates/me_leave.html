@@ -143,6 +143,22 @@
                 {% if item.decision_note %}
                   <div class="sub t-cap mt-xs maxw-xs"><strong>HR:</strong> {{ item.decision_note }}</div>
                 {% endif %}
+                {% if item.type_changes %}
+                  {% set last_tc = item.type_changes[-1] %}
+                  <div class="mt-xs">
+                    <span class="chip chip-info t-cap">Changed: {{ last_tc.old_label }} &rarr; {{ last_tc.new_label }}</span>
+                  </div>
+                {% endif %}
+                {% if item.events %}
+                  <details class="mt-xs small muted">
+                    <summary class="c-ink-soft">Activity log ({{ item.events | length }})</summary>
+                    <div class="mt-xs">
+                      {% for ev in item.events %}
+                        <div>• <strong>{{ ev.summary }}</strong>{% if ev.actor_name %} · {{ ev.actor_name }}{% endif %}{% if ev.time_label %} ({{ ev.time_label }}){% endif %}{% if ev.note %} — <em>{{ ev.note }}</em>{% endif %}</div>
+                      {% endfor %}
+                    </div>
+                  </details>
+                {% endif %}
                 {% if item.attachment_files %}
                   <div class="mt-xs d-flex gap-xs wrap">
                     {% for att in item.attachment_files %}

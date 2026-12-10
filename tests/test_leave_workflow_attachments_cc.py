@@ -308,7 +308,7 @@ def test_convert_past_unpaid_half_day_to_paid_syncs_attendance(hr_client, staff,
     assert m
     resp = hr_client.post(
         f"/leave/{leave_id}/convert",
-        data={"_csrf": m.group(1), "leave_type": "paid", "period": "2026-11"},
+        data={"_csrf": m.group(1), "leave_type": "paid", "note": "Adjusted from LOP", "period": "2026-11"},
         follow_redirects=False,
     )
     assert resp.status_code == 303
@@ -323,3 +323,13 @@ def test_convert_past_unpaid_half_day_to_paid_syncs_attendance(hr_client, staff,
     )
     assert att["status"] == "half_day"
     assert att["leave_type"] == "paid"
+
+    events = storage.query("SELECT event_type, old_value, new_value, note FROM leave_events WHERE leave_id = ? ORDER BY id", (leave_id,))
+    assert [e["event_type"] for e in events] == ["applied", "approved", "type_changed"]
+    assert events[-1]["old_value"] == "unpaid"
+    assert events[-1]["new_value"] == "paid"
+    assert events[-1]["note"] == "Adjusted from LOP"
+
+    hr_after = hr_client.get("/leave?tab=records&period=2026-11")
+    assert "Type changed: Unpaid leave (LOP) → Paid leave" in hr_after.text
+    assert "Adjusted from LOP" in hr_after.text

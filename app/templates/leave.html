@@ -246,6 +246,22 @@
             <td data-label="Reason">
               <div class="pre-wrap maxw-xs">{{ item.reason or '—' }}</div>
               {% if item.decision_note %}<div class="small muted mt-xs">HR note: {{ item.decision_note }}</div>{% endif %}
+              {% if item.type_changes %}
+                {% set last_tc = item.type_changes[-1] %}
+                <div class="mt-xs">
+                  <span class="chip chip-info t-cap" title="{{ last_tc.time_label }}{% if last_tc.actor_name %} · {{ last_tc.actor_name }}{% endif %}">Changed: {{ last_tc.old_label }} &rarr; {{ last_tc.new_label }}</span>
+                </div>
+              {% endif %}
+              {% if item.events %}
+                <details class="mt-xs small muted">
+                  <summary class="c-ink-soft">Activity log ({{ item.events | length }})</summary>
+                  <div class="mt-xs">
+                    {% for ev in item.events %}
+                      <div>• <strong>{{ ev.summary }}</strong>{% if ev.actor_name %} · {{ ev.actor_name }}{% endif %}{% if ev.time_label %} ({{ ev.time_label }}){% endif %}{% if ev.note %} — <em>{{ ev.note }}</em>{% endif %}</div>
+                    {% endfor %}
+                  </div>
+                </details>
+              {% endif %}
               {% if item.attachment_files %}
                 <div class="mt-xs d-flex gap-xs wrap">
                   {% for att in item.attachment_files %}
@@ -304,6 +320,10 @@
             <option value="comp_off" {% if item.leave_type == 'comp_off' %}selected{% endif %}>Comp-Off</option>
             <option value="unpaid" {% if item.leave_type == 'unpaid' %}selected{% endif %}>Unpaid leave (LOP)</option>
           </select>
+        </div>
+        <div class="field mb-3">
+          <label for="conv-note-{{ item.id }}">Reason / note <span class="muted font-normal">(Optional)</span></label>
+          <input id="conv-note-{{ item.id }}" type="text" name="note" placeholder="e.g. Employee had Paid Leave balance, adjusted from LOP">
         </div>
         <label class="d-flex items-center gap-xs mb-3 small">
           <input type="checkbox" name="allow_negative" value="1">

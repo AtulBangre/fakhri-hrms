@@ -20,7 +20,7 @@ jobs:
           pip install -r requirements.txt pytest
       - name: Run SaaS & Core Regression Suites
         env:
-          HRMS_SECRET_KEY: "ci-ephemeral-secret-key"
+          HRMS_SECRET_KEY: "ci-ephemeral-secret-key-32-chars-minimum"
         run: |
           pytest -q tests/test_phase1_master_and_pool.py tests/test_platform_portal.py tests/test_saas_isolation.py tests/test_whatsapp_and_settings_lock.py tests/test_entitlements_and_rbac.py tests/test_saas_scale_and_dr.py tests/test_access_control.py tests/test_quick_search_and_db_concurrency.py tests/test_payslip_templates_and_verify.py tests/test_bugfixes_complete.py tests/test_saas_hardening.py tests/test_wave3_bugfixes.py
 

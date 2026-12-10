@@ -113,6 +113,73 @@ def stamp_attendance(
     return applied, skipped
 
 
+def _record_leave_event(
+    storage: Storage,
+    leave_id: int,
+    event_type: str,
+    *,
+    old_value: str | None = None,
+    new_value: str | None = None,
+    actor_name: str | None = None,
+    note: str | None = None,
+) -> None:
+    storage.execute(
+        """
+        INSERT INTO leave_events (leave_id, event_type, old_value, new_value, actor_name, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (leave_id, event_type, old_value, new_value, actor_name, (note or "").strip() or None, utcnow_iso()),
+    )
+
+
+def _format_event_ts(storage: Storage, raw_ts: str | None) -> str:
+    if not raw_ts:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+        tz = zoneinfo.ZoneInfo(storage.settings.timezone)
+        return dt.astimezone(tz).strftime("%d %b %Y, %I:%M %p")
+    except Exception:
+        return str(raw_ts)[:16]
+
+
+def _events_for_leaves(storage: Storage, leave_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    if not leave_ids:
+        return {}
+    placeholders = ",".join("?" for _ in leave_ids)
+    rows = storage.query(
+        f"SELECT * FROM leave_events WHERE leave_id IN ({placeholders}) ORDER BY id ASC",
+        tuple(leave_ids),
+    )
+    out: dict[int, list[dict[str, Any]]] = {}
+    for r in rows:
+        d = dict(r)
+        old_lbl = orgtime.LEAVE_LABELS.get(d["old_value"], d["old_value"]) if d.get("old_value") else ""
+        new_lbl = orgtime.LEAVE_LABELS.get(d["new_value"], d["new_value"]) if d.get("new_value") else ""
+        d["old_label"] = old_lbl
+        d["new_label"] = new_lbl
+        d["time_label"] = _format_event_ts(storage, d.get("created_at"))
+        ev = d["event_type"]
+        if ev == "applied":
+            d["summary"] = f"Applied ({new_lbl})"
+        elif ev == "manager_approved":
+            d["summary"] = "Recommended by Manager"
+        elif ev == "manager_rejected":
+            d["summary"] = "Rejected by Manager"
+        elif ev == "approved":
+            d["summary"] = f"Approved ({new_lbl})" if new_lbl else "Approved by HR"
+        elif ev == "rejected":
+            d["summary"] = "Rejected by HR"
+        elif ev == "cancelled":
+            d["summary"] = "Cancelled"
+        elif ev == "type_changed":
+            d["summary"] = f"Type changed: {old_lbl} → {new_lbl}"
+        else:
+            d["summary"] = ev.replace("_", " ").title()
+        out.setdefault(int(d["leave_id"]), []).append(d)
+    return out
+
+
 def unstamp_attendance(storage: Storage, leave: dict[str, Any]) -> int:
     """Undo what a leave record wrote (used on cancel).
 
@@ -245,6 +312,14 @@ def apply_leave(
         detail=f"{leave_type} {start.isoformat()}..{end.isoformat()} days={days:g} [{status}]"
                + (" — balance override" if allow_negative and leave_type in orgtime.PAID_LEAVE_TYPES else ""),
     )
+    _record_leave_event(
+        storage, leave_id, "applied",
+        new_value=leave_type,
+        actor_name=actor or employee["name"],
+        note=reason,
+    )
+    if status == "approved":
+        _record_leave_event(storage, leave_id, "approved", new_value=leave_type, actor_name=actor or "HR")
     leave["employee_name"] = employee["name"]
     leave["employee_code"] = employee["code"]
     return {"leave": leave, "applied": applied, "skipped": skipped}
@@ -432,6 +507,7 @@ def approve_leave(
         actor=actor, action="approve_leave", entity="employee", entity_id=leave["employee_id"],
         detail=f"leave #{leave_id} days={leave['days']:g}",
     )
+    _record_leave_event(storage, leave_id, "approved", new_value=leave["leave_type"], actor_name=actor or "HR")
     updated = storage.query_one("SELECT * FROM leave_requests WHERE id = ?", (leave_id,))
     assert updated is not None
     return {"leave": updated, "applied": applied, "skipped": skipped}
@@ -464,6 +540,7 @@ def reject_leave(
         actor=actor, action="reject_leave", entity="employee", entity_id=leave["employee_id"],
         detail=f"leave #{leave_id}" + (f" — {reason}" if reason else ""),
     )
+    _record_leave_event(storage, leave_id, "rejected", actor_name=actor or "HR", note=reason)
     updated = storage.query_one("SELECT * FROM leave_requests WHERE id = ?", (leave_id,))
     assert updated is not None
     return updated
@@ -504,6 +581,7 @@ def cancel_leave(storage: Storage, leave_id: int, *, actor: str | None = None, a
         actor=actor, action="cancel_leave", entity="employee", entity_id=leave["employee_id"],
         detail=f"leave #{leave_id}",
     )
+    _record_leave_event(storage, leave_id, "cancelled", old_value=leave["leave_type"], actor_name=actor or "User")
     updated = storage.query_one("SELECT * FROM leave_requests WHERE id = ?", (leave_id,))
     assert updated is not None
     return updated
@@ -516,6 +594,7 @@ def convert_leave_type(
     new_type: str,
     *,
     actor: str | None = None,
+    note: str | None = None,
     allow_negative: bool = False,
 ) -> dict[str, Any]:
     """Convert an existing leave request's type (e.g. unpaid LOP -> paid) and sync attendance."""
@@ -556,7 +635,19 @@ def convert_leave_type(
             """,
             (clean_type, utcnow_iso(), leave["employee_id"], leave_id, leave["from_date"], leave["to_date"], old_type),
         )
+        from . import recognition
 
+        recognition.clear_cache(storage, settings)
+
+    _record_leave_event(
+        storage,
+        leave_id,
+        "type_changed",
+        old_value=old_type,
+        new_value=clean_type,
+        actor_name=actor or "HR",
+        note=note,
+    )
     storage.audit(
         actor=actor,
         action="convert_leave_type",
@@ -615,6 +706,11 @@ def manager_decide_leave(
         entity="leave",
         entity_id=leave_id,
         detail=f"decision={decision} note={note or ''}",
+    )
+    _record_leave_event(
+        storage, leave_id, f"manager_{decision}",
+        actor_name=actor or f"manager:{manager_employee_id}",
+        note=note,
     )
     res = storage.query_one("SELECT * FROM leave_requests WHERE id = ?", (leave_id,))
     assert res is not None
@@ -748,6 +844,11 @@ def list_leave(
                 row["attachment_files"] = json.loads(raw_att) if isinstance(raw_att, str) else (raw_att or [])
             except Exception:
                 row["attachment_files"] = []
+    events_map = _events_for_leaves(storage, [int(r["id"]) for r in rows])
+    for row in rows:
+        evs = events_map.get(int(row["id"]), [])
+        row["events"] = evs
+        row["type_changes"] = [e for e in evs if e.get("event_type") == "type_changed"]
     return rows
 
 
