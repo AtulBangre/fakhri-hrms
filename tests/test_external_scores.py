@@ -129,6 +129,25 @@ def test_external_scores_primary_tenant_only(tmp_path):
         f_ext = client.get("/external-scores", headers={"Host": "fakhri.hrms.fakhriitservices.com"})
         assert f_ext.status_code == 200 and "/external-scores" in f_ext.text
 
+        # Exercise POST /config, /weights, and /sync on primary tenant
+        import re
+        csrf_m = re.search(r'name="_csrf" value="([^"]+)"', f_ext.text)
+        assert csrf_m
+        csrf_tok = csrf_m.group(1)
+        assert client.post(
+            "/external-scores/config", headers={"Host": "fakhri.hrms.fakhriitservices.com"},
+            data={"_csrf": csrf_tok, "apply_live": "0"}, follow_redirects=False,
+        ).status_code == 303
+        assert client.post(
+            "/external-scores/weights", headers={"Host": "fakhri.hrms.fakhriitservices.com"},
+            data={"_csrf": csrf_tok, "two_hrms": "50", "two_fakhri": "50", "three_hrms": "30", "three_fakhri": "50", "three_flexsell": "20", "fx_only_hrms": "80", "fx_only_flexsell": "20"},
+            follow_redirects=False,
+        ).status_code == 303
+        assert client.post(
+            "/external-scores/sync", headers={"Host": "fakhri.hrms.fakhriitservices.com"},
+            data={"_csrf": csrf_tok, "period": "2026-12"}, follow_redirects=False,
+        ).status_code == 303
+
         # Non-primary tenant ('acme') gets 404 and no nav link!
         a_login = client.post(
             "/login", headers={"Host": "acme.hrms.fakhriitservices.com"},

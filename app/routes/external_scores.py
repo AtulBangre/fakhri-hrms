@@ -143,7 +143,7 @@ def save_config(
         ext_svc.save_uri(storage, settings, ext_svc.SOURCE_FLEXSELL, flexsell_mongo_uri.strip())
 
     storage.set_setting("ext_apply_live", "1" if apply_live.strip() == "1" else "0")
-    recognition.clear_recognition_cache(storage)
+    recognition.clear_cache(storage, settings)
     storage.audit(actor=user.username, action="EXTERNAL_SCORES_CONFIG", entity="settings")
     return redirect("/external-scores", ok="External score settings saved.")
 
@@ -180,7 +180,7 @@ def save_weights_route(
         )
     except ValueError as exc:
         return redirect("/external-scores", err=str(exc))
-    recognition.clear_recognition_cache(storage)
+    recognition.clear_cache(storage, settings)
     storage.audit(actor=user.username, action="EXTERNAL_SCORES_WEIGHTS", entity="settings")
     return redirect("/external-scores", ok="Dynamic weightages updated and scorecard cache refreshed.")
 
@@ -223,7 +223,7 @@ def sync_now(
     verify_form_csrf(user, csrf)
     sel_period = orgtime.parse_period(period) or orgtime.period_of(orgtime.today(settings))
     res = ext_svc.sync_external_scores(storage, settings, sel_period)
-    recognition.clear_recognition_cache(storage)
+    recognition.clear_cache(storage, settings)
     storage.audit(actor=user.username, action="EXTERNAL_SCORES_SYNC", entity="external_scores", detail=json.dumps(res["sources"]))
     parts = []
     for k, v in res["sources"].items():
