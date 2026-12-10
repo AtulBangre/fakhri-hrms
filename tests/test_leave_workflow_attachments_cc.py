@@ -301,7 +301,7 @@ def test_convert_past_unpaid_half_day_to_paid_syncs_attendance(hr_client, staff,
 
     page = hr_client.get("/leave?tab=records&period=2026-11")
     assert page.status_code == 200
-    assert f"convert-leave-{leave_id}" in page.text
+    assert f'id="convert-leave-{leave_id}"' in page.text
 
     import re
     m = re.search(r'name="_csrf" value="([^"]+)"', page.text)
