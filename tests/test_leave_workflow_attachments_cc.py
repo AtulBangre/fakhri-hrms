@@ -277,3 +277,49 @@ def test_manager_leave_approval_and_rejection_notes(storage, settings, staff):
     assert rejected_leave["status"] == "rejected"
     assert rejected_leave["manager_note"] == rej_note
     assert rejected_leave["manager_status"] == "rejected"
+
+
+def test_convert_past_unpaid_half_day_to_paid_syncs_attendance(hr_client, staff, storage, settings):
+    emp = staff[0]
+    res = leave_service.apply_leave(
+        storage,
+        settings,
+        employee_id=emp["id"],
+        leave_type="unpaid",
+        from_date="2026-11-10",
+        to_date="2026-11-10",
+        half_day=True,
+        reason="Hospital test",
+        status="approved",
+    )
+    leave_id = res["leave"]["id"]
+    # Simulate legacy attendance row with leave_id=NULL and half_day unpaid
+    storage.execute(
+        "UPDATE attendance SET leave_id = NULL WHERE employee_id = ? AND work_date = '2026-11-10'",
+        (emp["id"],),
+    )
+
+    page = hr_client.get("/leave?tab=records&period=2026-11")
+    assert page.status_code == 200
+    assert f"convert-leave-{leave_id}" in page.text
+
+    import re
+    m = re.search(r'name="_csrf" value="([^"]+)"', page.text)
+    assert m
+    resp = hr_client.post(
+        f"/leave/{leave_id}/convert",
+        data={"_csrf": m.group(1), "leave_type": "paid", "period": "2026-11"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+
+    updated_leave = storage.query_one("SELECT leave_type, status FROM leave_requests WHERE id = ?", (leave_id,))
+    assert updated_leave["leave_type"] == "paid"
+    assert updated_leave["status"] == "approved"
+
+    att = storage.query_one(
+        "SELECT status, leave_type FROM attendance WHERE employee_id = ? AND work_date = '2026-11-10'",
+        (emp["id"],),
+    )
+    assert att["status"] == "half_day"
+    assert att["leave_type"] == "paid"

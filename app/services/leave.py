@@ -509,6 +509,66 @@ def cancel_leave(storage: Storage, leave_id: int, *, actor: str | None = None, a
     return updated
 
 
+def convert_leave_type(
+    storage: Storage,
+    settings: Settings,
+    leave_id: int,
+    new_type: str,
+    *,
+    actor: str | None = None,
+    allow_negative: bool = False,
+) -> dict[str, Any]:
+    """Convert an existing leave request's type (e.g. unpaid LOP -> paid) and sync attendance."""
+    leave = storage.query_one("SELECT * FROM leave_requests WHERE id = ?", (leave_id,))
+    if leave is None:
+        raise employees_service.ValidationError(f"Leave #{leave_id} not found.")
+    clean_type = (new_type or "").strip().lower()
+    if clean_type not in orgtime.ALL_LEAVE_TYPES:
+        raise employees_service.ValidationError(
+            "Choose a valid leave type: paid, sick, casual, comp_off or unpaid.", field="leave_type"
+        )
+    if leave["status"] not in ("approved", "pending", "pending_manager"):
+        raise employees_service.ValidationError(
+            f"Cannot change type of {leave['status']} leave #{leave_id}."
+        )
+    old_type = leave["leave_type"]
+    if clean_type == old_type:
+        return dict(leave)
+
+    if leave["status"] == "approved":
+        locks.assert_period_open(storage, leave["from_date"], leave["to_date"])
+
+    if clean_type in orgtime.PAID_LEAVE_TYPES and not allow_negative:
+        cycle_on = orgtime.parse_date(leave["to_date"])
+        _check_balance(storage, settings, int(leave["employee_id"]), float(leave["days"]), leave_type=clean_type, cycle_on=cycle_on)
+
+    storage.execute("UPDATE leave_requests SET leave_type = ? WHERE id = ?", (clean_type, leave_id))
+    if leave["status"] == "approved":
+        storage.execute(
+            """
+            UPDATE attendance
+            SET leave_type = ?, updated_at = ?
+            WHERE employee_id = ?
+              AND (
+                leave_id = ?
+                OR (work_date >= ? AND work_date <= ? AND status IN ('leave', 'half_day') AND leave_type = ?)
+              )
+            """,
+            (clean_type, utcnow_iso(), leave["employee_id"], leave_id, leave["from_date"], leave["to_date"], old_type),
+        )
+
+    storage.audit(
+        actor=actor,
+        action="convert_leave_type",
+        entity="employee",
+        entity_id=leave["employee_id"],
+        detail=f"leave #{leave_id}: {old_type} -> {clean_type}" + (" (override)" if allow_negative else ""),
+    )
+    updated = storage.query_one("SELECT * FROM leave_requests WHERE id = ?", (leave_id,))
+    assert updated is not None
+    return dict(updated)
+
+
 # ----------------------------------------------------------- manager approval
 def manager_decide_leave(
     storage: Storage,

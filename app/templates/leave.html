@@ -258,17 +258,18 @@
             </td>
             <td class="actions-cell">
               {% if item.status == 'approved' %}
-                {% if item.to_date >= today.isoformat() %}
-                  <form method="post" action="/leave/{{ item.id }}/cancel"
-                        data-confirm="Cancel this leave and restore the attendance days?">
-                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <input type="hidden" name="period" value="{{ period }}">
-                    {{ return_field(request) }}
-                    <button class="btn btn-sm btn-danger" type="submit">Cancel leave</button>
-                  </form>
-                {% else %}
-                  <span class="small muted" title="Past approved leave cannot be cancelled">Past leave</span>
-                {% endif %}
+                <div class="d-flex gap-xs wrap justify-end">
+                  <button class="btn btn-sm" type="button" data-open-dialog="convert-leave-{{ item.id }}" title="Convert leave type (e.g. Unpaid to Paid)">Change type</button>
+                  {% if item.to_date >= today.isoformat() %}
+                    <form method="post" action="/leave/{{ item.id }}/cancel"
+                          data-confirm="Cancel this leave and restore the attendance days?">
+                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                      <input type="hidden" name="period" value="{{ period }}">
+                      {{ return_field(request) }}
+                      <button class="btn btn-sm btn-danger" type="submit">Cancel leave</button>
+                    </form>
+                  {% endif %}
+                </div>
               {% endif %}
             </td>
           </tr>
@@ -279,6 +280,43 @@
       </table>
     </div>
   </div>
+
+  {% for item in items if item.status == 'approved' %}
+  <dialog id="convert-leave-{{ item.id }}" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
+    <div class="card m-0 b-0">
+      <div class="card-head bg-subtle py-md px-lg">
+        <h3 class="m-0 t-body c-primary">Change leave type</h3>
+      </div>
+      <form class="p-lg" method="post" action="/leave/{{ item.id }}/convert">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="period" value="{{ period }}">
+        {{ return_field(request) }}
+        <div class="bg-subtle r-sm py-sm px-md mb-md t-cap">
+          <div><strong>{{ item.employee_name }}</strong> · {{ item.days | number }} day{{ 's' if item.days != 1 else '' }}</div>
+          <div class="muted mt-1">{{ item.from_date }}{% if item.to_date != item.from_date %} → {{ item.to_date }}{% endif %} · Currently: <strong>{{ item.type_label }}</strong></div>
+        </div>
+        <div class="field mb-3">
+          <label for="conv-type-{{ item.id }}">New leave type</label>
+          <select id="conv-type-{{ item.id }}" name="leave_type">
+            <option value="paid" {% if item.leave_type == 'paid' %}selected{% endif %}>Paid leave</option>
+            <option value="sick" {% if item.leave_type == 'sick' %}selected{% endif %}>Sick leave</option>
+            <option value="casual" {% if item.leave_type == 'casual' %}selected{% endif %}>Casual leave</option>
+            <option value="comp_off" {% if item.leave_type == 'comp_off' %}selected{% endif %}>Comp-Off</option>
+            <option value="unpaid" {% if item.leave_type == 'unpaid' %}selected{% endif %}>Unpaid leave (LOP)</option>
+          </select>
+        </div>
+        <label class="d-flex items-center gap-xs mb-3 small">
+          <input type="checkbox" name="allow_negative" value="1">
+          <span>Override balance check if insufficient</span>
+        </label>
+        <div class="d-flex gap-sm justify-end">
+          <button class="btn btn-sm" type="button" data-close-dialog="convert-leave-{{ item.id }}">Cancel</button>
+          <button class="btn btn-sm btn-primary" type="submit">Update leave type</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+  {% endfor %}
 
   <!-- Monthly Breakdown by Employee -->
   <div class="card mb-3">

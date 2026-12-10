@@ -365,6 +365,40 @@ def cancel(
     )
 
 
+@router.post("/{leave_id}/convert")
+def convert_type(
+    request: Request,
+    leave_id: int,
+    leave_type: str = Form(...),
+    allow_negative: str = Form(""),
+    user: SessionUser = Depends(require_hr),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+    csrf: str = Form("", alias="_csrf"),
+    return_to: str = Form(""),
+    period: str = Form(""),
+):
+    verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/leave?tab=records")
+    try:
+        leave = leave_service.convert_leave_type(
+            storage,
+            settings,
+            leave_id,
+            leave_type,
+            actor=user.username,
+            allow_negative=(allow_negative == "1"),
+        )
+    except employees_service.ValidationError as exc:
+        return redirect(back, err=str(exc), period=period or None)
+    label = orgtime.LEAVE_LABELS.get(leave["leave_type"], leave["leave_type"])
+    return redirect(
+        back,
+        ok=f"Leave #{leave_id} ({leave['from_date']} → {leave['to_date']}) changed to {label}. Recalculate payroll if already generated.",
+        period=period or None,
+    )
+
+
 @router.post("/{leave_id}/approve")
 def approve(
     request: Request,
