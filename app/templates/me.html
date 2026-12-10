@@ -195,6 +195,9 @@
           {% elif recognition.points_to_top3 > 0 %}
             <span class="standing-highlight gap-lead">+{{ recognition.points_to_top3 }} pts to Top 3</span>
           {% endif %}
+          {% if my.breakdown.external_mode and my.breakdown.external_mode != 'hrms_only' %}
+            <span class="chip chip-info">{{ my.breakdown.external_mode_label }}</span>
+          {% endif %}
         </div>
       </div>
       <div class="me-score-action">
@@ -295,10 +298,34 @@
               <span class="sc-score {{ 'is-neg' if my.breakdown.penalties > 0 }}">{% if my.breakdown.penalties > 0 %}-{{ my.breakdown.penalties }}{% else %}0{% endif %}</span>
             </div>
           </div>
+          {% if my.breakdown.external_mode and my.breakdown.external_mode != 'hrms_only' %}
+            {% set ew = my.breakdown.external_weights or {} %}
+            {% set ext_items = [("HRMS Score", my.breakdown.hrms_score, "Weight: " ~ (ew.get('hrms', 0)) ~ "% (Attendance & Discipline)")] %}
+            {% if my.breakdown.fakhri_score is not none %}
+              {% set _ = ext_items.append(("Fakhri2.0 Admin KPI", my.breakdown.fakhri_score, "Weight: " ~ (ew.get('fakhri', 0)) ~ "%")) %}
+            {% endif %}
+            {% if my.breakdown.flexsell_score is not none %}
+              {% set _ = ext_items.append(("FlexSell Productivity Index", my.breakdown.flexsell_score, "Weight: " ~ (ew.get('flexsell', 0)) ~ "%")) %}
+            {% endif %}
+            {% for etitle, eval, edetail in ext_items %}
+              {% set epct = (eval | round(0)) if eval is not none else 0 %}
+              {% set efull = eval >= 100 %}
+              <div class="sc-item">
+                <div class="sc-item-head">
+                  <div>
+                    <div class="sc-title">{{ etitle }}</div>
+                    <div class="sc-meta">{{ edetail }}</div>
+                  </div>
+                  <span class="sc-score {{ 'is-full' if efull }}">{{ eval }} <small>/ 100</small></span>
+                </div>
+                <div class="sc-bar"><div class="sc-bar-fill {{ 'is-full' if efull }}" style="width:{{ [100, [0, epct] | max] | min }}%"></div></div>
+              </div>
+            {% endfor %}
+          {% endif %}
           <div class="sc-total">
             <div>
               <div class="sc-total-label">Total composite performance index</div>
-              <div class="sc-total-badge">{{ my.chance_label or my.badge_title }}</div>
+              <div class="sc-total-badge">{{ my.chance_label or my.badge_title }}{% if my.breakdown.external_mode and my.breakdown.external_mode != 'hrms_only' %} · {{ my.breakdown.external_mode_label }}{% endif %}</div>
             </div>
             <div class="sc-total-score">{{ icon('star') }} {{ my.score }} <small class="w-700 c-warn">/ 100</small></div>
           </div>

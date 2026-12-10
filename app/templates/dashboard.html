@@ -360,8 +360,31 @@
       html += '<div class="sc-item"><div class="sc-item-head">' +
         '<div><div class="sc-title">Regularisation deductions</div><div class="sc-meta">' + esc(s.regularizations) + ' missed-punch correction(s)</div></div>' +
         '<span class="sc-score' + (pen > 0 ? " is-neg" : "") + '">' + (pen > 0 ? "−" + pen : "0") + '</span></div></div>';
+      if (b.external_mode && b.external_mode !== "hrms_only") {
+        var ew = b.external_weights || {};
+        var extRows = [
+          ["HRMS Score", b.hrms_score, "Weight: " + (ew.hrms || 0) + "% (Attendance & Discipline)"]
+        ];
+        if (b.fakhri_score !== null && b.fakhri_score !== undefined) {
+          extRows.push(["Fakhri2.0 Admin KPI", b.fakhri_score, "Weight: " + (ew.fakhri || 0) + "%"]);
+        }
+        if (b.flexsell_score !== null && b.flexsell_score !== undefined) {
+          extRows.push(["FlexSell Productivity Index", b.flexsell_score, "Weight: " + (ew.flexsell || 0) + "%"]);
+        }
+        html += extRows.map(function (er) {
+          var v = Number(er[1] || 0);
+          var p = Math.max(0, Math.min(100, Math.round(v)));
+          var fullCls = v >= 100 ? " is-full" : "";
+          return '<div class="sc-item"><div class="sc-item-head">' +
+            '<div><div class="sc-title">' + esc(er[0]) + '</div><div class="sc-meta">' + esc(er[2]) + '</div></div>' +
+            '<span class="sc-score' + fullCls + '">' + v + ' <small>/ 100</small></span></div>' +
+            '<div class="sc-bar"><div class="sc-bar-fill' + fullCls + '" style="width:' + p + '%"></div></div></div>';
+        }).join("");
+      }
+      var modeTag = (b.external_mode && b.external_mode !== "hrms_only" && b.external_mode_label)
+        ? " · " + b.external_mode_label : "";
       html += '<div class="sc-total"><div><div class="sc-total-label">Total score</div>' +
-        '<div class="sc-total-badge">' + esc(cand.chance_label || cand.badge_title || "") + '</div></div>' +
+        '<div class="sc-total-badge">' + esc((cand.chance_label || cand.badge_title || "") + modeTag) + '</div></div>' +
         '<div class="sc-total-score">' + esc(cand.score) + ' <small>/ 100</small></div></div></div>';
       document.getElementById("scModalContent").innerHTML = html;
       dialog.showModal();
