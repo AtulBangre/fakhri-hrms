@@ -422,6 +422,9 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
     intern_mode = (storage.get_setting("intern_payslip_mode", "off") or "off").strip().lower()
     show_my_payslips = ("payroll" in enabled_modules) and (not is_intern or intern_mode != "off")
     my_payslip_label = "Stipend" if (is_intern and intern_mode == "stipend_statement") else "Payslips"
+    is_primary_tenant = (not getattr(settings, "saas_mode", False)) or (
+        tenant is not None and (bool(tenant.get("is_primary")) or str(tenant.get("slug") or "") == "fakhri")
+    )
 
     context: dict[str, Any] = {
         "request": request,
@@ -430,6 +433,7 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
         "org_name": org_name,
         "settings": settings,
         "enabled_modules": enabled_modules,
+        "is_primary_tenant": is_primary_tenant,
         "show_my_payslips": show_my_payslips,
         "my_payslip_label": my_payslip_label,
         "user_permissions": user_rbac["permissions"],

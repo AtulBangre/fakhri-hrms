@@ -249,6 +249,30 @@ CREATE TABLE IF NOT EXISTS otp_codes (
 );
 CREATE INDEX IF NOT EXISTS idx_otp_user ON otp_codes(user_id, created_at);
 
+CREATE TABLE IF NOT EXISTS external_score_links (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id    INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    source         TEXT NOT NULL,          -- 'fakhri_kpi' | 'flexsell'
+    external_id    TEXT NOT NULL DEFAULT '',
+    external_email TEXT NOT NULL DEFAULT '',
+    external_name  TEXT NOT NULL DEFAULT '',
+    match_method   TEXT NOT NULL DEFAULT 'email', -- 'email' | 'phone' | 'name' | 'manual'
+    verified_at    TEXT NOT NULL,
+    UNIQUE(employee_id, source)
+);
+
+CREATE TABLE IF NOT EXISTS external_scores (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    period       TEXT NOT NULL,            -- 'YYYY-MM'
+    source       TEXT NOT NULL,            -- 'fakhri_kpi' | 'flexsell'
+    score        REAL NOT NULL,            -- normalized 0..100
+    metrics_json TEXT NOT NULL DEFAULT '{}',
+    synced_at    TEXT NOT NULL,
+    UNIQUE(employee_id, period, source)
+);
+CREATE INDEX IF NOT EXISTS idx_ext_scores_period ON external_scores(period, source);
+
 CREATE TABLE IF NOT EXISTS profile_change_requests (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,

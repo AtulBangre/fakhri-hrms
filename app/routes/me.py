@@ -552,18 +552,42 @@ def cancel_my_request(
 @router.get("/team", dependencies=[Depends(require_module("attendance"))])
 def team_page(
     request: Request,
+    status: str = "all",
     user: SessionUser = Depends(require_employee),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
 ):
     employee = _me(storage, user)
     team = storage.query(
-        "SELECT id, code, name, designation, department, email, phone FROM employees WHERE manager_id = ? AND status = 'active' ORDER BY name",
+        "SELECT id, code, name, designation, department, email, phone, joined_on, employment_type, status "
+        "FROM employees WHERE manager_id = ? AND status = 'active' ORDER BY name",
         (employee["id"],),
     )
     if not team:
         return redirect("/me", err="You have no direct reportees assigned to you.")
 
-    pending_leaves = leave_service.list_manager_team_leave(storage, employee["id"], status="pending_manager")
+    balances = leave_service.balances_for_employees(storage, settings, team)
+    balance_by_emp = {int(b["employee"]["id"]): b for b in balances}
+    team_rows = [{"emp": m, "bal": balance_by_emp.get(int(m["id"]), {})} for m in team]
+
+    all_leaves = leave_service.list_manager_team_leave(storage, employee["id"], status="all")
+    pending_leaves = [item for item in all_leaves if item.get("status") == "pending_manager"]
+
+    status_counts = {
+        "all": len(all_leaves),
+        "pending_manager": len(pending_leaves),
+        "pending": sum(1 for item in all_leaves if item.get("status") == "pending"),
+        "approved": sum(1 for item in all_leaves if item.get("status") == "approved"),
+        "rejected": sum(1 for item in all_leaves if item.get("status") == "rejected"),
+        "cancelled": sum(1 for item in all_leaves if item.get("status") == "cancelled"),
+    }
+    selected_status = status if status in status_counts else "all"
+    filtered_leaves = (
+        all_leaves
+        if selected_status == "all"
+        else [item for item in all_leaves if item.get("status") == selected_status]
+    )
+
     return render(
         request,
         "me_team.html",
@@ -571,7 +595,11 @@ def team_page(
         user=user,
         employee=employee,
         team=team,
+        team_rows=team_rows,
         pending_leaves=pending_leaves,
+        all_team_leaves=filtered_leaves,
+        status_counts=status_counts,
+        selected_status=selected_status,
         is_manager=True,
     )
 

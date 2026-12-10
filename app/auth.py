@@ -117,6 +117,16 @@ def _sign(payload_b64: str, secret: str) -> str:
     return _b64encode(hmac.new(secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).digest())
 
 
+def session_lifetime_seconds(settings: Settings, role: str | None) -> int:
+    """Return cookie/token lifetime in seconds for a role (HR=12h, Kiosk=7d, Employee=30d)."""
+    r = (role or "").strip().lower()
+    if r == ROLE_KIOSK:
+        return settings.kiosk_session_days * 86400
+    if r == ROLE_EMPLOYEE:
+        return settings.employee_session_days * 86400
+    return settings.hr_session_hours * 3600
+
+
 def create_session_token(user: dict[str, Any], settings: Settings, *, lifetime_seconds: int) -> tuple[str, SessionUser]:
     csrf = secrets.token_urlsafe(24)
     payload = {

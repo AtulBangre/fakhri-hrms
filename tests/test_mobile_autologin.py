@@ -196,3 +196,29 @@ def test_mobile_login_sends_otp_users_to_the_web_login(tmp_path: Path):
         assert body["status"] == "otp_required"
         assert "handoff_token" not in body and "handoff_url" not in body
         assert body["login_url"].startswith("http")
+
+
+def test_role_session_lifetimes(tmp_path: Path):
+    from app.auth import ROLE_EMPLOYEE, ROLE_HR, ROLE_KIOSK, session_lifetime_seconds
+
+    settings = Settings(data_dir=tmp_path, secret_key="session-ttl-test-secret", saas_mode=False)
+    assert settings.employee_session_days == 30
+    assert session_lifetime_seconds(settings, ROLE_EMPLOYEE) == 30 * 86400
+    assert session_lifetime_seconds(settings, ROLE_HR) == settings.hr_session_hours * 3600
+    assert session_lifetime_seconds(settings, ROLE_KIOSK) == settings.kiosk_session_days * 86400
+    assert session_lifetime_seconds(settings, "admin") == settings.hr_session_hours * 3600
+
+    with TestClient(create_app(settings)) as client:
+        st = client.app.state.storage
+        pw_h, pw_s = hash_password("EmpPass123!")
+        st.execute(
+            """
+            INSERT INTO users (username, email, password_hash, salt, role, display_name, active, created_at, permissions_json, dept_scope_json, login_otp_mode)
+            VALUES (?, ?, ?, ?, 'employee', 'Emp User', 1, ?, '[]', '[]', 'off')
+            """,
+            ("emp30", "emp30@co.in", pw_h, pw_s, utcnow_iso()),
+        )
+        res = client.post("/login", data={"username": "emp30", "password": "EmpPass123!"}, follow_redirects=False)
+        assert res.status_code == 303
+        set_cookie = res.headers.get("set-cookie", "")
+        assert "Max-Age=2592000" in set_cookie

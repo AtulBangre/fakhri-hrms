@@ -511,7 +511,7 @@ def login_submit(
             centralized=False,
         )
 
-    lifetime = settings.kiosk_session_days * 86400 if user["role"] == ROLE_KIOSK else settings.hr_session_hours * 3600
+    lifetime = auth.session_lifetime_seconds(settings, user.get("role"))
     user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = create_session_token(user, settings, lifetime_seconds=lifetime)
     storage.audit(
@@ -817,7 +817,7 @@ def _remember_sign_in(request: Request, settings: Settings, storage: Storage, us
 
 
 def _session_lifetime(settings: Settings, role: str) -> int:
-    return settings.kiosk_session_days * 86400 if role == ROLE_KIOSK else settings.hr_session_hours * 3600
+    return auth.session_lifetime_seconds(settings, role)
 
 
 def _mobile_handoff(request: Request, token: str):
@@ -1080,7 +1080,7 @@ async def face_login(
     # Successful login: clear failures & issue session cookie
     auth.clear_login_failures(storage, failure_key)
     auth.clear_login_failures(storage, user["username"])
-    lifetime = settings.hr_session_hours * 3600
+    lifetime = auth.session_lifetime_seconds(settings, user.get("role"))
     user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = create_session_token(user, settings, lifetime_seconds=lifetime)
 

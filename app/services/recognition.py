@@ -106,6 +106,12 @@ def get_monthly_recognition(
             return cached_data
 
     # Period dates
+    from . import external_scores as ext_svc
+
+    ext_live = ext_svc.is_apply_live(storage)
+    ext_weights = ext_svc.get_weights(storage) if ext_live else ext_svc.DEFAULT_WEIGHTS
+    ext_by_emp = ext_svc.cached_scores_for_period(storage, period) if ext_live else {}
+
     month_start, month_end = orgtime.month_bounds(period)
     end_date = min(today, month_end) if is_live else month_end
     start_iso = month_start.isoformat()
@@ -244,11 +250,21 @@ def get_monthly_recognition(
         # --- F. Penalties ---
         penalties = round(min(5.0, reg_count * 1.0), 1)
 
-        # Total Score
-        total_score = round(
+        # Total Score (base HRMS 0-100, dynamically blended with external scores when enabled)
+        hrms_score = round(
             max(0.0, min(100.0, s_attendance + s_punctuality + s_hours + s_discipline + s_kiosk - penalties)),
             1,
         )
+        emp_ext = ext_by_emp.get(emp["id"], {})
+        fakhri_sc = (emp_ext.get(ext_svc.SOURCE_FAKHRI) or {}).get("score")
+        flexsell_sc = (emp_ext.get(ext_svc.SOURCE_FLEXSELL) or {}).get("score")
+        combined = ext_svc.compute_combined_score(hrms_score, fakhri_sc, flexsell_sc, ext_weights) if ext_live else {
+            "final_score": hrms_score,
+            "mode": "hrms_only",
+            "mode_label": "HRMS 100%",
+            "weights": {"hrms": 100, "fakhri": 0, "flexsell": 0},
+        }
+        total_score = combined["final_score"]
 
         # Dynamic Reason highlights
         reasons = []
@@ -292,6 +308,12 @@ def get_monthly_recognition(
                 "discipline": s_discipline,
                 "kiosk": s_kiosk,
                 "penalties": penalties,
+                "hrms_score": hrms_score,
+                "fakhri_score": fakhri_sc,
+                "flexsell_score": flexsell_sc,
+                "external_mode": combined["mode"],
+                "external_mode_label": combined["mode_label"],
+                "external_weights": combined["weights"],
             },
             "stats": {
                 "present_days": present,

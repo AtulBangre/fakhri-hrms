@@ -5,7 +5,7 @@
 <div class="page-head">
   <div class="titles">
     <h1>My team &amp; approvals</h1>
-    <div class="sub">Review and recommend leave requests and attendance for your direct reportees.</div>
+    <div class="sub">Review leave requests, track approval status, and monitor available leave balances for your direct reportees.</div>
   </div>
   <div class="page-actions">
     <a class="btn" href="/me">My dashboard</a>
@@ -18,7 +18,7 @@
   <div class="card-head bc-warn-soft">
     <h2>Team requests awaiting your approval ({{ pending_leaves | length }})</h2>
     <span class="spacer"></span>
-    <span class="small">Actioned requests will be forwarded to HR for final sign-off</span>
+    <span class="small">Actioned requests are forwarded to HR for final sign-off</span>
   </div>
   <div class="card-body p-0">
     <div class="table-wrap">
@@ -66,7 +66,7 @@
             </td>
             <td class="actions-cell">
               <div class="d-flex gap-xs wrap justify-end">
-                <button class="btn btn-sm btn-primary" type="button" data-open-dialog="approve-dialog-{{ item.id }}" title="Approve & recommend to HR">Approve</button>
+                <button class="btn btn-sm btn-primary" type="button" data-open-dialog="approve-dialog-{{ item.id }}" title="Approve &amp; recommend to HR">Approve</button>
                 <button class="btn btn-sm btn-danger" type="button" data-open-dialog="reject-dialog-{{ item.id }}" title="Decline request">Reject</button>
               </div>
             </td>
@@ -79,16 +79,15 @@
 </div>
 
 {% for item in pending_leaves %}
-<!-- Approve Modal -->
 <dialog id="approve-dialog-{{ item.id }}" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
   <div class="card m-0 b-0">
     <div class="card-head bg-subtle py-md px-lg">
-      <h3 class="m-0 t-body c-primary">Approve & recommend leave</h3>
+      <h3 class="m-0 t-body c-primary">Approve &amp; recommend leave</h3>
     </div>
     <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/approve" data-inplace data-row-leaves data-row-of="team-leave-{{ item.id }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {{ return_field(request) }}
-      
+
       <div class="bg-subtle r-sm py-sm px-md mb-md t-cap">
         <div><strong>{{ item.employee_name }}</strong> · {{ item.type_label }} ({{ item.days | number }} day{{ 's' if item.days != 1 else '' }})</div>
         <div class="muted mt-1">{{ icon('calendar') }} {{ item.from_label }}{% if item.to_date != item.from_date %} &rarr; {{ item.to_label }}{% endif %}</div>
@@ -98,20 +97,19 @@
       </div>
 
       <div class="field mb-3">
-        <label class="w-600" for="appr-note-{{ item.id }}">Remarks / instructions for HR & employee <span class="muted font-normal">(Optional)</span></label>
+        <label class="w-600" for="appr-note-{{ item.id }}">Remarks / instructions for HR &amp; employee <span class="muted font-normal">(Optional)</span></label>
         <textarea class="w-full bordered r-sm p-sm t-cap" id="appr-note-{{ item.id }}" name="note" rows="3" placeholder="e.g. Approved, task handover given to team"></textarea>
         <div class="hint t-cap muted mt-xs">This note will be forwarded to HR and visible to the employee.</div>
       </div>
-      
+
       <div class="d-flex gap-sm justify-end">
         <button class="btn btn-sm" type="button" data-close-dialog="approve-dialog-{{ item.id }}">Cancel</button>
-        <button class="btn btn-sm btn-primary" type="submit">Confirm & recommend</button>
+        <button class="btn btn-sm btn-primary" type="submit">Confirm &amp; recommend</button>
       </div>
     </form>
   </div>
 </dialog>
 
-<!-- Reject Modal -->
 <dialog id="reject-dialog-{{ item.id }}" class="modal-dialog b-0 r-lg p-0 bg-paper modal-md">
   <div class="card m-0 b-0">
     <div class="card-head bg-subtle py-md px-lg">
@@ -120,7 +118,7 @@
     <form class="p-lg" method="post" action="/me/team/leave/{{ item.id }}/reject" data-inplace data-row-leaves data-row-of="team-leave-{{ item.id }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {{ return_field(request) }}
-      
+
       <div class="bg-subtle r-sm py-sm px-md mb-md t-cap">
         <div><strong>{{ item.employee_name }}</strong> · {{ item.type_label }} ({{ item.days | number }} day{{ 's' if item.days != 1 else '' }})</div>
         <div class="muted mt-1">{{ icon('calendar') }} {{ item.from_label }}{% if item.to_date != item.from_date %} &rarr; {{ item.to_label }}{% endif %}</div>
@@ -131,7 +129,7 @@
         <textarea class="w-full bordered r-sm p-sm t-cap" id="rej-note-{{ item.id }}" name="note" rows="3" required placeholder="e.g. Critical deployment scheduled during these dates, please reschedule."></textarea>
         <div class="hint t-cap muted mt-xs">{{ item.employee_name }} will receive this reason in their rejection notification.</div>
       </div>
-      
+
       <div class="d-flex gap-sm justify-end">
         <button class="btn btn-sm" type="button" data-close-dialog="reject-dialog-{{ item.id }}">Cancel</button>
         <button class="btn btn-sm btn-danger" type="submit">Reject request</button>
@@ -142,27 +140,153 @@
 {% endfor %}
 {% endif %}
 
-<div class="card">
+<div class="card mb-3">
   <div class="card-head">
-    <h2>Direct reportees ({{ team | length }})</h2>
+    <h2>Direct reportees &amp; available leaves ({{ team_rows | length }})</h2>
     <span class="spacer"></span>
-    <span class="small muted">Employees reporting to you</span>
+    <span class="small muted">Live leave balance for employees reporting to you</span>
   </div>
-  <div class="card-body">
-    <div class="grid grid-3 gap-lg">
-      {% for member in team %}
-        <div class="bordered r-sm p-lg bg-subtle">
-          <div class="w-700 t-body">{{ member.name }}</div>
-          <div class="small muted mb-2">{{ member.code }}{% if member.designation %} · {{ member.designation }}{% endif %}</div>
-          <div class="small lh-loose">
-            {% if member.department %}<div><strong>Dept:</strong> {{ member.department }}</div>{% endif %}
-            {% if member.email %}<div><strong>Email:</strong> {{ member.email }}</div>{% endif %}
-            {% if member.phone %}<div><strong>Phone:</strong> {{ member.phone }}</div>{% endif %}
-          </div>
-        </div>
-      {% endfor %}
+  <div class="card-body p-0">
+    <div class="table-wrap">
+      <table class="data stack">
+        <thead>
+          <tr>
+            <th>Employee</th>
+            <th>Contact</th>
+            <th class="num">Paid (PL)</th>
+            <th class="num">Sick (SL)</th>
+            <th class="num">Casual (CL)</th>
+            <th class="num">Comp-off</th>
+            <th class="num">Pending</th>
+            <th class="num">Total available</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for row in team_rows %}
+          {% set m = row.emp %}
+          {% set b = row.bal %}
+          <tr>
+            <td data-label="Employee">
+              <strong>{{ m.name }}</strong>
+              <span class="sub">{{ m.code }}{% if m.designation %} · {{ m.designation }}{% endif %}{% if m.department %} · {{ m.department }}{% endif %}</span>
+            </td>
+            <td data-label="Contact" class="small">
+              {% if m.email %}<div>{{ m.email }}</div>{% endif %}
+              {% if m.phone %}<div class="muted">{{ m.phone }}</div>{% endif %}
+              {% if not m.email and not m.phone %}—{% endif %}
+            </td>
+            <td data-label="Paid (PL)" class="num">{{ (b.get('pl_available', 0)) | number }}</td>
+            <td data-label="Sick (SL)" class="num">{{ (b.get('sl_available', 0)) | number }}</td>
+            <td data-label="Casual (CL)" class="num">{{ (b.get('cl_available', 0)) | number }}</td>
+            <td data-label="Comp-off" class="num">{{ (b.get('comp_off_available', 0)) | number }}</td>
+            <td data-label="Pending" class="num">
+              {% set p_days = b.get('pending_paid', 0) %}
+              {% if p_days > 0 %}
+                <span class="chip chip-warn">{{ p_days | number }}</span>
+              {% else %}
+                <span class="muted">0</span>
+              {% endif %}
+            </td>
+            <td data-label="Total available" class="num">
+              <span class="chip {{ 'chip-ok' if b.get('total_available', 0) > 0 else 'chip-muted' }}">{{ (b.get('total_available', 0)) | number }} days</span>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
     </div>
   </div>
 </div>
-{% endblock %}
 
+<div class="card">
+  <div class="card-head">
+    <h2>All team applied leaves ({{ status_counts.all }})</h2>
+    <span class="spacer"></span>
+    <div class="d-flex gap-xs wrap">
+      <a class="btn btn-sm {{ 'btn-primary' if selected_status == 'all' else '' }}" href="/me/team?status=all">All ({{ status_counts.all }})</a>
+      <a class="btn btn-sm {{ 'btn-primary' if selected_status == 'pending_manager' else '' }}" href="/me/team?status=pending_manager">Awaiting me ({{ status_counts.pending_manager }})</a>
+      <a class="btn btn-sm {{ 'btn-primary' if selected_status == 'pending' else '' }}" href="/me/team?status=pending">With HR ({{ status_counts.pending }})</a>
+      <a class="btn btn-sm {{ 'btn-primary' if selected_status == 'approved' else '' }}" href="/me/team?status=approved">Approved ({{ status_counts.approved }})</a>
+      <a class="btn btn-sm {{ 'btn-primary' if selected_status == 'rejected' else '' }}" href="/me/team?status=rejected">Rejected ({{ status_counts.rejected }})</a>
+      <a class="btn btn-sm {{ 'btn-primary' if selected_status == 'cancelled' else '' }}" href="/me/team?status=cancelled">Cancelled ({{ status_counts.cancelled }})</a>
+    </div>
+  </div>
+  <div class="card-body p-0">
+    {% if all_team_leaves %}
+    <div class="table-wrap">
+      <table class="data stack">
+        <thead>
+          <tr>
+            <th>Employee</th>
+            <th>Type</th>
+            <th>Applied on</th>
+            <th>Leave dates</th>
+            <th class="num">Days</th>
+            <th>Reason &amp; remarks</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for item in all_team_leaves %}
+          <tr>
+            <td data-label="Employee">
+              <strong>{{ item.employee_name }}</strong>
+              <span class="sub">{{ item.employee_code }}{% if item.department %} · {{ item.department }}{% endif %}</span>
+            </td>
+            <td data-label="Type">
+              <span class="chip {{ 'chip-info' if item.is_paid else 'chip-warn' }}">{{ item.type_label }}</span>
+            </td>
+            <td data-label="Applied on">
+              <div class="w-600 t-cap">{{ item.applied_date }}</div>
+              {% if item.applied_time %}<div class="small muted t-cap">{{ item.applied_time }}</div>{% endif %}
+            </td>
+            <td data-label="Leave dates">
+              <strong>{{ item.from_label }}</strong>{% if item.to_date != item.from_date %} &rarr; <strong>{{ item.to_label }}</strong>{% endif %}
+            </td>
+            <td data-label="Days" class="num">{{ item.days | number }}</td>
+            <td data-label="Reason &amp; remarks" class="small">
+              <div class="pre-wrap">{{ item.reason or '—' }}</div>
+              {% if item.manager_note %}
+                <div class="muted mt-xs"><strong>Your note:</strong> {{ item.manager_note }}</div>
+              {% endif %}
+              {% if item.review_note %}
+                <div class="muted mt-xs"><strong>HR note:</strong> {{ item.review_note }}</div>
+              {% endif %}
+              {% if item.attachment_files %}
+                <div class="mt-xs d-flex gap-xs wrap">
+                  {% for att in item.attachment_files %}
+                    <a href="/leave/attachment/{{ att.stored_name | urlencode }}" target="_blank" rel="noopener" class="chip chip-info t-cap d-iflex items-center gap-xs no-underline" title="Download {{ att.filename or att.original_name or 'attachment' }}">
+                      {{ icon('paperclip') }} {{ att.filename or att.original_name or 'attachment' }}
+                    </a>
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </td>
+            <td data-label="Status">
+              {% if item.status == 'pending_manager' %}
+                <span class="chip chip-warn">Awaiting you</span>
+              {% elif item.status == 'pending' %}
+                <span class="chip chip-info">Forwarded to HR</span>
+              {% elif item.status == 'approved' %}
+                <span class="chip chip-ok">Approved</span>
+              {% elif item.status == 'rejected' %}
+                <span class="chip chip-danger">Rejected</span>
+              {% elif item.status == 'cancelled' %}
+                <span class="chip chip-muted">Cancelled</span>
+              {% else %}
+                <span class="chip chip-muted">{{ item.status }}</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div class="empty p-lg">
+        <div class="muted">No team leave requests found for this filter.</div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -693,3 +693,47 @@ def test_repair_heals_a_database_already_hit_by_the_bad_migration(tmp_path):
         (employee_id,),
     )
     storage.close()
+
+
+def test_team_page_shows_available_leaves_and_all_applied_leaves(
+    ess_client: TestClient, ess_credentials, staff, storage, settings
+):
+    from app.services import leave as leave_service
+
+    manager_emp = ess_credentials["employee"]
+    reportee = staff[1]
+    storage.execute("UPDATE employees SET manager_id = ? WHERE id = ?", (manager_emp["id"], reportee["id"]))
+
+    leave_service.apply_leave(
+        storage,
+        settings,
+        employee_id=reportee["id"],
+        leave_type="casual",
+        from_date="2026-12-15",
+        to_date="2026-12-15",
+        reason="Personal work",
+        status="pending",
+    )
+    req_id = storage.query_one(
+        "SELECT id FROM leave_requests WHERE employee_id = ? ORDER BY id DESC LIMIT 1",
+        (reportee["id"],),
+    )["id"]
+    # Before manager action: appears in awaiting approval AND all applied leaves
+    page_before = ess_client.get("/me/team")
+    assert page_before.status_code == 200
+    assert reportee["name"] in page_before.text
+    assert "Direct reportees &amp; available leaves" in page_before.text
+    assert "All team applied leaves" in page_before.text
+    assert "Personal work" in page_before.text
+
+    # Manager recommends/forwards to HR -> disappears from awaiting, stays in All team applied leaves!
+    token = csrf_of(ess_client, "/me/team")
+    res = ess_client.post(
+        f"/me/team/leave/{req_id}/approve",
+        data={"_csrf": token, "note": "Handover completed"},
+        follow_redirects=True,
+    )
+    assert res.status_code == 200
+    assert "Personal work" in res.text
+    assert "Handover completed" in res.text
+    assert "Forwarded to HR" in res.text

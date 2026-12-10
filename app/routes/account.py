@@ -129,7 +129,7 @@ def my_password_submit(
     storage.audit(actor=user.username, action="password_changed", entity="user", entity_id=user.id)
     # keep *this* browser signed in with a fresh cookie for the new session version
     fresh = auth.get_user(storage, user.id)
-    lifetime = settings.hr_session_hours * 3600
+    lifetime = auth.session_lifetime_seconds(settings, fresh.get("role"))
     token, _ = auth.create_session_token(fresh, settings, lifetime_seconds=lifetime)
     response = redirect("/me/profile", ok="Password changed. Other devices have been signed out.")
     auth.set_session_cookie(response, token, settings, max_age=lifetime)

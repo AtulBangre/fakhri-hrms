@@ -291,7 +291,7 @@ async def login_verify(request: Request, storage=Depends(get_storage), settings=
     stored["sign_count"] = verified.new_sign_count
     _save(storage, user["id"], rows)
     auth.clear_login_failures(storage, failure_name)
-    lifetime = settings.hr_session_hours * 3600
+    lifetime = auth.session_lifetime_seconds(settings, user.get("role"))
     user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = auth.create_session_token(user, settings, lifetime_seconds=lifetime)
     storage.audit(actor=user["username"], action="login", entity="user", entity_id=user["id"],

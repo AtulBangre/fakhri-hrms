@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}External Scores · {{ org_name }} HRMS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>External Score Sync (Fakhri2.0 &amp; FlexSell)</h1>
+    <p class="muted">Lightweight, read-only MongoDB integration for {{ org_name }}. Scores fall back dynamically to 100% HRMS when unavailable.</p>
+  </div>
+  <div class="d-flex items-center gap-sm">
+    <span class="badge">{{ 'LIVE ON LEADERBOARD' if apply_live else 'PREVIEW MODE ONLY' }}</span>
+    {% if last_sync %}<span class="small muted">Last sync: {{ last_sync[:16].replace('T', ' ') }} UTC</span>{% endif %}
+  </div>
+</div>
+
+<div class="grid-2 mb-3">
+  <div class="card">
+    <div class="card-head">
+      <h2>1. MongoDB Connections &amp; Mode</h2>
+    </div>
+    <form method="post" action="/external-scores/config" class="stack gap-sm">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="fakhri_uri">Fakhri2.0 KPI MongoDB URI {{ '(Configured ✓)' if fakhri_uri_set else '(Not set)' }}</label>
+        <input id="fakhri_uri" name="fakhri_mongo_uri" type="password" placeholder="Leave blank to keep existing URI">
+      </div>
+      <div class="field">
+        <label for="flexsell_uri">FlexSell Manager MongoDB URI {{ '(Configured ✓)' if flexsell_uri_set else '(Not set)' }}</label>
+        <input id="flexsell_uri" name="flexsell_mongo_uri" type="password" placeholder="Leave blank to keep existing URI">
+      </div>
+      <div class="field">
+        <label for="apply_live">Scoreboard Mode</label>
+        <select id="apply_live" name="apply_live">
+          <option value="0" {% if not apply_live %}selected{% endif %}>Preview Only (HRMS stays 100% on dashboard)</option>
+          <option value="1" {% if apply_live %}selected{% endif %}>Apply to Live Final Score &amp; Leaderboard</option>
+        </select>
+      </div>
+      <div class="d-flex gap-sm">
+        <button type="submit" class="btn btn-primary btn-sm">Save Settings</button>
+      </div>
+    </form>
+    <div class="d-flex gap-sm mt-2">
+      <form method="post" action="/external-scores/test">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-sm">Test &amp; Verify Connections</button>
+      </form>
+      <form method="post" action="/external-scores/sync" class="d-flex gap-sm items-center">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="month" name="period" value="{{ period }}" style="max-width:150px;">
+        <button type="submit" class="btn btn-primary btn-sm">Sync Scores Now</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>2. Dynamic Weightages (Must Sum to 100%)</h2>
+    </div>
+    <form method="post" action="/external-scores/weights" class="stack gap-sm">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="small muted">When all 3 sources are available (Default: 30% + 50% + 20%)</div>
+      <div class="d-flex gap-sm">
+        <label class="field" style="flex:1;">HRMS %<input type="number" min="0" max="100" name="three_hrms" value="{{ weights.three_hrms }}"></label>
+        <label class="field" style="flex:1;">Fakhri %<input type="number" min="0" max="100" name="three_fakhri" value="{{ weights.three_fakhri }}"></label>
+        <label class="field" style="flex:1;">FlexSell %<input type="number" min="0" max="100" name="three_flexsell" value="{{ weights.three_flexsell }}"></label>
+      </div>
+      <div class="small muted">When HRMS + Fakhri only (Default: 50% + 50%)</div>
+      <div class="d-flex gap-sm">
+        <label class="field" style="flex:1;">HRMS %<input type="number" min="0" max="100" name="two_hrms" value="{{ weights.two_hrms }}"></label>
+        <label class="field" style="flex:1;">Fakhri %<input type="number" min="0" max="100" name="two_fakhri" value="{{ weights.two_fakhri }}"></label>
+      </div>
+      <div class="small muted">When HRMS + FlexSell only (Default: 80% + 20%)</div>
+      <div class="d-flex gap-sm">
+        <label class="field" style="flex:1;">HRMS %<input type="number" min="0" max="100" name="fx_only_hrms" value="{{ weights.fx_only_hrms }}"></label>
+        <label class="field" style="flex:1;">FlexSell %<input type="number" min="0" max="100" name="fx_only_flexsell" value="{{ weights.fx_only_flexsell }}"></label>
+      </div>
+      <div class="small muted">When neither external score is available: automatically <strong>100% HRMS</strong>.</div>
+      <div>
+        <button type="submit" class="btn btn-primary btn-sm">Save Weightages</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
+    <div>
+      <h2 style="margin:0;">Employee Match &amp; Score Breakdown ({{ period }})</h2>
+      <div class="small muted">
+        Active Staff: {{ stats.total }} · Fakhri2.0: {{ stats.matched_fakhri }} matched ({{ stats.scored_fakhri }} scored) · FlexSell: {{ stats.matched_flexsell }} matched ({{ stats.scored_flexsell }} scored)
+      </div>
+    </div>
+    <input id="extScoreSearch" type="search" placeholder="Search employee, email or mode…" style="max-width:260px;">
+  </div>
+
+  <div class="table-wrap">
+    <table class="table" id="extScoreTable">
+      <thead>
+        <tr>
+          <th>Employee</th>
+          <th>HRMS (0–100)</th>
+          <th>Fakhri2.0 KPI</th>
+          <th>FlexSell Index</th>
+          <th>Active Weights</th>
+          <th>Combined Score</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr data-search="{{ (r.emp.name ~ ' ' ~ r.emp.code ~ ' ' ~ (r.emp.email or '') ~ ' ' ~ r.preview.mode_label)|lower }}">
+          <td>
+            <div style="font-weight:500;">{{ r.emp.name }}</div>
+            <div class="small muted">{{ r.emp.code }} · {{ r.emp.email or 'no email' }}</div>
+          </td>
+          <td><span class="badge">{{ r.hrms_score }}</span></td>
+          <td>
+            {% if r.f_sc %}
+              <span class="badge">{{ r.f_sc.score }}</span>
+              <div class="small muted">{{ r.f_link.match_method }} · {{ r.f_link.external_email }}</div>
+            {% elif r.f_link %}
+              <span class="small muted">Matched ({{ r.f_link.match_method }}), no score for {{ period }}</span>
+            {% else %}
+              <span class="small muted">Unmatched</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if r.x_sc %}
+              <span class="badge">{{ r.x_sc.score }}</span>
+              <div class="small muted">{{ r.x_link.match_method }} · {{ r.x_sc.metrics.orders or 0 }} orders · {{ r.x_sc.metrics.active_hours or 0 }}h</div>
+            {% elif r.x_link %}
+              <span class="small muted">Matched ({{ r.x_link.match_method }}), no activity</span>
+            {% else %}
+              <span class="small muted">—</span>
+            {% endif %}
+          </td>
+          <td class="small">{{ r.preview.mode_label }}</td>
+          <td><span class="badge" style="font-weight:500;">{{ r.preview.final_score }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var q = document.getElementById('extScoreSearch');
+  if (!q) return;
+  q.addEventListener('input', function () {
+    var val = q.value.trim().toLowerCase();
+    document.querySelectorAll('#extScoreTable tbody tr').forEach(function (tr) {
+      var hay = tr.getAttribute('data-search') || '';
+      tr.style.display = !val || hay.indexOf(val) !== -1 ? '' : 'none';
+    });
+  });
+})();
+</script>
+{% endblock %}

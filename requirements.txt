@@ -12,3 +12,5 @@ pywebpush==2.5.0
 webauthn==3.0.1
 google-auth>=2.29.0
 cryptography>=44.0  # AES-GCM for stored secrets and backups
+pymongo>=4.6,<5  # Read-only external KPI/manager score sync (primary tenant)
+dnspython>=2.4
