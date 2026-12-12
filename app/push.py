@@ -129,6 +129,6 @@ def send(settings: Settings, subscription: dict[str, Any], payload: dict[str, An
         )
     except WebPushException as exc:
         status = getattr(exc.response, "status_code", None)
-        if status in (404, 410):
+        if status in (401, 403, 404, 410):
             raise PushGone() from exc
         raise RuntimeError(f"push service answered {status}") from exc
