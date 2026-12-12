@@ -116,6 +116,26 @@ def test_every_hr_page_renders(hr_client: TestClient, staff):
         assert "Fakhri" in response.text
 
 
+def test_employee_edit_prefills_retention_and_zero_values(hr_client: TestClient, staff, storage):
+    emp_id = staff[0]["id"]
+    storage.execute(
+        """
+        UPDATE employees
+        SET retention_enabled = 1, retention_percent = 15, retention_months = 6,
+            monthly_gross = 0, custom_pl_accrual = 0, custom_sl_quota = 0, custom_cl_quota = 0
+        WHERE id = ?
+        """,
+        (emp_id,),
+    )
+    html = hr_client.get(f"/employees/{emp_id}/edit").text
+    assert 'id="retentionToggle" name="retention_enabled" value="1" checked' in html
+    assert 'id="retention_percent" name="retention_percent" type="number" min="1" max="100" step="any" value="15.0"' in html
+    assert 'id="retention_months" name="retention_months" type="number" min="1" max="24" step="1" value="6"' in html
+    assert 'id="monthly_gross" name="monthly_gross" type="number" min="0" step="any" value="0.0"' in html
+    assert 'id="custom_pl_accrual" name="custom_pl_accrual" type="number" step="0.5" min="0"' in html
+    assert 'value="0.0"' in html
+
+
 def test_dashboard_shows_today_counts(hr_client: TestClient, staff):
     page = hr_client.get("/dashboard").text
     assert "Present today" in page

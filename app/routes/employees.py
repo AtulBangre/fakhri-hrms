@@ -645,23 +645,35 @@ def _render_edit(request, user, storage, employee, submitted: dict | None = None
         (r for r in history if (r.get("effective_from") or "") <= today_iso),
         history[0] if history else {},
     )
+    def _s(val: object) -> str:
+        return "" if val is None else str(val)
+
     salary_form = {
-        "monthly_gross": str(employee.get("monthly_gross") or ""),
-        "basic": str(latest_salary.get("basic") or ""),
-        "hra": str(latest_salary.get("hra") or ""),
-        "other_allowances": str(latest_salary.get("other_allowances") or ""),
-        "pf": str(latest_salary.get("pf") or ""),
-        "esi": str(latest_salary.get("esi") or ""),
-        "professional_tax": str(latest_salary.get("professional_tax") if latest_salary.get("professional_tax") is not None else "0"),
+        "monthly_gross": _s(employee.get("monthly_gross")),
+        "basic": _s(latest_salary.get("basic")),
+        "hra": _s(latest_salary.get("hra")),
+        "other_allowances": _s(latest_salary.get("other_allowances")),
+        "pf": _s(latest_salary.get("pf")),
+        "esi": _s(latest_salary.get("esi")),
+        "professional_tax": _s(latest_salary.get("professional_tax")) if latest_salary.get("professional_tax") is not None else "0",
         "statutory_mode": latest_salary.get("statutory_mode") or "fixed",
         "effective_from": _month_presets(today)["cur_month_iso"],
         "remote_work_enabled": employee.get("remote_work_enabled") or 0,
-        "custom_grace_minutes": str(employee.get("custom_grace_minutes") if employee.get("custom_grace_minutes") is not None else ""),
+        "custom_grace_minutes": _s(employee.get("custom_grace_minutes")),
         "custom_shift_start": str(employee.get("custom_shift_start") or ""),
         "custom_shift_end": str(employee.get("custom_shift_end") or ""),
+        "custom_pl_accrual": _s(employee.get("custom_pl_accrual")),
+        "custom_sl_quota": _s(employee.get("custom_sl_quota")),
+        "custom_cl_quota": _s(employee.get("custom_cl_quota")),
+        "retention_enabled": bool(employee.get("retention_enabled")),
+        "retention_percent": _s(employee.get("retention_percent")) or "20",
+        "retention_months": _s(employee.get("retention_months")) or "3",
+        "status": employee.get("status") or "active",
+        "self_punch_mode": employee.get("self_punch_mode") or "inherit",
     }
     if submitted:
         salary_form.update(submitted)
+        salary_form["retention_enabled"] = submitted.get("retention_enabled") in ("1", "on", "true", True)
     return render(
         request,
         "employee_form.html",

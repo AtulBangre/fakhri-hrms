@@ -92,8 +92,9 @@
               <div class="field">
                 <label for="status">Status</label>
                 <select id="status" name="status">
-                  <option value="active" {{ 'selected' if employee.status == 'active' }}>Active</option>
-                  <option value="inactive" {{ 'selected' if employee.status == 'inactive' }}>Inactive</option>
+                  {% set cur_status = f.get('status') or employee.status %}
+                  <option value="active" {{ 'selected' if cur_status == 'active' }}>Active</option>
+                  <option value="inactive" {{ 'selected' if cur_status == 'inactive' }}>Inactive</option>
                 </select>
                 {% if employee.status == 'inactive' %}
                   <label class="checkline mt-1"><input type="checkbox" name="enable_portal" value="1" checked> Also re-enable portal login when reactivating</label>
@@ -177,8 +178,9 @@
           <div class="field">
             <label for="self_punch_mode">Where can they mark attendance?</label>
             <select id="self_punch_mode" name="self_punch_mode">
+              {% set cur_punch = f.get('self_punch_mode') or employee.self_punch_mode or 'inherit' %}
               {% for value, label in self_punch_labels.items() %}
-                <option value="{{ value }}" {{ 'selected' if (employee.self_punch_mode or 'inherit') == value }}>{{ label }}{% if value == 'inherit' %} ({{ self_punch_labels[company_punch_mode] }}){% endif %}</option>
+                <option value="{{ value }}" {{ 'selected' if cur_punch == value }}>{{ label }}{% if value == 'inherit' %} ({{ self_punch_labels[company_punch_mode] }}){% endif %}</option>
               {% endfor %}
             </select>
             <div class="hint">Mobile punching uses Field attendance in their portal; the gate scanner always works.</div>
@@ -273,7 +275,7 @@
                 {% endif %}
               </label>
               <input id="custom_pl_accrual" name="custom_pl_accrual" type="number" step="0.5" min="0" placeholder="Default: {{ pl_annual_default if pl_policy_mode == 'fixed' else pl_accrual_default }}"
-                     value="{{ f.get('custom_pl_accrual') or (employee.custom_pl_accrual if employee else '') or '' }}">
+                     value="{{ f.get('custom_pl_accrual') if ('custom_pl_accrual' in f) else ('' if (not employee or employee.custom_pl_accrual is none) else employee.custom_pl_accrual) }}">
               <div class="hint">
                 {% if pl_policy_mode == 'fixed' %}
                   Annual quota credited upfront (e.g. {{ pl_annual_default }} days/yr). Leave blank for company default.
@@ -285,13 +287,13 @@
             <div class="field">
               <label for="custom_sl_quota">Sick leave (SL) / year</label>
               <input id="custom_sl_quota" name="custom_sl_quota" type="number" step="0.5" min="0" placeholder="Default: company setting"
-                     value="{{ f.get('custom_sl_quota') or (employee.custom_sl_quota if employee else '') or '' }}">
+                     value="{{ f.get('custom_sl_quota') if ('custom_sl_quota' in f) else ('' if (not employee or employee.custom_sl_quota is none) else employee.custom_sl_quota) }}">
               <div class="hint">Annual quota reset each financial year. Leave blank for default.</div>
             </div>
             <div class="field">
               <label for="custom_cl_quota">Casual leave (CL) / year</label>
               <input id="custom_cl_quota" name="custom_cl_quota" type="number" step="0.5" min="0" placeholder="Default: company setting"
-                     value="{{ f.get('custom_cl_quota') or (employee.custom_cl_quota if employee else '') or '' }}">
+                     value="{{ f.get('custom_cl_quota') if ('custom_cl_quota' in f) else ('' if (not employee or employee.custom_cl_quota is none) else employee.custom_cl_quota) }}">
               <div class="hint">Annual quota reset each financial year. Leave blank for default.</div>
             </div>
           </div>
