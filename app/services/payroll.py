@@ -666,6 +666,12 @@ def generate_run(
     }
     staff = [person for person in staff if person["id"] not in settled]
 
+    existing_run = get_run(storage, period)
+    if existing_run:
+        _require_draft(existing_run)
+    from . import deductions as deductions_service
+    deductions_service.sync_attendance_fines(storage, period, actor=actor)
+
     with storage.transaction():
         from . import payslip_templates as tpl_service
         default_tpl = tpl_service.get_default_template(storage)

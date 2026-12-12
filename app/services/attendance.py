@@ -1073,6 +1073,10 @@ def mark_manual(
         )
     storage.audit(actor=actor, action="mark_attendance", entity="employee", entity_id=employee_id,
                   detail=f"{day.isoformat()} → {status}")
+    from . import deductions as deductions_service
+    deductions_service.sync_single_attendance_fine(
+        storage, employee_id, day.isoformat(), fine, note=note, actor=actor
+    )
     row = get_row(storage, employee_id, day)
     assert row is not None
     return row
@@ -1104,6 +1108,10 @@ def waive_fine(
     )
     storage.audit(actor=actor, action="waive_fine", entity="attendance", entity_id=existing["id"],
                   detail=f"employee_id={employee_id} date={work_date} old_fine={old_fine} reason={user_note}")
+    from . import deductions as deductions_service
+    deductions_service.sync_single_attendance_fine(
+        storage, employee_id, day.isoformat(), 0.0, note=user_note, actor=actor
+    )
     updated = get_row(storage, employee_id, day)
     assert updated is not None
     return updated

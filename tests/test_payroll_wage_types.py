@@ -73,3 +73,30 @@ def test_daily_half_day_is_paid_as_half_not_full(storage, settings):
     attendance_service.mark_manual(storage, employee_id=emp_id, work_date="2026-10-06", status="half_day")
     # One full day plus one unpaid half day = 1.5 days, never 2.
     assert _slip(storage, settings, emp_id)["earned_gross"] == 1200.0
+
+
+def test_two_way_attendance_fine_sync_on_payroll_and_waive(storage, settings):
+    from app.services import deductions as ded_svc, payroll as pay_svc
+
+    emp_id = _worker(storage, "FIN30K", 30000, "monthly")
+    # 1. Stale ledger fine (like 19 Nov) that no longer exists in attendance
+    ded_svc.add_deduction(
+        storage, employee_id=emp_id, period="2026-10", category="late_fine",
+        amount=50.0, reason="Old stale fine", work_date="2026-10-05",
+    )
+    # 2. Direct attendance fines (2 x 50 = 100) added via attendance without manual sync
+    attendance_service.mark_manual(
+        storage, employee_id=emp_id, work_date="2026-10-06", status="present", late_fine=50.0,
+    )
+    attendance_service.mark_manual(
+        storage, employee_id=emp_id, work_date="2026-10-07", status="present", late_fine=50.0,
+    )
+    # 3. Waive one of them -> ledger must immediately drop from 100 to 50
+    attendance_service.waive_fine(storage, employee_id=emp_id, work_date="2026-10-07", reason="Waived")
+
+    # 4. Generate payroll -> auto-sync cleans stale 2026-10-05 and keeps only 2026-10-06 (50.0)
+    pay_svc.generate_run(storage, settings, "2026-10")
+    slip = next(s for s in pay_svc.list_slips(storage, "2026-10") if s["employee_id"] == emp_id)
+    assert slip["late_fine"] == 50.0
+    deds = ded_svc.employee_deductions_for_period(storage, emp_id, "2026-10")
+    assert len(deds) == 1 and deds[0]["work_date"] == "2026-10-06" and deds[0]["amount"] == 50.0

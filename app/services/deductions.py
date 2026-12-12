@@ -289,30 +289,75 @@ def employee_deductions_for_period(storage: Storage, employee_id: int, period: s
     return rows
 
 
+def sync_single_attendance_fine(
+    storage: Storage,
+    employee_id: int,
+    work_date: str,
+    late_fine: float,
+    *,
+    note: str | None = None,
+    actor: str | None = None,
+) -> None:
+    """Keep monthly_deductions ('late_fine') in sync for a single employee-day."""
+    period = str(work_date)[:7]
+    existing = storage.query_one(
+        """
+        SELECT id, status, amount FROM monthly_deductions
+        WHERE employee_id = ? AND work_date = ? AND category = 'late_fine'
+        """,
+        (employee_id, work_date),
+    )
+    now = utcnow_iso()
+    fine_val = round(max(0.0, float(late_fine or 0.0)), 2)
+    if fine_val > 0:
+        if not existing:
+            reason = f"Late arrival on {orgtime.human_date(work_date)}" + (f" ({note})" if note else "")
+            storage.execute(
+                """
+                INSERT INTO monthly_deductions (employee_id, period, work_date, category, amount, reason, status, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, 'late_fine', ?, ?, 'active', ?, ?, ?)
+                """,
+                (employee_id, period, work_date, fine_val, reason, actor or "system_sync", now, now),
+            )
+        elif existing["status"] == "active" and abs(float(existing["amount"]) - fine_val) > 0.01:
+            storage.execute(
+                "UPDATE monthly_deductions SET amount = ?, updated_at = ? WHERE id = ?",
+                (fine_val, now, existing["id"]),
+            )
+    elif existing and existing["status"] == "active":
+        storage.execute("DELETE FROM monthly_deductions WHERE id = ?", (existing["id"],))
+
+
 def sync_attendance_fines(storage: Storage, period: str, *, actor: str | None = None) -> int:
-    """Consolidate non-zero attendance late_fines into monthly_deductions if not already present."""
+    """Two-way sync between attendance.late_fine and monthly_deductions ('late_fine')."""
     start, end = orgtime.month_bounds(period)
     locks.assert_period_open(storage, start.isoformat())
     rows = storage.query(
         """
-        SELECT a.id, a.employee_id, a.work_date, a.late_fine, a.note, e.code, e.name
+        SELECT a.id, a.employee_id, a.work_date, a.late_fine, a.note
         FROM attendance a
-        JOIN employees e ON e.id = a.employee_id
-        WHERE a.work_date BETWEEN ? AND ? AND a.late_fine > 0
+        WHERE a.work_date BETWEEN ? AND ? AND COALESCE(a.late_fine, 0) > 0
         """,
         (start.isoformat(), end.isoformat()),
     )
-    synced_count = 0
+    att_by_key = {(int(r["employee_id"]), str(r["work_date"])): r for r in rows}
+
+    ledger_rows = storage.query(
+        """
+        SELECT id, employee_id, work_date, amount, status
+        FROM monthly_deductions
+        WHERE period = ? AND category = 'late_fine' AND work_date IS NOT NULL
+        """,
+        (period,),
+    )
+    ledger_by_key = {(int(r["employee_id"]), str(r["work_date"])): r for r in ledger_rows}
+
+    changes = 0
     now = utcnow_iso()
     with storage.transaction():
-        for r in rows:
-            existing = storage.query_one(
-                """
-                SELECT id FROM monthly_deductions
-                WHERE employee_id = ? AND work_date = ? AND category = 'late_fine'
-                """,
-                (r["employee_id"], r["work_date"]),
-            )
+        for key, r in att_by_key.items():
+            fine_val = round(float(r["late_fine"]), 2)
+            existing = ledger_by_key.get(key)
             if not existing:
                 reason = f"Late arrival on {orgtime.human_date(r['work_date'])}" + (f" ({r['note']})" if r.get("note") else "")
                 storage.execute_tx(
@@ -320,7 +365,19 @@ def sync_attendance_fines(storage: Storage, period: str, *, actor: str | None = 
                     INSERT INTO monthly_deductions (employee_id, period, work_date, category, amount, reason, status, created_by, created_at, updated_at)
                     VALUES (?, ?, ?, 'late_fine', ?, ?, 'active', ?, ?, ?)
                     """,
-                    (r["employee_id"], period, r["work_date"], float(r["late_fine"]), reason, actor or "system_sync", now, now),
+                    (r["employee_id"], period, r["work_date"], fine_val, reason, actor or "system_sync", now, now),
                 )
-                synced_count += 1
-    return synced_count
+                changes += 1
+            elif existing["status"] == "active" and abs(float(existing["amount"]) - fine_val) > 0.01:
+                storage.execute_tx(
+                    "UPDATE monthly_deductions SET amount = ?, updated_at = ? WHERE id = ?",
+                    (fine_val, now, existing["id"]),
+                )
+                changes += 1
+
+        # Remove stale active ledger fines that were cleared/waived in attendance
+        for key, existing in ledger_by_key.items():
+            if existing["status"] == "active" and key not in att_by_key:
+                storage.execute_tx("DELETE FROM monthly_deductions WHERE id = ?", (existing["id"],))
+                changes += 1
+    return changes
