@@ -208,7 +208,7 @@
           {% for item in users %}
             <tr id="user-{{ item.id }}">
               <td data-label="Username"><strong>{{ item.username }}</strong><span class="sub">{{ item.display_name or '' }}{% if item.email %} · {{ item.email }}{% endif %}</span></td>
-              <td data-label="Role"><span class="chip {{ 'chip-primary' if item.role == 'hr' else 'chip-info' }}">{{ item.role }}</span></td>
+              <td data-label="Role"><span class="chip {{ 'chip-primary' if item.role in ('admin', 'hr') else 'chip-info' }}">{{ item.role }}</span></td>
               <td data-label="Device">{{ item.device_label or '—' }}</td>
               <td data-label="Status"><span class="chip {{ 'chip-ok' if item.active else 'chip-muted' }}">{{ 'active' if item.active else 'disabled' }}</span></td>
               <td data-label="Last login">{{ item.last_login_at | nice_date('%d %b %Y') if item.last_login_at else 'never' }}</td>
@@ -228,7 +228,7 @@
                       <input type="hidden" name="active" value="{{ '0' if item.active else '1' }}">
                       <button class="btn btn-sm" type="submit">{{ 'Disable' if item.active else 'Enable' }} login</button>
                     </form>
-                    {% if item.role == 'hr' %}
+                    {% if item.role in ('admin', 'hr') %}
                     <form method="post" action="/settings/users/{{ item.id }}/email" class="mb-2">
                       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                       <div class="field"><label for="em{{ item.id }}">Email for HR alerts</label>

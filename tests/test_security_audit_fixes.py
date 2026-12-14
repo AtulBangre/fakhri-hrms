@@ -73,7 +73,7 @@ def test_security_audit_fixes_s1_s2_s3_s4_s6_s7_s8(tmp_path: Path):
     # Seed two staff users in xss-org: one with settings.manage, one with attendance.view only
     t_storage = Storage(Settings(data_dir=Path(tenant["db_path"]).parent, secret_key=settings.secret_key, saas_mode=True))
     try:
-        owner_row = t_storage.query_one("SELECT id FROM users WHERE role = 'hr' LIMIT 1")
+        owner_row = t_storage.query_one("SELECT id FROM users WHERE role = 'admin' LIMIT 1")
         assert owner_row is not None
         owner_id = int(owner_row["id"])
 

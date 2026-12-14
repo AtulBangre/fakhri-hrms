@@ -446,7 +446,7 @@ def provision_tenant(
                 INSERT INTO users (
                     username, password_hash, salt, role, display_name, email,
                     active, created_at, permissions_json, dept_scope_json, login_otp_mode
-                ) VALUES (?, ?, ?, 'hr', ?, ?, 1, ?, '["*"]', '[]', 'off')
+                ) VALUES (?, ?, ?, 'admin', ?, ?, 1, ?, '["*"]', '[]', 'off')
                 """,
                 (
                     clean_admin_email,
