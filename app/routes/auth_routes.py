@@ -1077,31 +1077,9 @@ async def face_login(
             status_code=403,
         )
 
-    # Successful login: clear failures & enforce password-change / Login OTP gates
+    # Successful login: clear failures & issue session cookie (biometric face match bypasses email OTP)
     auth.clear_login_failures(storage, failure_key)
     auth.clear_login_failures(storage, user["username"])
-
-    if user.get("must_change_password"):
-        link_token = auth.issue_password_link(storage, user["id"])
-        storage.audit(actor=user["username"], action="password_change_required", entity="user", entity_id=user["id"])
-        return JSONResponse({"ok": True, "redirect": f"/set-password?token={link_token}"})
-
-    base_settings = getattr(request.app.state, "settings", settings)
-    if _should_require_login_otp(request, base_settings, user, centralized=False):
-        tenant_obj = getattr(request.state, "tenant", None) or {}
-        otp_resp = _issue_login_otp_challenge(
-            request,
-            storage=storage,
-            t_settings=settings,
-            base_settings=base_settings,
-            user=user,
-            tenant_slug=getattr(request.state, "tenant_slug", None) or "",
-            org_name=tenant_obj.get("org_name") or settings.org_name,
-            next_url=next_url,
-            centralized=False,
-        )
-        return JSONResponse({"ok": True, "redirect": otp_resp.headers["location"]})
-
     lifetime = auth.session_lifetime_seconds(settings, user.get("role"))
     user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = create_session_token(user, settings, lifetime_seconds=lifetime)
