@@ -305,13 +305,7 @@ def require_csrf(request: Request) -> None:
     if session is None:
         raise HTTPException(status_code=401, detail="Not signed in")
     provided = request.headers.get("x-csrf-token")
-    if not provided:
-        # Form posts put the token in the body; reading it here is safe because
-        # python-multipart caches the parsed form on the request.
-        content_type = request.headers.get("content-type", "")
-        if content_type.startswith(("application/x-www-form-urlencoded", "multipart/form-data")):
-            provided = None  # validated inside the route via form field helper
-    if provided and not hmac.compare_digest(provided, session.csrf):
+    if not provided or not hmac.compare_digest(provided, session.csrf):
         raise HTTPException(status_code=403, detail="Invalid CSRF token")
 
 

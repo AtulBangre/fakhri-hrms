@@ -172,12 +172,12 @@ def get_monthly_recognition(
     )
     att_by_emp = {r["employee_id"]: r for r in att_rows}
 
-    # 3. Regularizations in date range
+    # 3. Approved Regularizations in date range (exclude pending/withdrawn/rejected)
     reg_rows = storage.query(
         """
         SELECT employee_id, COUNT(*) AS reg_count
         FROM attendance_regularizations
-        WHERE work_date >= ? AND work_date <= ?
+        WHERE work_date >= ? AND work_date <= ? AND status = 'approved'
         GROUP BY employee_id
         """,
         (start_iso, end_iso),

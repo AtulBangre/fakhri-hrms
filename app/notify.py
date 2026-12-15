@@ -844,7 +844,7 @@ def _send_email(storage: Storage, settings: Settings, row: dict[str, Any]) -> st
                 message["Cc"] = _clean_email_address(cc_val)
         if reply_to_val:
             message["Reply-To"] = formataddr((f"{org_display} HR", reply_to_val))
-        if reply_to_addr and to.strip().lower() != reply_to_addr.lower():
+        if reply_to_addr and to.strip().lower() != reply_to_addr.lower() and (row.get("category") or "").lower() not in {"otp", "login_otp", "password_reset", "payslip"}:
             message["Bcc"] = reply_to_addr
         message["Subject"] = row["subject"] or "(no subject)"
         message["Message-ID"] = make_msgid(domain="hrms.local")
@@ -870,7 +870,7 @@ def _send_email(storage: Storage, settings: Settings, row: dict[str, Any]) -> st
             message["Cc"] = _clean_email_address(cc_val)
     if reply_to_val:
         message["Reply-To"] = formataddr((f"{org_display} HR", reply_to_val))
-    if reply_to_addr and to.strip().lower() != reply_to_addr.lower():
+    if reply_to_addr and to.strip().lower() != reply_to_addr.lower() and (row.get("category") or "").lower() not in {"otp", "login_otp", "password_reset", "payslip"}:
         message["Bcc"] = reply_to_addr
     message["Subject"] = row["subject"] or "(no subject)"
     message["Message-ID"] = make_msgid()
@@ -1383,7 +1383,7 @@ def dispatch(storage: Storage, settings: Settings, *, limit: int = 25) -> list[d
     stale = (now - timedelta(minutes=STALE_SENDING_MINUTES)).isoformat()
     storage.execute(
         "UPDATE notifications SET status='pending' WHERE status='sending' AND claimed_at < ?",
-        (stale.replace("+00:00", "Z"),),
+        (stale,),
     )
     rows = storage.query(
         "SELECT * FROM notifications WHERE status='pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "

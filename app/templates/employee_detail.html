@@ -720,6 +720,7 @@
           </div>
           <div class="card-body">
             <p class="small muted mb-2">Itemized fines and deductions calculated for {{ period_label }} payroll:</p>
+            <div class="table-wrap">
             <table class="data small mb-2 w-full">
               <thead>
                 <tr>
@@ -758,6 +759,7 @@
               </tfoot>
               {% endif %}
             </table>
+            </div>
             <div class="d-flex gap-sm mt-sm">
               <a class="btn btn-sm btn-block" href="/deductions?period={{ period }}&amp;employee_id={{ employee.id }}">Open deductions hub</a>
             </div>

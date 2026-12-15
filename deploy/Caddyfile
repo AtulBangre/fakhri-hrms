@@ -59,14 +59,15 @@ hrms.fakhriitservices.com, *.hrms.fakhriitservices.com {
 	# HRMS Web Application
 	import api_proxy
 
-	# High-performance browser caching for immutable static assets (7 days)
-	@static {
+	# High-performance browser caching for versioned immutable static assets & favicon
+	@static_versioned {
 		path /static/*
-		path /kiosk.webmanifest
-		path /manifest.webmanifest
-		path /favicon.ico
+		query v=*
 	}
-	header @static {
+	header @static_versioned {
+		Cache-Control "public, max-age=31536000, immutable"
+	}
+	header /favicon.ico {
 		Cache-Control "public, max-age=604800, stale-while-revalidate=86400"
 	}
 

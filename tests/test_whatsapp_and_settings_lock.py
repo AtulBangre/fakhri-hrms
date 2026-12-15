@@ -61,7 +61,12 @@ def test_whatsapp_50plus_sticky_unlock_and_waha_per_session_cooldown(tmp_path):
 
 
 def test_tenant_settings_blocks_server_secrets_in_saas_mode(tmp_path):
-    settings = Settings(data_dir=tmp_path, secret_key="lock-test-secret", saas_mode=True)
+    settings = Settings(
+        data_dir=tmp_path,
+        secret_key="lock-test-secret",
+        saas_mode=True,
+        default_hr_password="TestHrPassword1!",
+    )
     bootstrap_saas(
         tmp_path,
         admin_email="kuldeepmaurya4296@gmail.com",

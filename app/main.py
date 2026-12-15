@@ -413,7 +413,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
         # Same policy the Caddy proxy sets, so a deployment without it is covered too (SEC-07).
-        if settings.saas_mode and getattr(request.state, "tenant_slug", None) is None:
+        if (settings.saas_mode and getattr(request.state, "tenant_slug", None) is None) or request.url.path.startswith("/billing"):
             hdrs = PLATFORM_SECURITY_HEADERS
         elif request.url.path == "/kiosk":
             hdrs = KIOSK_SECURITY_HEADERS

@@ -404,7 +404,13 @@ def verify_payslip_page(
     settings=Depends(get_settings_dep),
     number: str = "",
 ):
+    from ..rate_limit import _LIMITER
+    from ..deps import get_client_ip
+
     user = get_session(request)
+    if number.strip():
+        ip = get_client_ip(request) or "unknown"
+        _LIMITER.check(f"verify-payslip:{ip}", limit=30, window_seconds=60)
     result = tpl_svc.verify_payslip(storage, number) if number.strip() else None
     return render(
         request,

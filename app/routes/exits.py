@@ -128,6 +128,8 @@ def statement(
         row = exits.get(storage, exit_id)
     except exits.ValidationError as exc:
         return redirect("/exits", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(row["employee_id"]))
     if row["status"] not in ("approved", "settled"):
         return redirect(f"/exits/{exit_id}", err="Approve the exit first.")
     fnf = _statement_fnf(storage, settings, row)
@@ -156,6 +158,8 @@ def statement_pdf(
         row = exits.get(storage, exit_id)
     except exits.ValidationError as exc:
         return redirect("/exits", err=str(exc))
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, int(row["employee_id"]))
     if row["status"] not in ("approved", "settled"):
         return redirect(f"/exits/{exit_id}", err="Approve the exit first.")
     fnf = _statement_fnf(storage, settings, row)
@@ -218,6 +222,9 @@ def act(
     verify_form_csrf(user, csrf)
     back = return_target(return_to, f"/exits/{exit_id}")
     try:
+        target_row = exits.get(storage, exit_id)
+        from ..rbac import check_employee_dept_scope
+        check_employee_dept_scope(storage, user, int(target_row["employee_id"]))
         if action == "reject":
             exits.reject(storage, exit_id, actor=user.username)
             notify.push_employee(storage, settings, exits.get(storage, exit_id)["employee_id"],
@@ -253,6 +260,13 @@ def toggle_item(
 ):
     verify_form_csrf(user, csrf)
     try:
+        item_row = storage.query_one(
+            "SELECT e.employee_id FROM exit_checklist i JOIN employee_exits e ON e.id = i.exit_id WHERE i.id = ?",
+            (item_id,),
+        )
+        if item_row:
+            from ..rbac import check_employee_dept_scope
+            check_employee_dept_scope(storage, user, int(item_row["employee_id"]))
         exit_id = exits.toggle_item(storage, item_id, done=bool(done), actor=user.username)
     except exits.ValidationError as exc:
         return redirect("/exits", err=str(exc))

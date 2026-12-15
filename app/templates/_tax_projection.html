@@ -9,6 +9,7 @@
         <div>
           <div class="section-title">{{ key | title }} regime
             {% if (profile.regime or 'new') == key %}<span class="chip chip-primary">chosen</span>{% endif %}</div>
+          <div class="table-wrap">
           <table class="data" data-no-sort>
             <tbody>
             {% for step in p.steps %}
@@ -20,6 +21,7 @@
             <tr><td>Per month (÷ 12)</td><td class="num">{{ p.monthly_tds | money }}</td></tr>
             </tbody>
           </table>
+          </div>
           {% for warning in p.warnings %}<div class="hint mt-1"> {{ warning }}</div>{% endfor %}
         </div>
       {% endfor %}

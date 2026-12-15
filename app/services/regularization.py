@@ -74,8 +74,12 @@ def submit(
     check_in, check_out = _clock(check_in, "check-in"), _clock(check_out, "check-out")
     if not check_in:
         raise ValidationError("Enter the time you actually arrived.", field="check_in")
-    if check_out and check_out <= check_in:
-        raise ValidationError("Check-out must be after check-in.", field="check_out")
+    if check_out:
+        emp_row = employees_service.get_employee(storage, employee_id)
+        emp_shift = orgtime.shift_for(storage, emp_row) if emp_row else None
+        overnight_shift = bool(emp_shift and emp_shift.get("end_time") and emp_shift.get("start_time") and emp_shift["end_time"] < emp_shift["start_time"])
+        if check_out == check_in or (not overnight_shift and check_out <= check_in) or orgtime.minutes_between(check_in, check_out) <= 0:
+            raise ValidationError("Check-out must be after check-in.", field="check_out")
     locked = _payroll_locked(storage, day.isoformat())
     if locked:
         raise ValidationError(f"Payroll for {orgtime.month_label(day.isoformat()[:7])} is already {locked}. Ask HR to correct this day.")

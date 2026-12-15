@@ -488,26 +488,32 @@ def approve_leave(
         check_request_balance(storage, storage_settings(storage), leave["employee_id"], leave["leave_type"],
                               orgtime.parse_date(leave["from_date"]), orgtime.parse_date(leave["to_date"]),
                               float(leave["days"]), ignore_pending_id=leave_id)
-    applied, skipped = stamp_attendance(storage, leave, actor=actor)
-    if not applied:
-        raise employees_service.ValidationError(
-            "Nothing to approve — every day is already worked or off: "
-            + ", ".join(f"{s['date']} ({s['why']})" for s in skipped) + ". Reject the request instead."
+    with storage.transaction():
+        applied, skipped = stamp_attendance(storage, leave, actor=actor)
+        if not applied:
+            raise employees_service.ValidationError(
+                "Nothing to approve — every day is already worked or off: "
+                + ", ".join(f"{s['date']} ({s['why']})" for s in skipped) + ". Reject the request instead."
+            )
+        _charge_applied(storage, leave, applied)
+        mgr_sql = ""
+        if not leave.get("manager_action_by"):
+            new_mgr_status = "bypassed_by_hr" if leave.get("manager_id") else "na"
+            mgr_sql = f", manager_status = '{new_mgr_status}'"
+        status_guard = "" if force else " AND status != 'approved' AND status != 'rejected'"
+        cur = storage.execute_tx(
+            f"UPDATE leave_requests SET status = 'approved', decided_at = ?{mgr_sql} WHERE id = ?{status_guard}",
+            (utcnow_iso(), leave_id),
         )
-    _charge_applied(storage, leave, applied)
-    mgr_sql = ""
-    if not leave.get("manager_action_by"):
-        new_mgr_status = "bypassed_by_hr" if leave.get("manager_id") else "na"
-        mgr_sql = f", manager_status = '{new_mgr_status}'"
-    storage.execute(
-        f"UPDATE leave_requests SET status = 'approved', decided_at = ?{mgr_sql} WHERE id = ?",
-        (utcnow_iso(), leave_id),
-    )
-    storage.audit(
-        actor=actor, action="approve_leave", entity="employee", entity_id=leave["employee_id"],
-        detail=f"leave #{leave_id} days={leave['days']:g}",
-    )
-    _record_leave_event(storage, leave_id, "approved", new_value=leave["leave_type"], actor_name=actor or "HR")
+        if cur.rowcount != 1:
+            raise employees_service.ValidationError("That leave was already decided.")
+        storage.audit(
+            actor=actor, action="approve_leave", entity="employee", entity_id=leave["employee_id"],
+            detail=f"leave #{leave_id} days={leave['days']:g}",
+        )
+        _record_leave_event(storage, leave_id, "approved", new_value=leave["leave_type"], actor_name=actor or "HR")
+    from . import recognition as recognition_service
+    recognition_service.clear_cache(storage)
     updated = storage.query_one("SELECT * FROM leave_requests WHERE id = ?", (leave_id,))
     assert updated is not None
     return {"leave": updated, "applied": applied, "skipped": skipped}
@@ -618,8 +624,16 @@ def convert_leave_type(
         locks.assert_period_open(storage, leave["from_date"], leave["to_date"])
 
     if clean_type in orgtime.PAID_LEAVE_TYPES and not allow_negative:
-        cycle_on = orgtime.parse_date(leave["to_date"])
-        _check_balance(storage, settings, int(leave["employee_id"]), float(leave["days"]), leave_type=clean_type, cycle_on=cycle_on)
+        check_request_balance(
+            storage,
+            settings,
+            int(leave["employee_id"]),
+            clean_type,
+            orgtime.parse_date(leave["from_date"]),
+            orgtime.parse_date(leave["to_date"]),
+            float(leave["days"]),
+            ignore_pending_id=leave_id,
+        )
 
     storage.execute("UPDATE leave_requests SET leave_type = ? WHERE id = ?", (clean_type, leave_id))
     if leave["status"] == "approved":
@@ -1269,22 +1283,50 @@ def balance(storage: Storage, settings: Settings, employee_id: int, *, as_of: da
 
 
 def summary_for_period(storage: Storage, period: str) -> list[dict[str, Any]]:
-    """Leave taken per employee for a month, split by type (approved only)."""
+    """Leave taken per employee for a month, split by type (approved only, clipped to month)."""
     start, end = orgtime.month_bounds(period)
-    return storage.query(
+    rows = storage.query(
         """
-        SELECT e.id AS employee_id, e.code, e.name, e.department,
-               COALESCE(SUM(CASE WHEN l.leave_type = 'paid'   THEN l.days END), 0) AS paid,
-               COALESCE(SUM(CASE WHEN l.leave_type = 'sick'   THEN l.days END), 0) AS sick,
-               COALESCE(SUM(CASE WHEN l.leave_type = 'casual' THEN l.days END), 0) AS casual,
-               COALESCE(SUM(CASE WHEN l.leave_type = 'unpaid' THEN l.days END), 0) AS unpaid,
-               COALESCE(SUM(l.days), 0) AS total
+        SELECT l.employee_id, e.code, e.name, e.department, l.leave_type, l.from_date, l.to_date, l.days
         FROM leave_requests l JOIN employees e ON e.id = l.employee_id
         WHERE l.status = 'approved' AND l.from_date <= ? AND l.to_date >= ?
-        GROUP BY e.id ORDER BY e.name COLLATE NOCASE
+        ORDER BY e.name COLLATE NOCASE
         """,
         (end.isoformat(), start.isoformat()),
     )
+    by_emp: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        eid = int(r["employee_id"])
+        if eid not in by_emp:
+            by_emp[eid] = {
+                "employee_id": eid,
+                "code": r["code"],
+                "name": r["name"],
+                "department": r["department"],
+                "paid": 0.0,
+                "sick": 0.0,
+                "casual": 0.0,
+                "unpaid": 0.0,
+                "total": 0.0,
+            }
+        f_d = orgtime.parse_date(r["from_date"])
+        t_d = orgtime.parse_date(r["to_date"])
+        ov_start = max(start, f_d)
+        ov_end = min(end, t_d)
+        if ov_end < ov_start:
+            continue
+        if f_d >= start and t_d <= end:
+            eff_days = float(r["days"] or 0.0)
+        else:
+            eff_days = float(sum(
+                1 for off in range((ov_end - ov_start).days + 1)
+                if orgtime.day_kind(storage, ov_start + timedelta(days=off)) == "working"
+            ))
+        lt = (r["leave_type"] or "unpaid").lower()
+        if lt in ("paid", "sick", "casual", "unpaid"):
+            by_emp[eid][lt] += eff_days
+        by_emp[eid]["total"] += eff_days
+    return list(by_emp.values())
 
 
 def employee_leave_history(storage: Storage, employee_id: int, *, limit: int = 40) -> list[dict[str, Any]]:
@@ -1323,7 +1365,7 @@ def export_balances_xlsx(storage: Storage, settings: Settings) -> bytes:
     for item in balances_for_employees(storage, settings, people):
         p = item["employee"]
         bal = item
-        pl_val = p.get("custom_pl_quota") or p.get("custom_pl_accrual")
+        pl_val = p.get("custom_pl_quota") if p.get("custom_pl_quota") is not None else p.get("custom_pl_accrual")
         sl_val = p.get("custom_sl_quota")
         cl_val = p.get("custom_cl_quota")
         pl_num = float(pl_val) if pl_val is not None and str(pl_val).strip() != "" else default_pl
@@ -1468,7 +1510,7 @@ def export_balances_csv(storage: Storage, settings: Settings) -> str:
     for item in balances_for_employees(storage, settings, people):
         p = item["employee"]
         bal = item
-        pl_val = p.get("custom_pl_quota") or p.get("custom_pl_accrual")
+        pl_val = p.get("custom_pl_quota") if p.get("custom_pl_quota") is not None else p.get("custom_pl_accrual")
         sl_val = p.get("custom_sl_quota")
         cl_val = p.get("custom_cl_quota")
         pl_str = f"{float(pl_val):g}" if pl_val is not None and str(pl_val).strip() != "" else f"{default_pl:g}"
@@ -1504,7 +1546,7 @@ def get_balances_template_csv(storage: Storage) -> str:
     header = "Employee Code,Employee Name,Department,PL Quota,SL Quota,CL Quota,Unpaid LOP"
     lines = [header]
     for p in people:
-        pl_val = p.get("custom_pl_quota") or p.get("custom_pl_accrual")
+        pl_val = p.get("custom_pl_quota") if p.get("custom_pl_quota") is not None else p.get("custom_pl_accrual")
         sl_val = p.get("custom_sl_quota")
         cl_val = p.get("custom_cl_quota")
         pl_str = f"{float(pl_val):g}" if pl_val is not None and str(pl_val).strip() != "" else f"{default_pl:g}"

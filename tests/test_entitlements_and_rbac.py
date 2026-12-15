@@ -81,10 +81,14 @@ def test_8_module_entitlements_and_ask_hr_guard(tmp_path):
             headers={"Host": "fakhri.hrms.fakhriitservices.com"},
             data={"username": "att_staff", "password": "StaffPass123!"},
         )
+        import re
+        dash_html = client.get("/dashboard", headers={"Host": "fakhri.hrms.fakhriitservices.com"}).text
+        m_csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', dash_html) or re.search(r'name="_csrf"\s+value="([^"]+)"', dash_html)
+        csrf_tok = m_csrf.group(1) if m_csrf else ""
         # Attendance query allowed
         ok_q = client.post(
             "/api/ai-hr/query",
-            headers={"Host": "fakhri.hrms.fakhriitservices.com"},
+            headers={"Host": "fakhri.hrms.fakhriitservices.com", "x-csrf-token": csrf_tok},
             json={"query": "Show today attendance"},
         )
         assert ok_q.status_code == 200
@@ -92,7 +96,7 @@ def test_8_module_entitlements_and_ask_hr_guard(tmp_path):
         # Salary query blocked by intent RBAC!
         bad_q = client.post(
             "/api/ai-hr/query",
-            headers={"Host": "fakhri.hrms.fakhriitservices.com"},
+            headers={"Host": "fakhri.hrms.fakhriitservices.com", "x-csrf-token": csrf_tok},
             json={"query": "What is Aarav salary and payroll?"},
         )
         assert bad_q.status_code == 403

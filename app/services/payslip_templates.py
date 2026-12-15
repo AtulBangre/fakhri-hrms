@@ -341,10 +341,10 @@ def verify_payslip(storage: Storage, query_str: str) -> dict[str, Any]:
         JOIN employees e ON e.id = p.employee_id
         LEFT JOIN payroll_runs r ON r.id = p.run_id
         LEFT JOIN payslip_templates t ON t.id = p.template_id
-        WHERE lower(p.payslip_number) = lower(?) OR (? GLOB '[0-9]*' AND p.id = CAST(? AS INTEGER))
+        WHERE lower(p.payslip_number) = lower(?)
         LIMIT 1
         """,
-        (cleaned, cleaned, cleaned),
+        (cleaned,),
     )
     if row is None:
         return {"found": False, "query": raw}

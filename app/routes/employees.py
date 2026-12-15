@@ -266,6 +266,11 @@ def bulk_update_apply(
     recalculate_current_month: str = Form("0"),
 ):
     auth.verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope, user_has_permission
+    if not user_has_permission(storage, user, "employees.manage"):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to bulk-update employees.")
+    for emp_id in employee_ids:
+        check_employee_dept_scope(storage, user, emp_id)
     with storage.transaction():
         for emp_id in employee_ids:
             if new_department.strip():

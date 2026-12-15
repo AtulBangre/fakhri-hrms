@@ -385,7 +385,12 @@ def compute_slip(storage: Storage, settings: Settings, employee: dict[str, Any],
     from . import deductions as deductions_service
     active_deductions = deductions_service.employee_deductions_for_period(storage, employee["id"], period)
     ledger_late_fines = sum(float(d["amount"]) for d in active_deductions if d["category"] == "late_fine")
-    effective_late_fine = ledger_late_fines if ledger_late_fines > 0 else float(summary.get("late_fines") or 0)
+    has_ledger_late = int(storage.scalar(
+        "SELECT COUNT(*) FROM monthly_deductions WHERE employee_id = ? AND period = ? AND category = 'late_fine'",
+        (employee["id"], period),
+        0,
+    ) or 0) > 0
+    effective_late_fine = ledger_late_fines if has_ledger_late else float(summary.get("late_fines") or 0)
 
     ledger_other_deductions = sum(float(d["amount"]) for d in active_deductions if d["category"] != "late_fine")
     other_notes = "; ".join(f"{d['category'].replace('_', ' ').title()}: {d['reason']}" for d in active_deductions if d["category"] != "late_fine")
@@ -766,8 +771,8 @@ def generate_run(
                                       late_fine, status, hold_reason, loan_id, loan_emi, advance_note, other_deduction_note,
                                       retention_amount, retention_month_num, other_override, advance_override,
                                       bonus_note, tds_note, arrears, arrears_note, arrears_detail, employed_days,
-                                      template_id, payslip_number)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                      template_id, payslip_number, overtime_pay)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     run["id"], employee["id"], period, calc["basis_days"], calc["present_days"],
@@ -782,7 +787,7 @@ def generate_run(
                     calc.get("bonus_note"), calc.get("tds_note"),
                     calc.get("arrears", 0.0), calc.get("arrears_note"), calc.get("arrears_detail"),
                     calc.get("employed_days"),
-                    slip_tpl_id, slip_number,
+                    slip_tpl_id, slip_number, calc.get("overtime_pay", 0.0),
                 ),
             )
             if calc["claim_ids"]:
@@ -855,8 +860,9 @@ def _apply_adjustments(calc: dict[str, Any], kept: dict[str, Any] | None, *,
     if note:
         note = note.replace(" · " + REDUCED_NOTE, "").replace(REDUCED_NOTE, "").strip() or None
     arrears = float(calc.get("arrears") or 0)
+    overtime = float(calc.get("overtime_pay") or 0)
     statutory = calc["pf"] + calc["esi"] + calc["professional_tax"] + tds + calc.get("late_fine", 0.0) + calc.get("retention_amount", 0.0)
-    available = calc["earned_gross"] + bonus + arrears + calc["reimbursement"] - statutory
+    available = calc["earned_gross"] + overtime + bonus + arrears + calc["reimbursement"] - statutory
     if advance + other > max(0.0, available) + 0.005:
         # attendance changed since HR typed these: recover only what this month can carry
         excess = advance + other - max(0.0, available)
@@ -871,7 +877,7 @@ def _apply_adjustments(calc: dict[str, Any], kept: dict[str, Any] | None, *,
         tds_override=override, note=note, total_deductions=round(total, 2),
         other_override=other_override, advance_override=advance_override,
         bonus_note=kept.get("bonus_note"), tds_note=kept.get("tds_note"),
-        **_settle(calc["earned_gross"], bonus, calc["reimbursement"], total, arrears),
+        **_settle(calc["earned_gross"], overtime + bonus, calc["reimbursement"], total, arrears),
     )
 
 
@@ -1186,6 +1192,7 @@ def set_slip_status(
             if status == "finalized":
                 refreshed_slip = storage.query_one("SELECT * FROM payslips WHERE id = ?", (slip_id,))
                 _record_arrears(storage, run["id"], refreshed_slip, in_tx=True)
+                _record_loan_recovery(storage, run["id"], refreshed_slip, actor=actor, in_tx=True)
                 storage.execute_tx(
                     "UPDATE expense_claims SET status = 'paid', note = COALESCE(note, ?) "
                     "WHERE payroll_run_id = ? AND employee_id = ? AND status = 'approved'",
@@ -1199,9 +1206,6 @@ def set_slip_status(
                     "WHERE payroll_run_id = ? AND employee_id = ? AND status = 'paid'",
                     (run["id"], slip["employee_id"]),
                 )
-    if run_final and status == "finalized":
-        refreshed_slip = storage.query_one("SELECT * FROM payslips WHERE id = ?", (slip_id,))
-        _record_loan_recovery(storage, run["id"], refreshed_slip, actor=actor)
     storage.audit(
         actor=actor,
         action="payslip_status",

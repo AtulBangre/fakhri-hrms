@@ -65,6 +65,8 @@ def upload_document(
     file: UploadFile = File(...),
 ):
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         data = read_capped(file.file)
         enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
@@ -248,6 +250,8 @@ def assign_asset(
 ):
     back = return_target(return_to, "/assets")
     verify_form_csrf(user, csrf)
+    from ..rbac import check_employee_dept_scope
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         records.assign_asset(
             storage, asset_id=asset_id, employee_id=employee_id,

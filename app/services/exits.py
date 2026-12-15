@@ -315,10 +315,12 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
         """
         SELECT MAX(p.period) AS p
         FROM payslips p
+        JOIN payroll_runs r ON r.id = p.run_id
         WHERE p.employee_id = ?
           AND p.status != 'on_hold'
+          AND (r.status IN ('finalized', 'paid') OR p.period < ?)
         """,
-        (employee["id"],),
+        (employee["id"], period),
         None,
     )
     months: list[str] = []
@@ -335,7 +337,7 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
         notes.append(f"{orgtime.month_label(period)} salary is in the payroll run, so it is not repeated here.")
 
     payable_days = 0.0
-    totals = {"pf": 0.0, "esi": 0.0, "professional_tax": 0.0}
+    totals = {"pf": 0.0, "esi": 0.0, "professional_tax": 0.0, "tds": 0.0, "late_fine": 0.0, "other_deduction": 0.0}
     for month in months:
         slip = payroll.compute_slip(storage, settings, employee, month)
         if slip["earned_gross"] <= 0 and slip["employed_days"] <= 0:
@@ -352,6 +354,12 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
         deduct("ESI", totals["esi"], "on earned wages")
     if totals["professional_tax"]:
         deduct("Professional tax", totals["professional_tax"])
+    if totals["tds"]:
+        deduct("TDS", totals["tds"])
+    if totals["late_fine"]:
+        deduct("Late arrival fines", totals["late_fine"])
+    if totals["other_deduction"]:
+        deduct("Other deductions", totals["other_deduction"])
     if len(months) > 1:
         notes.append(f"Includes {len(months)} months not yet paid through payroll.")
 
@@ -371,6 +379,9 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
     leave_info = leave_service.balance(storage, settings, employee["id"], as_of=lwd)
     if leave_info.get("policy_mode") == "fixed":
         cycle_start = orgtime.parse_date(leave_info["cycle_start"])
+        joined_on = orgtime.parse_date(employee.get("joined_on")) if employee.get("joined_on") else None
+        if joined_on and joined_on > cycle_start:
+            cycle_start = joined_on
         months_served = max(1, (lwd.year - cycle_start.year) * 12 + (lwd.month - cycle_start.month) + (1 if lwd.day >= 15 else 0))
         annual_pl = float(leave_info.get("annual_pl") or 0.0)
         carried_forward = float(leave_info.get("carried_forward") or 0.0)
@@ -526,11 +537,13 @@ def settle(storage: Storage, settings: Settings, exit_id: int, *, actor: str | N
         raise ValidationError("Finish the clearance checklist first: " + ", ".join(pending) + ".")
     statement = compute_fnf(storage, settings, row)
     with storage.transaction():
-        storage.execute_tx(
+        cur = storage.execute_tx(
             "UPDATE employee_exits SET status = 'settled', fnf_snapshot = ?, fnf_net = ?, settled_by = ?, "
-            "settled_at = ?, updated_at = ? WHERE id = ?",
+            "settled_at = ?, updated_at = ? WHERE id = ? AND status = 'approved'",
             (json.dumps(statement), statement["net"], actor, utcnow_iso(), utcnow_iso(), exit_id),
         )
+        if cur.rowcount != 1:
+            raise ValidationError("Exit has already been settled or is no longer approved.")
         if statement["claim_ids"]:
             marks = ",".join("?" for _ in statement["claim_ids"])
             storage.execute_tx(

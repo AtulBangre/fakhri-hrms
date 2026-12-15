@@ -1527,6 +1527,7 @@ def recalculate_employee_attendance(
     today = orgtime.today(storage.settings)
     start_date = start_date or today.replace(day=1)
     end_date = end_date or orgtime.month_bounds(today.strftime("%Y-%m"))[1]
+    locks.assert_period_open(storage, start_date.isoformat(), end_date.isoformat())
 
     emp_shift = orgtime.shift_for(storage, employee)
 
@@ -1542,6 +1543,7 @@ def recalculate_employee_attendance(
     updated_count = 0
     now = utcnow_iso()
     changes = []
+    fine_syncs: list[tuple[str, float]] = []
 
     with storage.transaction():
         for r in rows:
@@ -1593,6 +1595,7 @@ def recalculate_employee_attendance(
                     """,
                     (status, new_late, new_fine, worked, note, now, r["id"]),
                 )
+                fine_syncs.append((r["work_date"], new_fine))
                 updated_count += 1
                 changes.append({
                     "date": r["work_date"],
@@ -1612,6 +1615,13 @@ def recalculate_employee_attendance(
                 entity_id=employee_id,
                 detail=f"Recalculated {updated_count} attendance rows ({start_date} to {end_date}) for shift {employee.get('shift_id')}",
             )
+
+    if updated_count > 0:
+        from . import deductions as deductions_service
+        for w_date, w_fine in fine_syncs:
+            deductions_service.sync_single_attendance_fine(storage, employee_id, w_date, w_fine, actor=actor)
+        from . import recognition as recognition_service
+        recognition_service.clear_cache(storage, storage.settings)
 
     return {"updated": updated_count, "changes": changes}
 

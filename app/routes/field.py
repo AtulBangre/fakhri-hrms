@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
+from ..rbac import require_staff_permission
 from ..deps import get_face, get_settings_dep, get_storage, redirect, render
 from ..uploads import read_capped
 from ..services import employees as employees_service
@@ -15,7 +16,7 @@ from ..services import orgtime
 router = APIRouter(tags=["field"])
 
 
-@router.get("/locations")
+@router.get("/locations", dependencies=[Depends(require_staff_permission("settings.manage"))])
 def locations_page(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -32,7 +33,7 @@ def locations_page(
     )
 
 
-@router.post("/locations")
+@router.post("/locations", dependencies=[Depends(require_staff_permission("settings.manage"))])
 def add_location(
     request: Request,
     user: SessionUser = Depends(require_hr),
@@ -56,7 +57,7 @@ def add_location(
     return redirect("/locations", ok=f"Location '{name}' added.")
 
 
-@router.post("/locations/{location_id}/toggle")
+@router.post("/locations/{location_id}/toggle", dependencies=[Depends(require_staff_permission("settings.manage"))])
 def toggle_location(
     request: Request,
     location_id: int,
@@ -73,7 +74,7 @@ def toggle_location(
                     undo=f"/locations/{location_id}/toggle")
 
 
-@router.post("/locations/{location_id}/delete")
+@router.post("/locations/{location_id}/delete", dependencies=[Depends(require_staff_permission("settings.manage"))])
 def delete_location(
     request: Request,
     location_id: int,

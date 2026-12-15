@@ -59,12 +59,14 @@ def dashboard(
     current_period = orgtime.period_of(orgtime.today(settings))
     run = payroll.get_run(storage, current_period)
 
+    from ..rbac import user_has_permission
+    can_view_payroll = user.role != "staff" or user_has_permission(storage, user, "payroll.view")
     payroll_overview = {
         "period": current_period,
         "label": orgtime.month_label(current_period),
-        "run": run,
-        "slips": int(storage.scalar("SELECT COUNT(*) AS n FROM payslips WHERE run_id = ?", (run["id"],))) if run else 0,
-        "estimated_cost": employees_service.stats(storage)["monthly_payroll"],
+        "run": run if can_view_payroll else None,
+        "slips": (int(storage.scalar("SELECT COUNT(*) AS n FROM payslips WHERE run_id = ?", (run["id"],))) if run else 0) if can_view_payroll else 0,
+        "estimated_cost": employees_service.stats(storage)["monthly_payroll"] if can_view_payroll else 0,
     }
 
     now = orgtime.local_now(settings)

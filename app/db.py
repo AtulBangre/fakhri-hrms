@@ -1029,6 +1029,7 @@ class Storage:
         ],
         "payslips": [
             ("tds", "REAL NOT NULL DEFAULT 0"),
+            ("overtime_pay", "REAL NOT NULL DEFAULT 0"),
             ("tds_override", "REAL"),
             ("reimbursement", "REAL NOT NULL DEFAULT 0"),
             ("late_fine", "REAL NOT NULL DEFAULT 0"),

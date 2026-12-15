@@ -90,6 +90,9 @@ def tenant_otps_page(
     from datetime import datetime, timezone
     from ..platform.auth import decrypt_secret
 
+    if user.role == "staff":
+        raise HTTPException(status_code=403, detail="Only HR and Admin can view Live OTPs.")
+
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     storage.execute("DELETE FROM otp_codes WHERE expires_at <= ? OR used_at IS NOT NULL", (now_iso,))
     rows = storage.query(
@@ -516,6 +519,9 @@ def sign_out_everywhere(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    target = auth.get_user(storage, user_id)
+    if user.role == "staff" and target and target.get("role") in ("admin", "hr"):
+        return redirect(f"/settings/logins#user-{user_id}", err="Sub-HR cannot sign out Admin or HR logins.")
     auth.revoke_sessions(storage, user_id)
     storage.audit(actor=user.username, action="revoke_sessions", entity="user", entity_id=user_id)
     if user_id == user.id:
