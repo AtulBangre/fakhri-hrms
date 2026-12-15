@@ -268,8 +268,9 @@
         <!-- Breakdown List (Clean Responsive Scorecard Cards) -->
         <div class="t-cap w-700 muted mb-sm">Score Breakdown by Dimension</div>
         <div class="sc-list">
+          {% set _att_meta = (my.stats.present_days ~ " present / " ~ (my.stats.effective_working_days or my.stats.working_days) ~ " effective days (" ~ my.stats.paid_leave_days ~ " paid leave excused)") if (my.stats.paid_leave_days and not my.stats.deduct_on_paid_leave) else (my.stats.present_days ~ " present / " ~ my.stats.working_days ~ " working days") %}
           {% set dims = [
-            ("1. Attendance Reliability", my.breakdown.attendance, 35, (my.stats.present_days ~ " present / " ~ my.stats.working_days ~ " working days")),
+            ("1. Attendance Reliability", my.breakdown.attendance, 35, _att_meta),
             ("2. Punctuality & Early Arrivals", my.breakdown.punctuality, 25, (my.stats.late_days ~ " late day(s), " ~ my.stats.late_minutes ~ " min late")),
             ("3. Shift Hours & Diligence", my.breakdown.hours, 20, (my.stats.total_hours ~ " hours logged total")),
             ("4. Leave Discipline & Zero LOP", my.breakdown.discipline, 15, (my.stats.absent_days ~ " unexcused absences")),

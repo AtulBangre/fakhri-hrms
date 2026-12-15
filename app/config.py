@@ -423,4 +423,6 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "PostgreSQL pooler connection URI (e.g. postgresql://postgres:password@db.xxx.supabase.co:5432/postgres)."),
     ("supabase_sync_interval", "60", "Supabase Sync Interval (seconds)", "number",
      "Seconds between background sync checks (minimum 15s)."),
+    ("deduct_score_on_paid_leave", "no", "Deduct Attendance Reliability on approved paid leave", "select:no|yes",
+     "no = Approved paid leave (PL/CL/SL) does not reduce Attendance Reliability score · yes = Count only physical presence against total working days."),
 ]

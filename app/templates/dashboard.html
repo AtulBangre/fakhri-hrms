@@ -340,8 +340,11 @@
       var b = cand.breakdown || {}, s = cand.stats || {}, e = cand.employee || {};
       document.getElementById("scModalName").textContent = e.name + " (" + e.code + ")";
       document.getElementById("scModalSub").textContent = (e.designation || "Staff") + " · " + (e.department || "General") + " · rank " + cand.rank;
+      var attMeta = (s.paid_leave_days && !s.deduct_on_paid_leave)
+        ? (s.present_days + " present of " + (s.effective_working_days || s.working_days) + " effective days (" + s.paid_leave_days + " paid leave excused)")
+        : (s.present_days + " present of " + s.working_days + " working days");
       var dims = [
-        ["Attendance", b.attendance, 35, s.present_days + " present of " + s.working_days + " working days"],
+        ["Attendance", b.attendance, 35, attMeta],
         ["Punctuality", b.punctuality, 25, s.late_days + " late day(s), " + s.late_minutes + " min late"],
         ["Shift hours", b.hours, 20, s.total_hours + " hours logged"],
         ["Leave discipline", b.discipline, 15, s.absent_days + " unexcused absence(s)"],

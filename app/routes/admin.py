@@ -385,6 +385,8 @@ async def save_values(
                 if updates:
                     params.append(default_shift["id"])
                     storage.execute(f"UPDATE shifts SET {', '.join(updates)} WHERE id = ?", tuple(params))
+        from ..services import recognition as recognition_service
+        recognition_service.clear_cache(storage, settings)
         storage.audit(actor=user.username, action="update_settings", entity="settings",
                       detail=", ".join(changed)[:200])
         return redirect(back, ok=f"Saved {len(changed)} setting(s).")

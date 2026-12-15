@@ -185,16 +185,20 @@ def get_monthly_recognition(
     reg_by_emp = {r["employee_id"]: r["reg_count"] for r in reg_rows}
 
     # 4. Approved Leave Requests overlapping date range
+    deduct_on_paid = (storage.get_setting("deduct_score_on_paid_leave", "no") or "no").strip().lower() == "yes"
     leave_rows = storage.query(
         """
-        SELECT employee_id, SUM(days) AS total_leaves
+        SELECT employee_id, leave_type, from_date, to_date, days
         FROM leave_requests
         WHERE status = 'approved' AND from_date <= ? AND to_date >= ?
-        GROUP BY employee_id
         """,
         (end_iso, start_iso),
     )
-    leave_by_emp = {r["employee_id"]: float(r["total_leaves"] or 0) for r in leave_rows}
+    paid_leave_reqs_by_emp: dict[int, list[dict[str, Any]]] = {}
+    for lr in leave_rows:
+        if (lr["leave_type"] or "").strip().lower() == "unpaid":
+            continue
+        paid_leave_reqs_by_emp.setdefault(int(lr["employee_id"]), []).append(lr)
 
     candidates = []
     for emp in employees:
@@ -208,12 +212,26 @@ def get_monthly_recognition(
         worked_mins = att.get("total_worked_minutes") or 0
         verified_punches = att.get("verified_punches") or 0
         reg_count = reg_by_emp.get(emp_id) or 0
-        approved_leaves = leave_by_emp.get(emp_id) or 0.0
 
         # Working days expected for this specific employee (respecting joined_on)
         joined_str = emp.get("joined_on") or start_iso
-        emp_working_days = sum(1 for d in working_dates if d >= joined_str)
-        emp_working_days = max(1, emp_working_days)
+        emp_working_set = [d for d in working_dates if d >= joined_str]
+        emp_working_days = max(1, len(emp_working_set))
+
+        # Approved paid leave days overlapping this employee's actual working days
+        paid_leave_days = 0.0
+        for lr in paid_leave_reqs_by_emp.get(emp_id, ()):
+            f_date = str(lr["from_date"])
+            t_date = str(lr["to_date"])
+            overlap = sum(1 for d in emp_working_set if f_date <= d <= t_date)
+            if overlap <= 0:
+                continue
+            req_days = float(lr["days"] or 0)
+            if overlap == 1 and 0 < req_days < 1.0:
+                paid_leave_days += req_days
+            else:
+                paid_leave_days += float(overlap)
+        paid_leave_days = min(float(emp_working_days), round(paid_leave_days, 1))
 
         # Ignore if zero attendance records and zero activity
         if present == 0 and half == 0 and absent == 0:
@@ -221,7 +239,8 @@ def get_monthly_recognition(
 
         # --- A. Attendance Score (Max 35) ---
         effective_attended = present + (0.5 * half)
-        att_ratio = min(1.0, effective_attended / emp_working_days)
+        score_working_days = float(emp_working_days) if deduct_on_paid else max(1.0, emp_working_days - paid_leave_days)
+        att_ratio = min(1.0, effective_attended / score_working_days)
         s_attendance = round(att_ratio * 35.0, 1)
 
         # --- B. Punctuality Score (Max 25) ---
@@ -318,6 +337,9 @@ def get_monthly_recognition(
             "stats": {
                 "present_days": present,
                 "working_days": emp_working_days,
+                "effective_working_days": int(score_working_days) if score_working_days == int(score_working_days) else round(score_working_days, 1),
+                "paid_leave_days": int(paid_leave_days) if paid_leave_days == int(paid_leave_days) else paid_leave_days,
+                "deduct_on_paid_leave": deduct_on_paid,
                 "late_days": late_days,
                 "late_minutes": late_mins,
                 "total_hours": round(worked_mins / 60, 1),
@@ -327,11 +349,12 @@ def get_monthly_recognition(
             "reasons": reasons[:3],  # top 3 highlights
         })
 
-    # Sort descending by total score, then attendance, then punctuality, then hours
+    # Sort descending by total score, then attendance, actual present days (tie-breaker), punctuality, hours
     candidates.sort(
         key=lambda c: (
             c["score"],
             c["breakdown"]["attendance"],
+            c["stats"]["present_days"],
             c["breakdown"]["punctuality"],
             c["stats"]["total_hours"],
         ),
