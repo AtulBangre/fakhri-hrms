@@ -676,6 +676,22 @@ CREATE TABLE IF NOT EXISTS kiosk_devices (
     last_seen_at      TEXT,
     created_at        TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS anonymous_feedback (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref_code        TEXT NOT NULL UNIQUE,
+    category        TEXT NOT NULL,
+    message         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'new'
+                        CHECK (status IN ('new', 'in_review', 'resolved')),
+    hr_notes        TEXT NOT NULL DEFAULT '',
+    sender_hash     TEXT NOT NULL,
+    sender_ref_enc  TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_anon_feedback_status_created ON anonymous_feedback(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_anon_feedback_sender_created ON anonymous_feedback(sender_hash, created_at DESC);
 """
 
 

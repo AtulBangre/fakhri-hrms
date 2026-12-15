@@ -26,6 +26,7 @@
     {% if 'performance_docs' in _mods %}{{ navlink('/me/assets', 'me-assets', 'laptop', 'Assets') }}{% endif %}
     {% if 'loans_expenses' in _mods %}{{ navlink('/me/expenses', 'me-expenses', 'receipt', 'Expenses') }}{% endif %}
     {% if 'payroll' in _mods %}{{ navlink('/me/exit', 'me-exit', 'user-x', 'Resignation') }}{% endif %}
+    <a href="#anon-feedback" data-open-dialog="anon-feedback-dialog">{{ icon('message') }}<span>Anonymous feedback</span></a>
   {% else %}
     {% set _perms = user_permissions or ['*'] %}
     {% set _all_p = (user.role in ('hr','admin')) or ('*' in _perms) %}
@@ -92,6 +93,7 @@
     <div class="nav-section">Communicate</div>
     {{ navlink('/announcements', 'announcements', 'megaphone', 'Noticeboard') }}
     {{ navlink('/notifications', 'notifications', 'mail', 'Notifications') }}
+    {% if user.role in ('admin', 'hr') %}{{ navlink('/feedback', 'feedback', 'message', 'Anonymous feedback') }}{% endif %}
     {% endif %}
     <div class="nav-section">System</div>
     {% if 'biometric_kiosk' in _mods %}
@@ -408,6 +410,44 @@
       });
     })();
   </script>
+{% endif %}
+
+{% if user and user.is_employee %}
+  <dialog id="anon-feedback-dialog" class="modal-dialog modal-md no-print" aria-labelledby="anonFeedbackTitle">
+    <div class="modal-head">
+      <h3 id="anonFeedbackTitle">Send anonymous feedback</h3>
+      <button type="button" class="btn btn-sm" data-close-dialog="anon-feedback-dialog" aria-label="Close">&times;</button>
+    </div>
+    <form method="post" action="/me/feedback">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {{ return_field(request) }}
+      <div class="modal-body">
+        <p class="sub mb-3">
+          Your identity is hidden from HR and Admin. Once sent, this message cannot be viewed or edited from your account — please avoid writing your name or identifying details.
+        </p>
+        <div class="field">
+          <label for="anonFeedbackCategory">Category</label>
+          <select id="anonFeedbackCategory" name="category" required>
+            <option value="workplace">Workplace &amp; Culture</option>
+            <option value="management">Management &amp; Leadership</option>
+            <option value="policy_payroll">Policy &amp; Payroll</option>
+            <option value="ethics_safety">Ethics, Safety &amp; Harassment</option>
+            <option value="facilities">Facilities &amp; Tools</option>
+            <option value="suggestion">Suggestion &amp; Ideas</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="field mb-0">
+          <label for="anonFeedbackMessage">Feedback</label>
+          <textarea id="anonFeedbackMessage" name="message" rows="5" minlength="10" maxlength="2000" required placeholder="Share your honest feedback, concern, or suggestion…"></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" data-close-dialog="anon-feedback-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Send anonymously</button>
+      </div>
+    </form>
+  </dialog>
 {% endif %}
 
 {% if user and (user.is_hr or user.is_employee) %}

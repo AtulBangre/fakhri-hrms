@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 
 from ..auth import SessionUser, require_employee, verify_form_csrf
 from fastapi import Response
-from ..deps import get_settings_dep, get_storage, redirect, render
+from ..deps import get_settings_dep, get_storage, redirect, render, return_target
 from ..forms import failed, keep_form, parse_amount
 from ..entitlements import require_module
 from ..pdf import filename_for, payslip_document, render_payslip
@@ -30,6 +30,7 @@ from ..services import account as account_service
 from ..services import announcements as announcement_service
 from ..services import attendance as attendance_service
 from ..services import employees as employees_service
+from ..services import feedback as feedback_service
 from ..services import leave as leave_service
 from ..services import loans as loans_service
 from ..services import orgtime, payroll, recognition as recognition_service, regularization
@@ -842,6 +843,34 @@ def apply_loan_route(
             )
 
     return redirect("/me/loans", ok=f"Loan request #{loan_id} for ₹{numfmt.group(principal_amount, 2)} submitted. Awaiting HR approval.")
+
+
+@router.post("/feedback")
+def submit_anonymous_feedback(
+    user: SessionUser = Depends(require_employee),
+    storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
+    csrf: str = Form("", alias="_csrf"),
+    category: str = Form("workplace"),
+    message: str = Form(""),
+    return_to: str = Form(""),
+):
+    """Submit anonymous feedback; never shown back on the employee side."""
+    verify_form_csrf(user, csrf)
+    back = return_target(return_to, "/me")
+    try:
+        feedback_service.submit_feedback(
+            storage,
+            employee_id=int(user.employee_id or 0),
+            user_id=int(user.id),
+            secret_key=settings.secret_key,
+            category=category,
+            message=message,
+        )
+    except feedback_service.FeedbackError as exc:
+        return redirect(back, err=str(exc))
+    return redirect(back, ok="Your anonymous feedback has been sent to HR & Admin.")
+
 
 
 

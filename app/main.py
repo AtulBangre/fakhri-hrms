@@ -34,7 +34,7 @@ from .face import FaceService
 from .notify import NotificationWorker
 from .services.sync_supabase import SupabaseSyncWorker
 from .routes import (
-    account, admin, ai_hr, attendance, auth_routes, billing, dashboard, deductions, employees, external_scores, inbox, passkeys,
+    account, admin, ai_hr, attendance, auth_routes, billing, dashboard, deductions, employees, external_scores, feedback, inbox, passkeys,
     appraisals, celebrations, engagement, exits, field, kiosk, leave, letters, loans, me, meta, payroll, payslips, records, regularizations, tax,
 )
 
@@ -677,6 +677,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engagement.router,
         dependencies=[Depends(require_staff_permission("announcements.manage"))],
     )
+    app.include_router(feedback.router)
     app.include_router(records.router)
     app.include_router(
         tax.router,

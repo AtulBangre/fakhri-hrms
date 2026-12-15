@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Anonymous feedback · {{ org_name }}{% endblock %}
+{% block page_title %}Anonymous feedback{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Anonymous feedback</h1>
+    <p>Employee feedback sent from the self-service dialog. Sender identity is never shown here and every submission remains accessible even after review.</p>
+  </div>
+</div>
+
+<div class="kpi-row mb-3">
+  <div class="kpi"><span class="kpi-label">Total received</span><strong class="kpi-val">{{ stats.total }}</strong></div>
+  <div class="kpi"><span class="kpi-label">New</span><strong class="kpi-val">{{ stats.new }}</strong></div>
+  <div class="kpi"><span class="kpi-label">In review</span><strong class="kpi-val">{{ stats.in_review }}</strong></div>
+  <div class="kpi"><span class="kpi-label">Resolved</span><strong class="kpi-val">{{ stats.resolved }}</strong></div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-body">
+    <form method="get" action="/feedback" class="form-row">
+      <div class="field">
+        <label for="fbStatus">Status</label>
+        <select id="fbStatus" name="status">
+          <option value="">All statuses</option>
+          {% for code, label in statuses %}
+            <option value="{{ code }}" {{ 'selected' if status_filter == code }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="fbCategory">Category</label>
+        <select id="fbCategory" name="category">
+          <option value="">All categories</option>
+          {% for code, label in categories %}
+            <option value="{{ code }}" {{ 'selected' if category_filter == code }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="align-self:end">
+        <button class="btn btn-primary" type="submit">Filter</button>
+        {% if status_filter or category_filter %}
+          <a class="btn" href="/feedback">Reset</a>
+        {% endif %}
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if items %}
+  <div class="stack">
+    {% for item in items %}
+      <div class="card mb-3">
+        <div class="card-head">
+          <div>
+            <strong>{{ category_labels.get(item.category, item.category) }}</strong>
+            <span class="sub"> · {{ item.ref_code }} · {{ item.created_at | nice_date('%d %b %Y') }}</span>
+          </div>
+          <span class="chip {{ 'chip-warn' if item.status == 'new' else ('chip-info' if item.status == 'in_review' else 'chip-ok') }}">
+            {{ status_labels.get(item.status, item.status) }}
+          </span>
+        </div>
+        <div class="card-body">
+          <p class="mb-3" style="white-space:pre-wrap">{{ item.message }}</p>
+          <form method="post" action="/feedback/{{ item.id }}/update" class="form-row">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="status_filter" value="{{ status_filter }}">
+            <input type="hidden" name="category_filter" value="{{ category_filter }}">
+            <div class="field" style="min-width:160px;max-width:200px">
+              <label for="st-{{ item.id }}">Status</label>
+              <select id="st-{{ item.id }}" name="status">
+                {% for code, label in statuses %}
+                  <option value="{{ code }}" {{ 'selected' if item.status == code }}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field" style="flex:1;min-width:220px">
+              <label for="nt-{{ item.id }}">Internal HR / Admin notes</label>
+              <input id="nt-{{ item.id }}" type="text" name="hr_notes" maxlength="2000" value="{{ item.hr_notes or '' }}" placeholder="Action taken or internal note…">
+            </div>
+            <div class="field" style="align-self:end">
+              <button class="btn btn-sm btn-primary" type="submit">Save</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="card">
+    <div class="card-body">
+      <p class="sub mb-0">No anonymous feedback matches the current filter yet.</p>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
