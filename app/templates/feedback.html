@@ -4,23 +4,47 @@
 
 {% block content %}
 <div class="page-head">
-  <div>
+  <div class="titles">
     <h1>Anonymous feedback</h1>
-    <p>Employee feedback sent from the self-service dialog. Sender identity is never shown here and every submission remains accessible even after review.</p>
+    <div class="sub">Employee feedback sent from the self-service dialog. Sender identity is never shown and entries stay in the inbox (deletable after 60 days).</div>
   </div>
 </div>
 
-<div class="kpi-row mb-3">
-  <div class="kpi"><span class="kpi-label">Total received</span><strong class="kpi-val">{{ stats.total }}</strong></div>
-  <div class="kpi"><span class="kpi-label">New</span><strong class="kpi-val">{{ stats.new }}</strong></div>
-  <div class="kpi"><span class="kpi-label">In review</span><strong class="kpi-val">{{ stats.in_review }}</strong></div>
-  <div class="kpi"><span class="kpi-label">Resolved</span><strong class="kpi-val">{{ stats.resolved }}</strong></div>
+<div class="leave-kpi-grid">
+  <a href="/feedback{{ ('?category=' ~ category_filter) if category_filter else '' }}" class="leave-kpi-card {{ 'active' if not status_filter }}">
+    <div>
+      <div class="leave-kpi-val">{{ stats.total }}</div>
+      <div class="leave-kpi-lbl">Total received</div>
+    </div>
+    <span class="leave-kpi-icon">{{ icon('inbox') }}</span>
+  </a>
+  <a href="/feedback?status=new{{ ('&category=' ~ category_filter) if category_filter else '' }}" class="leave-kpi-card {{ 'active' if status_filter == 'new' }}">
+    <div>
+      <div class="leave-kpi-val">{{ stats.new }}</div>
+      <div class="leave-kpi-lbl">New</div>
+    </div>
+    <span class="leave-kpi-icon">{{ icon('message') }}</span>
+  </a>
+  <a href="/feedback?status=in_review{{ ('&category=' ~ category_filter) if category_filter else '' }}" class="leave-kpi-card {{ 'active' if status_filter == 'in_review' }}">
+    <div>
+      <div class="leave-kpi-val">{{ stats.in_review }}</div>
+      <div class="leave-kpi-lbl">In review</div>
+    </div>
+    <span class="leave-kpi-icon">{{ icon('clock') }}</span>
+  </a>
+  <a href="/feedback?status=resolved{{ ('&category=' ~ category_filter) if category_filter else '' }}" class="leave-kpi-card {{ 'active' if status_filter == 'resolved' }}">
+    <div>
+      <div class="leave-kpi-val">{{ stats.resolved }}</div>
+      <div class="leave-kpi-lbl">Resolved</div>
+    </div>
+    <span class="leave-kpi-icon">{{ icon('check-circle') }}</span>
+  </a>
 </div>
 
 <div class="card mb-3">
   <div class="card-body">
-    <form method="get" action="/feedback" class="form-row">
-      <div class="field">
+    <form method="get" action="/feedback" class="form-row cols-3">
+      <div class="field m-0">
         <label for="fbStatus">Status</label>
         <select id="fbStatus" name="status">
           <option value="">All statuses</option>
@@ -29,7 +53,7 @@
           {% endfor %}
         </select>
       </div>
-      <div class="field">
+      <div class="field m-0">
         <label for="fbCategory">Category</label>
         <select id="fbCategory" name="category">
           <option value="">All categories</option>
@@ -38,7 +62,7 @@
           {% endfor %}
         </select>
       </div>
-      <div class="field" style="align-self:end">
+      <div class="field m-0" style="display:flex;align-items:flex-end;gap:8px">
         <button class="btn btn-primary" type="submit">Filter</button>
         {% if status_filter or category_filter %}
           <a class="btn" href="/feedback">Reset</a>
@@ -48,50 +72,113 @@
   </div>
 </div>
 
-{% if items %}
-  <div class="stack">
-    {% for item in items %}
-      <div class="card mb-3">
-        <div class="card-head">
-          <div>
-            <strong>{{ category_labels.get(item.category, item.category) }}</strong>
-            <span class="sub"> · {{ item.ref_code }} · {{ item.created_at | nice_date('%d %b %Y') }}</span>
-          </div>
-          <span class="chip {{ 'chip-warn' if item.status == 'new' else ('chip-info' if item.status == 'in_review' else 'chip-ok') }}">
-            {{ status_labels.get(item.status, item.status) }}
-          </span>
-        </div>
-        <div class="card-body">
-          <p class="mb-3" style="white-space:pre-wrap">{{ item.message }}</p>
-          <form method="post" action="/feedback/{{ item.id }}/update" class="form-row">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <input type="hidden" name="status_filter" value="{{ status_filter }}">
-            <input type="hidden" name="category_filter" value="{{ category_filter }}">
-            <div class="field" style="min-width:160px;max-width:200px">
-              <label for="st-{{ item.id }}">Status</label>
-              <select id="st-{{ item.id }}" name="status">
-                {% for code, label in statuses %}
-                  <option value="{{ code }}" {{ 'selected' if item.status == code }}>{{ label }}</option>
-                {% endfor %}
-              </select>
-            </div>
-            <div class="field" style="flex:1;min-width:220px">
-              <label for="nt-{{ item.id }}">Internal HR / Admin notes</label>
-              <input id="nt-{{ item.id }}" type="text" name="hr_notes" maxlength="2000" value="{{ item.hr_notes or '' }}" placeholder="Action taken or internal note…">
-            </div>
-            <div class="field" style="align-self:end">
-              <button class="btn btn-sm btn-primary" type="submit">Save</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    {% endfor %}
+<div class="card">
+  <div class="card-head">
+    <h2>Feedback inbox</h2>
+    <span class="spacer"></span>
+    <span class="sub">{{ items | length }} showing</span>
   </div>
-{% else %}
-  <div class="card">
-    <div class="card-body">
-      <p class="sub mb-0">No anonymous feedback matches the current filter yet.</p>
+  {% if items %}
+    <div class="table-wrap">
+      <table class="data stack">
+        <thead>
+          <tr>
+            <th>Reference</th>
+            <th>Category</th>
+            <th>Message</th>
+            <th>Status</th>
+            <th>Notes</th>
+            <th class="actions-cell">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+            <tr>
+              <td data-label="Reference">
+                <strong>{{ item.ref_code }}</strong>
+                <span class="sub">{{ item.created_at | nice_date('%d %b %Y') }}</span>
+              </td>
+              <td data-label="Category">
+                <span class="chip chip-ghost">{{ category_labels.get(item.category, item.category) }}</span>
+              </td>
+              <td data-label="Message" style="max-width:420px">
+                <div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">{{ item.message }}</div>
+              </td>
+              <td data-label="Status">
+                <span class="chip {{ 'chip-warn' if item.status == 'new' else ('chip-info' if item.status == 'in_review' else 'chip-ok') }}">
+                  {{ status_labels.get(item.status, item.status) }}
+                </span>
+              </td>
+              <td data-label="Notes">
+                {% if item.hr_notes %}
+                  <span class="sub" style="display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;max-width:180px">{{ item.hr_notes }}</span>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+              <td class="actions-cell" style="white-space:nowrap">
+                <button type="button" class="btn btn-sm btn-primary" data-open-dialog="fb-view-{{ item.id }}">View</button>
+                {% if item.can_delete %}
+                  <form method="post" action="/feedback/{{ item.id }}/delete" class="d-inline"
+                        data-confirm="Permanently delete feedback {{ item.ref_code }}? This cannot be undone.">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <input type="hidden" name="status_filter" value="{{ status_filter }}">
+                    <input type="hidden" name="category_filter" value="{{ category_filter }}">
+                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-  </div>
-{% endif %}
+  {% else %}
+    <div class="card-body">
+      <div class="empty-state p-xl">No anonymous feedback matches the current filter yet.</div>
+    </div>
+  {% endif %}
+</div>
+
+{% for item in items %}
+  <dialog id="fb-view-{{ item.id }}" class="modal-dialog modal-md no-print" aria-labelledby="fbTitle-{{ item.id }}">
+    <div class="modal-head">
+      <div>
+        <h3 id="fbTitle-{{ item.id }}">{{ item.ref_code }} · {{ category_labels.get(item.category, item.category) }}</h3>
+        <div class="sub">{{ item.created_at | nice_date('%d %b %Y') }} · {{ item.age_days }} day(s) old</div>
+      </div>
+      <button type="button" class="btn btn-sm" data-close-dialog="fb-view-{{ item.id }}" aria-label="Close">&times;</button>
+    </div>
+    <form method="post" action="/feedback/{{ item.id }}/update">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="status_filter" value="{{ status_filter }}">
+      <input type="hidden" name="category_filter" value="{{ category_filter }}">
+      <div class="modal-body">
+        <div class="field">
+          <label>Feedback message</label>
+          <div class="p-sm r-md bg-subtle" style="white-space:pre-wrap;line-height:1.5">{{ item.message }}</div>
+        </div>
+        <div class="field">
+          <label for="st-{{ item.id }}">Status</label>
+          <select id="st-{{ item.id }}" name="status">
+            {% for code, label in statuses %}
+              <option value="{{ code }}" {{ 'selected' if item.status == code }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field mb-0">
+          <label for="nt-{{ item.id }}">Internal HR / Admin notes</label>
+          <textarea id="nt-{{ item.id }}" name="hr_notes" rows="3" maxlength="2000" placeholder="Action taken or internal note…">{{ item.hr_notes or '' }}</textarea>
+        </div>
+        {% if not item.can_delete %}
+          <p class="sub mt-2 mb-0">Retention policy: can be deleted after 60 days ({{ item.days_until_delete }} day(s) remaining).</p>
+        {% endif %}
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" data-close-dialog="fb-view-{{ item.id }}">Close</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+{% endfor %}
 {% endblock %}

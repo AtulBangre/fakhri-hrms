@@ -84,3 +84,32 @@ def update_feedback_entry(
     if err:
         return redirect(dest, err=err)
     return redirect(dest, ok=msg)
+
+
+@router.post("/feedback/{feedback_id}/delete")
+def delete_feedback_entry(
+    feedback_id: int,
+    user: SessionUser = Depends(_require_admin_or_hr),
+    storage=Depends(get_storage),
+    csrf: str = Form("", alias="_csrf"),
+    status_filter: str = Form(""),
+    category_filter: str = Form(""),
+):
+    verify_form_csrf(user, csrf)
+    try:
+        ref_code = feedback_service.delete_feedback(storage, feedback_id, actor=user.username)
+        msg = f"Feedback {ref_code} deleted."
+        err = None
+    except feedback_service.FeedbackError as exc:
+        msg = None
+        err = str(exc)
+
+    qs = []
+    if status_filter.strip():
+        qs.append(f"status={status_filter.strip()}")
+    if category_filter.strip():
+        qs.append(f"category={category_filter.strip()}")
+    dest = "/feedback" + (f"?{'&'.join(qs)}" if qs else "")
+    if err:
+        return redirect(dest, err=err)
+    return redirect(dest, ok=msg)

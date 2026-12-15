@@ -13,11 +13,14 @@ import hashlib
 import hmac
 import json
 import secrets
+from datetime import datetime, timezone
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
 from ..db import Storage, utcnow_iso
+
+DELETE_MIN_DAYS = 60
 
 CATEGORIES: tuple[tuple[str, str], ...] = (
     ("workplace", "Workplace & Culture"),
@@ -155,7 +158,28 @@ def list_feedback(
         """,
         tuple(params),
     )
-    return [dict(r) for r in rows]
+    now_dt = datetime.now(timezone.utc)
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        age = _age_days(str(item.get("created_at") or ""), now_dt=now_dt)
+        item["age_days"] = age
+        item["can_delete"] = age >= DELETE_MIN_DAYS
+        item["days_until_delete"] = max(0, DELETE_MIN_DAYS - age)
+        items.append(item)
+    return items
+
+
+def _age_days(created_at: str, *, now_dt: datetime | None = None) -> int:
+    """Return whole UTC days elapsed since ``created_at``."""
+    try:
+        dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        ref = now_dt or datetime.now(timezone.utc)
+        return max(0, (ref - dt).days)
+    except ValueError:
+        return 0
 
 
 def feedback_stats(storage: Storage) -> dict[str, int]:
@@ -201,3 +225,28 @@ def update_feedback(
         entity_id=feedback_id,
         detail=f"ref={existing['ref_code']} status={clean_status}",
     )
+
+
+def delete_feedback(storage: Storage, feedback_id: int, *, actor: str) -> str:
+    """Permanently delete a feedback entry only once it is at least 60 days old."""
+    existing = storage.query_one(
+        "SELECT id, ref_code, created_at FROM anonymous_feedback WHERE id = ?",
+        (feedback_id,),
+    )
+    if existing is None:
+        raise FeedbackError("Feedback entry not found.")
+    age = _age_days(str(existing["created_at"] or ""))
+    if age < DELETE_MIN_DAYS:
+        remaining = DELETE_MIN_DAYS - age
+        raise FeedbackError(
+            f"Feedback can only be deleted after {DELETE_MIN_DAYS} days ({remaining} day(s) remaining)."
+        )
+    storage.execute("DELETE FROM anonymous_feedback WHERE id = ?", (feedback_id,))
+    storage.audit(
+        actor=actor,
+        action="feedback_deleted",
+        entity="anonymous_feedback",
+        entity_id=feedback_id,
+        detail=f"ref={existing['ref_code']} age_days={age}",
+    )
+    return str(existing["ref_code"])

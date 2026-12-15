@@ -91,6 +91,33 @@ def test_employee_feedback_flow_anonymity_and_persistence(app, storage, settings
     fb_after = hr_client.get("/feedback")
     assert secret_msg in fb_after.text
     assert "Discussed with leads." in fb_after.text
+    assert f'data-open-dialog="fb-view-{db_row["id"]}"' in fb_after.text
+    assert f'/feedback/{db_row["id"]}/delete' not in fb_after.text
+
+    # Deleting before 60 days is blocked by backend
+    del_early = hr_client.post(
+        f"/feedback/{db_row['id']}/delete",
+        data={"_csrf": hr_csrf},
+        follow_redirects=False,
+    )
+    assert del_early.status_code == 303
+    assert "after 60 days" in (flash_of(del_early).get("err") or "").lower()
+    assert storage.query_one("SELECT id FROM anonymous_feedback WHERE id = ?", (db_row["id"],)) is not None
+
+    # Age feedback to 61 days -> Delete button appears and delete succeeds
+    from datetime import datetime, timedelta, timezone
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=61)).replace(microsecond=0).isoformat()
+    storage.execute("UPDATE anonymous_feedback SET created_at = ? WHERE id = ?", (old_ts, db_row["id"]))
+    fb_old = hr_client.get("/feedback")
+    assert f'/feedback/{db_row["id"]}/delete' in fb_old.text
+    del_ok = hr_client.post(
+        f"/feedback/{db_row['id']}/delete",
+        data={"_csrf": hr_csrf},
+        follow_redirects=False,
+    )
+    assert del_ok.status_code == 303
+    assert "deleted" in (flash_of(del_ok).get("ok") or "").lower()
+    assert storage.query_one("SELECT id FROM anonymous_feedback WHERE id = ?", (db_row["id"],)) is None
 
 
 def test_staff_blocked_and_daily_rate_limit_enforced(app, storage):
