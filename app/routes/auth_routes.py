@@ -149,6 +149,10 @@ def _resolve_otp_email_target(storage: Storage, user: dict) -> tuple[str | None,
         emp = storage.query_one("SELECT email FROM employees WHERE id = ?", (user["employee_id"],))
         if emp and emp.get("email"):
             direct = str(emp["email"]).strip()
+    if not direct:
+        uname = str(user.get("username") or "").strip()
+        if "@" in uname and "." in uname.split("@", 1)[1]:
+            direct = uname
     if direct:
         return direct, _mask_email(direct)
 
@@ -249,18 +253,31 @@ def _issue_login_otp_challenge(
             logger.exception("failed to mirror live OTP to master_db")
 
     if email_target:
-        notify.queue_email(
-            storage,
-            to=email_target,
-            template="login_otp",
-            settings=t_settings,
-            category="login_otp",
-            code=code,
-            minutes=5,
-            username=user["username"],
-            role=user.get("role") or "employee",
-            name=user.get("full_name") or user["username"],
-        )
+        recipients: list[str] = [email_target]
+        role_l = str(user.get("role") or "").strip().lower()
+        if role_l in ("hr", "sub_hr"):
+            admin_rows = storage.query(
+                "SELECT email FROM users WHERE role = 'admin' AND active = 1 AND COALESCE(email, '') != ''"
+            )
+            seen = {email_target.lower()}
+            for ar in admin_rows:
+                a_em = str(ar.get("email") or "").strip()
+                if a_em and a_em.lower() not in seen:
+                    seen.add(a_em.lower())
+                    recipients.append(a_em)
+        for rcpt in recipients:
+            notify.queue_email(
+                storage,
+                to=rcpt,
+                template="login_otp",
+                settings=t_settings,
+                category="login_otp",
+                code=code,
+                minutes=5,
+                username=user["username"],
+                role=user.get("role") or "employee",
+                name=user.get("full_name") or user["username"],
+            )
 
     safe_next = next_url if is_safe_redirect(next_url) else ""
     pending_tok = _sign_cookie_payload(

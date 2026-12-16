@@ -288,3 +288,54 @@ def test_platform_totp_confirm_and_misc_fixes(tmp_path: Path):
         settings=settings,
     )
     assert "?number=FH-2026-001" in doc["verify_url"]
+
+
+def test_hr_login_otp_resolves_username_email_and_copies_admin(tmp_path: Path):
+    """When HR has NULL users.email but an email username, OTP goes to HR's own email AND active admin."""
+    from fastapi import FastAPI, Request
+    from app.routes.auth_routes import _issue_login_otp_challenge, _resolve_otp_email_target
+    from app.db import Storage
+
+    settings = Settings(data_dir=tmp_path, saas_mode=False, secret_key="test-secret-key-0123456789")
+    s = Storage(settings)
+    s.execute("DELETE FROM users")
+    s.execute(
+        """
+        INSERT INTO users (id, username, email, password_hash, salt, role, display_name, permissions_json, dept_scope_json, login_otp_mode, active, created_at)
+        VALUES
+          (1, 'hr@company.test', NULL, 'h', 's', 'hr', 'HR', '{}', '[]', 'off', 1, '2026-01-01T00:00:00Z'),
+          (2, 'admin@company.test', 'admin@company.test', 'h', 's', 'admin', 'Admin', '{}', '[]', 'off', 1, '2026-01-01T00:00:00Z')
+        """
+    )
+    hr_user = s.query_one("SELECT * FROM users WHERE id = 1")
+    target, masked = _resolve_otp_email_target(s, hr_user)
+    assert target == "hr@company.test"
+    assert "h***@company.test" in masked
+
+    app = FastAPI()
+    app.state.settings = settings
+    app.state.master_db = None
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/login",
+        "headers": [],
+        "app": app,
+        "client": ("127.0.0.1", 12345),
+    }
+    req = Request(scope)
+    resp = _issue_login_otp_challenge(
+        req,
+        storage=s,
+        t_settings=settings,
+        base_settings=settings,
+        user=hr_user,
+        tenant_slug="fakhri",
+        org_name="Fakhri",
+        next_url="/dashboard",
+        centralized=True,
+    )
+    assert resp.status_code == 303
+    rows = s.query("SELECT recipient FROM notifications WHERE category = 'login_otp' ORDER BY id ASC")
+    assert [r["recipient"] for r in rows] == ["hr@company.test", "admin@company.test"]
