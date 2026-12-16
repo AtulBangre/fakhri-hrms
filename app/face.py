@@ -100,7 +100,7 @@ class FaceService:
         self._max_concurrent = max(1, int(getattr(settings, "face_max_concurrent", 4)))
         self._slots = threading.BoundedSemaphore(self._max_concurrent)
         self._queue_wait = float(getattr(settings, "face_queue_wait", 1.5))
-        self._scan_timeout = float(getattr(settings, "face_scan_timeout", 8.0))
+        self._scan_timeout = float(getattr(settings, "face_scan_timeout", 20.0))
         self._breaker_failures = max(1, int(getattr(settings, "face_breaker_failures", 3)))
         self._breaker_seconds = float(getattr(settings, "face_breaker_seconds", 30.0))
         self._state_lock = threading.Lock()

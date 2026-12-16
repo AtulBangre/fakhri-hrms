@@ -91,7 +91,7 @@ class Settings:
     #: ``face_queue_wait`` seconds for a slot, then the gate is told to scan again.
     face_max_concurrent: int = field(default_factory=lambda: int(_env("HRMS_FACE_MAX_CONCURRENT", "4")))
     face_queue_wait: float = field(default_factory=lambda: float(_env("HRMS_FACE_QUEUE_WAIT", "1.5")))
-    face_scan_timeout: float = field(default_factory=lambda: float(_env("HRMS_FACE_SCAN_TIMEOUT", "8")))
+    face_scan_timeout: float = field(default_factory=lambda: float(_env("HRMS_FACE_SCAN_TIMEOUT", "20")))
     #: After this many timeouts / 5xx in a row, treat the Face API as down for a while.
     face_breaker_failures: int = field(default_factory=lambda: int(_env("HRMS_FACE_BREAKER_FAILURES", "3")))
     face_breaker_seconds: float = field(default_factory=lambda: float(_env("HRMS_FACE_BREAKER_SECONDS", "30")))
