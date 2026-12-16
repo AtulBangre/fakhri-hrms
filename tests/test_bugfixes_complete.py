@@ -339,3 +339,51 @@ def test_hr_login_otp_resolves_username_email_and_copies_admin(tmp_path: Path):
     assert resp.status_code == 303
     rows = s.query("SELECT recipient FROM notifications WHERE category = 'login_otp' ORDER BY id ASC")
     assert [r["recipient"] for r in rows] == ["hr@company.test", "admin@company.test"]
+
+
+def test_employee_profile_completeness_and_filters(tmp_path: Path):
+    """Profile completeness detects missing fields and filters incomplete vs complete employees."""
+    from app.db import Storage
+    from app.services import employees as emp_svc
+
+    settings = Settings(data_dir=tmp_path, saas_mode=False, secret_key="test-secret-key-0123456789")
+    s = Storage(settings)
+    now = "2026-12-16T00:00:00Z"
+    s.execute(
+        """
+        INSERT INTO employees (
+            code, name, email, phone, face_id, department, designation, joined_on,
+            date_of_birth, bank_name, account_number, ifsc, pan, aadhaar_last4,
+            address, emergency_contact, status, monthly_gross, created_at, updated_at
+        ) VALUES
+          ('E01', 'Complete Emp', 'e1@test.com', '9999999991', 'face1', 'IT', 'Dev', '2025-01-01',
+           '1995-05-05', 'SBI', '1234567890', 'SBIN0000001', 'ABCDE1234F', '1234',
+           'Indore', '9999999992', 'active', 30000, ?, ?),
+          ('E02', 'Incomplete Emp', '', '9999999993', NULL, '', 'Teacher', '',
+           '', 'SBI', '1234567891', 'SBIN0000001', '', '5678',
+           '', '', 'active', 20000, ?, ?)
+        """,
+        (now, now, now, now),
+    )
+
+    complete_emp = emp_svc.get_employee_by_code(s, "E01")
+    incomplete_emp = emp_svc.get_employee_by_code(s, "E02")
+    c1 = emp_svc.employee_profile_completeness(complete_emp)
+    c2 = emp_svc.employee_profile_completeness(incomplete_emp)
+
+    assert c1["is_complete"] is True
+    assert c1["percent"] == 100
+    assert c1["missing_count"] == 0
+
+    assert c2["is_complete"] is False
+    assert c2["missing_count"] == 8
+    assert "Email" in c2["missing_labels"]
+    assert "Face" in c2["missing_labels"]
+    assert "PAN" in c2["missing_labels"]
+
+    st = emp_svc.stats(s)
+    assert st["incomplete_profiles"] == 1
+    assert emp_svc.count_employees(s, profile="incomplete") == 1
+    assert emp_svc.count_employees(s, profile="complete") == 1
+    inc_list = emp_svc.list_employees(s, profile="incomplete")
+    assert [e["code"] for e in inc_list] == ["E02"]

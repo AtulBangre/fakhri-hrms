@@ -86,6 +86,7 @@ def list_page(
     department: str | None = None,
     shift_id: str | None = None,
     work_mode: str | None = None,
+    profile: str | None = None,
     status: str = "active",
     page: int = 1,
     sort: str = "name",
@@ -94,11 +95,11 @@ def list_page(
     sort = sort if sort in employees_service.EMPLOYEE_SORTS else "name"
     direction = "desc" if dir == "desc" else "asc"
     total_count = employees_service.count_employees(
-        storage, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status
+        storage, q=q, department=department, shift_id=shift_id, work_mode=work_mode, profile=profile, status=status
     )
     pager = paginate(total_count, page, PER_PAGE)
     people = employees_service.list_employees(
-        storage, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status, limit=PER_PAGE, offset=pager["offset"],
+        storage, q=q, department=department, shift_id=shift_id, work_mode=work_mode, profile=profile, status=status, limit=PER_PAGE, offset=pager["offset"],
         sort=sort, direction=direction,
     )
     if user.role == "staff":
@@ -107,9 +108,11 @@ def list_page(
         scope = get_user_rbac(storage, user.id)["dept_scope"]
         if scope:
             people = filter_by_dept_scope(people, scope)
+    for person in people:
+        person["completeness"] = employees_service.employee_profile_completeness(person)
     shifts = storage.query("SELECT * FROM shifts ORDER BY is_default DESC, name ASC")
     export_query = urlencode(
-        {k: v for k, v in (("q", q or ""), ("department", department or ""), ("status", status or "all"), ("shift_id", shift_id or ""), ("work_mode", work_mode or "")) if v}
+        {k: v for k, v in (("q", q or ""), ("department", department or ""), ("status", status or "all"), ("shift_id", shift_id or ""), ("work_mode", work_mode or ""), ("profile", profile or "")) if v}
     )
     return render(
         request,
@@ -120,7 +123,7 @@ def list_page(
         stats=employees_service.stats(storage),
         departments=employees_service.departments(storage),
         shifts=shifts,
-        filters={"q": q or "", "department": department or "", "shift_id": shift_id or "", "work_mode": work_mode or "", "status": status, "sort": sort, "dir": direction},
+        filters={"q": q or "", "department": department or "", "shift_id": shift_id or "", "work_mode": work_mode or "", "profile": profile or "", "status": status, "sort": sort, "dir": direction},
         pager=pager,
         missing_face={row["id"] for row in employees_service.employees_missing_face(storage)},
         export_query=export_query,
@@ -808,6 +811,7 @@ def detail(
         active="employees",
         user=user,
         employee=employee,
+        completeness=employees_service.employee_profile_completeness(employee),
         active_tab=tab if tab in PROFILE_TABS else ("attendance" if month_asked else "overview"),
         back_url=return_target(back, "/employees"),
         manager=manager,

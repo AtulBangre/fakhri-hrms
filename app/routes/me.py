@@ -147,6 +147,7 @@ def dashboard(
         active="me",
         user=user,
         employee=employee,
+        completeness=employees_service.employee_profile_completeness(employee),
         today=today,
         today_row=row,
         checkout_after=checkout_after,

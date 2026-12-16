@@ -99,6 +99,63 @@ EMPLOYEE_SORTS = {
 }
 
 
+PROFILE_COMPLETENESS_FIELDS: tuple[tuple[str, str], ...] = (
+    ("email", "Email"),
+    ("phone", "Phone"),
+    ("face_id", "Face"),
+    ("department", "Department"),
+    ("designation", "Designation"),
+    ("joined_on", "Joined date"),
+    ("date_of_birth", "DOB"),
+    ("bank_name", "Bank name"),
+    ("account_number", "Account no."),
+    ("ifsc", "IFSC"),
+    ("pan", "PAN"),
+    ("aadhaar_last4", "Aadhaar"),
+    ("address", "Address"),
+    ("emergency_contact", "Emergency contact"),
+)
+
+_INCOMPLETE_PROFILE_SQL = "(" + " OR ".join(
+    f"COALESCE(trim(CAST(e.{col} AS TEXT)), '') = ''" for col, _ in PROFILE_COMPLETENESS_FIELDS
+) + ")"
+
+
+def employee_profile_completeness(emp: dict[str, Any] | None) -> dict[str, Any]:
+    """Compute profile completion percentage and missing field labels for an employee."""
+    if not emp:
+        total = len(PROFILE_COMPLETENESS_FIELDS)
+        return {
+            "percent": 0,
+            "completed": 0,
+            "total": total,
+            "missing_count": total,
+            "missing_keys": [k for k, _ in PROFILE_COMPLETENESS_FIELDS],
+            "missing_labels": [lbl for _, lbl in PROFILE_COMPLETENESS_FIELDS],
+            "is_complete": False,
+        }
+    missing_keys: list[str] = []
+    missing_labels: list[str] = []
+    for key, label in PROFILE_COMPLETENESS_FIELDS:
+        val = emp.get(key)
+        if val is None or str(val).strip() == "":
+            missing_keys.append(key)
+            missing_labels.append(label)
+    total = len(PROFILE_COMPLETENESS_FIELDS)
+    missing_count = len(missing_keys)
+    completed = total - missing_count
+    percent = int(round((completed * 100.0) / total)) if total else 100
+    return {
+        "percent": percent,
+        "completed": completed,
+        "total": total,
+        "missing_count": missing_count,
+        "missing_keys": missing_keys,
+        "missing_labels": missing_labels,
+        "is_complete": missing_count == 0,
+    }
+
+
 def _employee_filters(
     storage: Storage,
     q: str | None,
@@ -106,6 +163,7 @@ def _employee_filters(
     status: str,
     shift_id: str | int | None = None,
     work_mode: str | None = None,
+    profile: str | None = None,
 ) -> tuple[str, list[Any]]:
     """Shared WHERE clause, so a list and its count always agree."""
     clauses: list[str] = []
@@ -122,6 +180,12 @@ def _employee_filters(
             clauses.append("e.remote_work_enabled = 1")
         elif wm in ("office", "onsite", "on_site"):
             clauses.append("COALESCE(e.remote_work_enabled, 0) = 0")
+    if profile:
+        pf = str(profile).strip().lower()
+        if pf == "incomplete":
+            clauses.append(_INCOMPLETE_PROFILE_SQL)
+        elif pf == "complete":
+            clauses.append(f"NOT {_INCOMPLETE_PROFILE_SQL}")
     if shift_id is not None and str(shift_id).strip() and str(shift_id).strip().lower() != "all":
         try:
             sid = int(str(shift_id).strip())
@@ -149,13 +213,14 @@ def list_employees(
     department: str | None = None,
     shift_id: str | int | None = None,
     work_mode: str | None = None,
+    profile: str | None = None,
     status: str = "active",
     limit: int = 50,
     offset: int = 0,
     sort: str = "name",
     direction: str = "asc",
 ) -> list[dict[str, Any]]:
-    where, params = _employee_filters(storage, q, department, status, shift_id, work_mode=work_mode)
+    where, params = _employee_filters(storage, q, department, status, shift_id, work_mode=work_mode, profile=profile)
     params.extend([limit, offset])
     # Only names from our own table reach the SQL. Blanks stay last in both directions.
     column = EMPLOYEE_SORTS.get(sort, EMPLOYEE_SORTS["name"])
@@ -182,8 +247,9 @@ def count_employees(
     department: str | None = None,
     shift_id: str | int | None = None,
     work_mode: str | None = None,
+    profile: str | None = None,
 ) -> int:
-    where, params = _employee_filters(storage, q, department, status, shift_id, work_mode=work_mode)
+    where, params = _employee_filters(storage, q, department, status, shift_id, work_mode=work_mode, profile=profile)
     return int(storage.scalar(f"SELECT COUNT(*) AS n FROM employees e {where}", params))
 
 
@@ -235,14 +301,16 @@ def departments(storage: Storage) -> list[str]:
 
 
 def stats(storage: Storage) -> dict[str, Any]:
+    inc_expr = _INCOMPLETE_PROFILE_SQL.replace("e.", "")
     row = storage.query_one(
-        """
+        f"""
         SELECT
             COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS active,
             COALESCE(SUM(CASE WHEN status = 'active' AND remote_work_enabled = 1 THEN 1 ELSE 0 END), 0) AS remote_work,
             COALESCE(SUM(CASE WHEN status = 'active' AND face_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS face_enrolled,
-            COALESCE(SUM(CASE WHEN status = 'active' THEN monthly_gross ELSE 0 END), 0) AS monthly_payroll
+            COALESCE(SUM(CASE WHEN status = 'active' THEN monthly_gross ELSE 0 END), 0) AS monthly_payroll,
+            COALESCE(SUM(CASE WHEN status = 'active' AND {inc_expr} THEN 1 ELSE 0 END), 0) AS incomplete_profiles
         FROM employees
         """
     ) or {}
@@ -251,6 +319,7 @@ def stats(storage: Storage) -> dict[str, Any]:
     remote = int(row.get("remote_work") or 0)
     enrolled = int(row.get("face_enrolled") or 0)
     payroll = float(row.get("monthly_payroll") or 0)
+    incomplete_profiles = int(row.get("incomplete_profiles") or 0)
     return {
         "total": total,
         "active": active,
@@ -259,6 +328,7 @@ def stats(storage: Storage) -> dict[str, Any]:
         "face_enrolled": enrolled,
         "missing_face": active - enrolled,
         "monthly_payroll": payroll,
+        "incomplete_profiles": incomplete_profiles,
     }
 
 
