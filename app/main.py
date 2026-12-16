@@ -421,6 +421,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             hdrs = SECURITY_HEADERS
         for name, value in hdrs.items():
             response.headers.setdefault(name, value)
+        if getattr(request.state, "tenant_slug", None) is not None or request.url.path in ("/login", "/verify-payslip"):
+            response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
         elapsed_ms = (time.perf_counter() - started) * 1000
         response.headers["X-Processing-Time-Ms"] = f"{elapsed_ms:.1f}"
         if settings.saas_mode:

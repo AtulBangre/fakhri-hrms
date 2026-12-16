@@ -113,7 +113,7 @@
   var wakeLock = null;
   var flashTimer = null;
 
-  var SCAN_INTERVAL_MS = 800;   // was 1400: fast continuous scan
+  var SCAN_INTERVAL_MS = 1200;  // balanced continuous scan without overloading 1-OCPU FaceAPI
   var HOLD_SUCCESS_MS = 1600;   // was 2600
   var HOLD_NOTICE_MS = 1400;    // was 1700
   var HOLD_ERROR_MS = 1800;     // was 2200

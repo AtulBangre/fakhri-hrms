@@ -677,6 +677,39 @@ def generate_run(
     from . import deductions as deductions_service
     deductions_service.sync_attendance_fines(storage, period, actor=actor)
 
+    # Pre-compute read-only slips, loans, and arrears outside Storage._lock so
+    # concurrent web requests are never blocked while payroll runs.
+    month_end = orgtime.month_bounds(period)[1].isoformat()
+    precomputed: list[tuple[dict[str, Any], dict[str, Any], int | None, float, str | None]] = []
+    for employee in staff:
+        calc = compute_slip(storage, settings, employee, period)
+        active_loans = storage.query(
+            "SELECT * FROM employee_loans WHERE employee_id = ? AND status = 'active' AND remaining_balance > 0 "
+            "AND (disbursed_on IS NULL OR disbursed_on <= ?) ORDER BY id ASC",
+            (employee["id"], month_end),
+        )
+        loan_id = None
+        loan_emi = 0.0
+        loan_note = None
+        if active_loans:
+            loan_id = active_loans[0]["id"]
+            note_parts: list[str] = []
+            for l_row in active_loans:
+                emi = round(min(float(l_row["monthly_emi"]), float(l_row["remaining_balance"])), 2)
+                if emi > 0:
+                    loan_emi = round(loan_emi + emi, 2)
+                    note_parts.append(
+                        f"Loan #{l_row['id']} ({l_row['loan_type'].replace('_', ' ').title()}) EMI: ₹{numfmt.group(emi)}"
+                    )
+            loan_note = " · ".join(note_parts) or None
+        arrears_amt, arrears_lines = calculate_arrears_for_period(storage, settings, employee["id"], period)
+        calc["arrears"] = arrears_amt
+        calc["arrears_note"] = " · ".join(line["label"] for line in arrears_lines) or None
+        calc["arrears_detail"] = json.dumps(
+            [{"period": line["period"], "amount": line["amount"]} for line in arrears_lines]
+        ) if arrears_lines else None
+        precomputed.append((employee, calc, loan_id, loan_emi, loan_note))
+
     with storage.transaction():
         from . import payslip_templates as tpl_service
         default_tpl = tpl_service.get_default_template(storage)
@@ -715,39 +748,7 @@ def generate_run(
                    "basis_days": basis_days_for(storage, period)}
 
         now = utcnow_iso()
-        month_end = orgtime.month_bounds(period)[1].isoformat()
-        for employee in staff:
-            calc = compute_slip(storage, settings, employee, period)
-
-            # The EMI of an active loan disbursed by the end of this month is the default
-            # advance recovery; HR's own figure (advance_override) wins when there is one.
-            active_loans = storage.query(
-                "SELECT * FROM employee_loans WHERE employee_id = ? AND status = 'active' AND remaining_balance > 0 "
-                "AND (disbursed_on IS NULL OR disbursed_on <= ?) ORDER BY id ASC",
-                (employee["id"], month_end),
-            )
-            loan_id = None
-            loan_emi = 0.0
-            loan_note = None
-            if active_loans:
-                loan_id = active_loans[0]["id"]
-                note_parts: list[str] = []
-                for l_row in active_loans:
-                    emi = round(min(float(l_row["monthly_emi"]), float(l_row["remaining_balance"])), 2)
-                    if emi > 0:
-                        loan_emi = round(loan_emi + emi, 2)
-                        note_parts.append(
-                            f"Loan #{l_row['id']} ({l_row['loan_type'].replace('_', ' ').title()}) EMI: ₹{numfmt.group(emi)}"
-                        )
-                loan_note = " · ".join(note_parts) or None
-
-            # Back-dated raises: their own line, recomputed fresh on every recalculation
-            arrears_amt, arrears_lines = calculate_arrears_for_period(storage, settings, employee["id"], period)
-            calc["arrears"] = arrears_amt
-            calc["arrears_note"] = " · ".join(line["label"] for line in arrears_lines) or None
-            calc["arrears_detail"] = json.dumps(
-                [{"period": line["period"], "amount": line["amount"]} for line in arrears_lines]
-            ) if arrears_lines else None
+        for employee, calc, loan_id, loan_emi, loan_note in precomputed:
 
             _apply_adjustments(calc, kept.get(employee["id"]), loan_emi=loan_emi, loan_note=loan_note)
             emp_hold_row = holds.get(employee["id"]) or {}

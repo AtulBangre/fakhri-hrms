@@ -33,6 +33,7 @@ firebase-service-account.json
 deploy/active_upstream.caddy
 
 # Agent & launch video artifacts
+backups_prod_*/
 .agents/
 .claude/
 skills-lock.json

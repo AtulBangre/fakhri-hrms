@@ -17,7 +17,7 @@
   var clearBtn = document.getElementById("inboxClearBtn");
   var toast = document.getElementById("inboxToast");
   var csrfMeta = document.querySelector('meta[name="csrf-token"]');
-  var POLL_MS = 45000;
+  var POLL_MS = 60000;
   var LAST_KEY = "hrms-inbox-last-notified";
   var state = { items: [], unread: 0, pushKey: null };
 
