@@ -78,7 +78,7 @@
     if (scanBtn) scanBtn.disabled = true;
 
     navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user", width: { ideal: 960 }, height: { ideal: 720 } },
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
       audio: false
     }).then(function (mediaStream) {
       stream = mediaStream;
@@ -111,8 +111,11 @@
     setOval("scanning");
     setStatus("Verifying face…");
 
-    var width = video.videoWidth || 640;
-    var height = video.videoHeight || 480;
+    var srcW = video.videoWidth || 640;
+    var srcH = video.videoHeight || 480;
+    var scale = srcW > 480 ? (480 / srcW) : 1;
+    var width = Math.round(srcW * scale);
+    var height = Math.round(srcH * scale);
     canvas.width = width;
     canvas.height = height;
 
@@ -166,7 +169,7 @@
         setOval("bad");
         setStatus("No connection to the server. Try again or sign in with your password.", "bad");
       });
-    }, "image/jpeg", 0.92);
+    }, "image/jpeg", 0.82);
   }
 
   // Check if camera & FaceAPI are available
