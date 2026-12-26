@@ -62,22 +62,27 @@ def upload_document(
     category: str = Form("other"),
     title: str = Form(""),
     notes: str = Form(""),
-    file: UploadFile = File(...),
+    external_url: str = Form(""),
+    file: UploadFile | None = File(None),
 ):
     verify_form_csrf(user, csrf)
     from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     try:
-        data = read_capped(file.file)
-        enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
+        has_file = bool(file and getattr(file, "filename", ""))
+        data = read_capped(file.file) if has_file else None
+        if data:
+            enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
         records.add_document(
             storage, settings, employee_id=employee_id, data=data,
-            original_name=file.filename, category=category, title=title or None,
+            original_name=file.filename if has_file else None,
+            external_url=external_url or None,
+            category=category, title=title or None,
             notes=notes or None, uploaded_by=user.username,
         )
     except (UploadError, ValueError) as exc:
         return redirect("/documents", err=str(exc))
-    return redirect("/documents", ok="Document uploaded.")
+    return redirect("/documents", ok="Document saved.")
 
 
 @router.get("/documents/{document_id}/file", dependencies=[Depends(require_module("performance_docs"))])
@@ -104,6 +109,8 @@ def download_document(
         if not user_has_permission(storage, session, "letters_docs.manage"):
             raise HTTPException(status_code=403, detail="Permission 'letters_docs.manage' is required.")
         check_employee_dept_scope(storage, session, int(row["employee_id"]))
+    if row.get("external_url") and not row.get("stored_name"):
+        return RedirectResponse(row["external_url"], status_code=303)
     try:
         path = path_for(settings, "documents", row["stored_name"])
     except UploadError as exc:
@@ -167,21 +174,26 @@ def upload_my_document(
     csrf: str = Form("", alias="_csrf"),
     category: str = Form("other"),
     title: str = Form(""),
-    file: UploadFile = File(...),
+    external_url: str = Form(""),
+    file: UploadFile | None = File(None),
 ):
     verify_form_csrf(user, csrf)
     employee_id = int(user.employee_id or 0)
     try:
-        data = read_capped(file.file)
-        enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
+        has_file = bool(file and getattr(file, "filename", ""))
+        data = read_capped(file.file) if has_file else None
+        if data:
+            enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
         records.add_document(
             storage, settings, employee_id=employee_id, data=data,
-            original_name=file.filename, category=category, title=title or None,
+            original_name=file.filename if has_file else None,
+            external_url=external_url or None,
+            category=category, title=title or None,
             uploaded_by=user.username,
         )
     except (UploadError, ValueError) as exc:
         return redirect("/me/profile", err=str(exc), tab="documents")
-    return redirect("/me/profile", ok="Uploaded — HR will verify it.", tab="documents")
+    return redirect("/me/profile", ok="Saved — HR will verify it.", tab="documents")
 
 
 # ================================================================== ASSETS (HR)

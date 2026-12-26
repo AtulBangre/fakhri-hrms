@@ -387,3 +387,47 @@ def test_employee_profile_completeness_and_filters(tmp_path: Path):
     assert emp_svc.count_employees(s, profile="complete") == 1
     inc_list = emp_svc.list_employees(s, profile="incomplete")
     assert [e["code"] for e in inc_list] == ["E02"]
+
+
+def test_document_external_link_support_and_validation(tmp_path: Path):
+    """Documents support external https URLs, reject unsafe schemes, and delete cleanly."""
+    from app.db import Storage
+    from app.services import records as rec_svc
+
+    settings = Settings(data_dir=tmp_path, saas_mode=False, secret_key="test-secret-key-0123456789")
+    s = Storage(settings)
+    now = "2026-12-26T00:00:00Z"
+    cur = s.execute(
+        "INSERT INTO employees (code, name, status, monthly_gross, created_at, updated_at) VALUES ('D01', 'Doc User', 'active', 15000, ?, ?)",
+        (now, now),
+    )
+    emp_id = cur.lastrowid
+
+    doc = rec_svc.add_document(
+        s,
+        settings,
+        employee_id=emp_id,
+        external_url="https://drive.google.com/open?id=abc123",
+        category="bank_passbook",
+        title="SBI Passbook",
+        uploaded_by="hr",
+    )
+    assert doc["external_url"] == "https://drive.google.com/open?id=abc123"
+    assert doc["category"] == "bank_passbook"
+    assert doc["size"] == 0
+
+    try:
+        rec_svc.add_document(
+            s,
+            settings,
+            employee_id=emp_id,
+            external_url="javascript:alert(1)",
+            category="pan",
+            uploaded_by="hr",
+        )
+        assert False, "Expected ValueError for javascript: URL"
+    except ValueError as exc:
+        assert "https://" in str(exc)
+
+    rec_svc.delete_document(s, settings, doc["id"], actor="hr")
+    assert rec_svc.list_documents(s, employee_id=emp_id) == []

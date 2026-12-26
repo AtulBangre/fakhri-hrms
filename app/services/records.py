@@ -19,6 +19,7 @@ from . import orgtime
 DOC_CATEGORIES = {
     "aadhaar": "Aadhaar",
     "pan": "PAN",
+    "bank_passbook": "Bank passbook",
     "offer_letter": "Offer letter",
     "contract": "Contract",
     "resume": "Resume / CV",
@@ -30,13 +31,29 @@ DOC_CATEGORIES = {
 REQUIRED_DOCS = ("aadhaar", "pan")
 
 
+def _validate_external_url(url: str) -> str:
+    """Allow only http/https URLs with a valid host for external document links."""
+    from urllib.parse import urlparse
+
+    clean = (url or "").strip()
+    if not clean:
+        return ""
+    if len(clean) > 2048:
+        raise ValueError("Document link is too long (max 2048 characters).")
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Document link must start with https:// or http://.")
+    return clean
+
+
 def add_document(
     storage: Storage,
     settings: Settings,
     *,
     employee_id: int,
-    data: bytes,
-    original_name: str | None,
+    data: bytes | None = None,
+    original_name: str | None = None,
+    external_url: str | None = None,
     category: str,
     title: str | None = None,
     notes: str | None = None,
@@ -45,21 +62,41 @@ def add_document(
     employees_service.require_employee(storage, employee_id)
     if category not in DOC_CATEGORIES:
         category = "other"
-    stored = save_upload(settings, "documents", data, original_name=original_name)
+    clean_url = _validate_external_url(external_url or "")
+    if data:
+        stored = save_upload(settings, "documents", data, original_name=original_name)
+        filename = stored.filename
+        stored_name = stored.stored_name
+        mime = stored.mime
+        size = stored.size
+        sha256 = stored.sha256
+        ext_val = None
+        detail = f"{category}: {filename}"
+    elif clean_url:
+        filename = (title or f"{DOC_CATEGORIES[category]} link")[:120]
+        stored_name = ""
+        mime = "text/uri-list"
+        size = 0
+        sha256 = ""
+        ext_val = clean_url
+        detail = f"{category}: link"
+    else:
+        raise ValueError("Choose a file to upload or paste a valid document link (https://...).")
+
     cursor = storage.execute(
         """
         INSERT INTO documents (employee_id, category, title, filename, stored_name, mime, size,
-                               sha256, notes, uploaded_by, uploaded_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                               sha256, external_url, notes, uploaded_by, uploaded_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         (
-            employee_id, category, (title or DOC_CATEGORIES[category])[:120], stored.filename,
-            stored.stored_name, stored.mime, stored.size, stored.sha256, notes, uploaded_by,
+            employee_id, category, (title or DOC_CATEGORIES[category])[:120], filename,
+            stored_name, mime, size, sha256, ext_val, notes, uploaded_by,
             utcnow_iso(),
         ),
     )
     storage.audit(actor=uploaded_by, action="document_uploaded", entity="employee",
-                  entity_id=employee_id, detail=f"{category}: {stored.filename}")
+                  entity_id=employee_id, detail=detail)
     return get_document(storage, int(cursor.lastrowid))
 
 
@@ -104,7 +141,8 @@ def list_documents(
 
 def delete_document(storage: Storage, settings: Settings, document_id: int, *, actor: str | None = None) -> None:
     row = get_document(storage, document_id)
-    delete_file(settings, "documents", row["stored_name"])
+    if row.get("stored_name"):
+        delete_file(settings, "documents", row["stored_name"])
     storage.execute("DELETE FROM documents WHERE id = ?", (document_id,))
     storage.audit(actor=actor, action="document_deleted", entity="employee",
                   entity_id=row["employee_id"], detail=row["filename"])

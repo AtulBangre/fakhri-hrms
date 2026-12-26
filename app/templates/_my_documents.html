@@ -25,11 +25,15 @@
             </div>
           </div>
           <div class="field">
-            <label for="file">File</label>
-            <input id="file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required>
+            <label for="file">File (optional if link added)</label>
+            <input id="file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp">
             <div class="hint">PDF, JPG, PNG or WebP · up to 8 MB. Use your phone camera to photograph the document.</div>
           </div>
-          <button class="btn btn-primary btn-block" type="submit">Upload</button>
+          <div class="field">
+            <label for="external_url">Or document link (Google Drive / URL)</label>
+            <input id="external_url" name="external_url" type="url" placeholder="https://drive.google.com/...">
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">Save document</button>
         </form>
       </div>
     </div>
@@ -45,8 +49,13 @@
             <tr>
               <td data-label="Type"><span class="chip chip-info">{{ row.category_label }}</span></td>
               <td data-label="File" class="small">
-                <a href="/documents/{{ row.id }}/file">{{ row.filename }}</a>
-                <span class="sub muted">{{ sizes.get(row.id, '') }}</span>
+                {% if row.external_url %}
+                  <a href="{{ row.external_url }}" target="_blank" rel="noopener noreferrer">{{ row.title or row.filename }} ↗</a>
+                  <span class="sub muted">External link</span>
+                {% else %}
+                  <a href="/documents/{{ row.id }}/file">{{ row.filename }}</a>
+                  <span class="sub muted">{{ sizes.get(row.id, '') }}</span>
+                {% endif %}
               </td>
               <td data-label="Uploaded" class="small nowrap">{{ row.uploaded_at[:16].replace('T', ' ') }}</td>
               <td data-label="Status">

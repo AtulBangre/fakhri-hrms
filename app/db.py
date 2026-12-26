@@ -310,6 +310,7 @@ CREATE TABLE IF NOT EXISTS documents (
     mime        TEXT NOT NULL,
     size        INTEGER NOT NULL,
     sha256      TEXT NOT NULL,
+    external_url TEXT,
     notes       TEXT,
     uploaded_by TEXT,
     uploaded_at TEXT NOT NULL,
@@ -1026,6 +1027,9 @@ class Storage:
         "otp_codes": [
             ("code_encrypted", "TEXT NOT NULL DEFAULT ''"),
             ("target_email", "TEXT NOT NULL DEFAULT ''"),
+        ],
+        "documents": [
+            ("external_url", "TEXT"),
         ],
         "payslips": [
             ("tds", "REAL NOT NULL DEFAULT 0"),

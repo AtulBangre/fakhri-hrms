@@ -1075,21 +1075,25 @@ async def upload_document(
     category = str(form.get("category") or "other").strip()
     title = str(form.get("title") or "").strip() or None
     notes = str(form.get("notes") or "").strip() or None
+    external_url = str(form.get("external_url") or "").strip() or None
     file_item = form.get("file")
-    if not file_item or not getattr(file_item, "filename", ""):
-        return redirect(back, err="Choose a file to upload (PDF, JPG or PNG).")
+    has_file = bool(file_item and getattr(file_item, "filename", ""))
+    if not has_file and not external_url:
+        return redirect(back, err="Choose a file to upload or paste a valid document link (https://...).")
 
     try:
         from ..uploads import enforce_storage_quota
 
-        data = read_capped(file_item.file)
-        enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
+        data = read_capped(file_item.file) if has_file else None
+        if data:
+            enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(data))
         records.add_document(
             storage,
             settings,
             employee_id=employee_id,
             data=data,
-            original_name=file_item.filename,
+            original_name=file_item.filename if has_file else None,
+            external_url=external_url,
             category=category,
             title=title,
             notes=notes,
@@ -1098,7 +1102,7 @@ async def upload_document(
     except (UploadError, ValueError) as exc:
         return redirect(back, err=str(exc))
 
-    return redirect(back, ok="Document uploaded.")
+    return redirect(back, ok="Document saved.")
 
 
 @router.post("/{employee_id}/documents/{document_id}/delete")

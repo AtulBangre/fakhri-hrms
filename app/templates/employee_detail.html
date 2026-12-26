@@ -951,16 +951,22 @@
                 <input id="doc_title" name="title" type="text" placeholder="e.g. Signed Offer Letter, Degree Certificate">
               </div>
               <div class="field">
-                <label for="doc_file">File (PDF, PNG, JPG) *</label>
-                <input id="doc_file" name="file" type="file" required>
+                <label for="doc_file">File (PDF, PNG, JPG)</label>
+                <input id="doc_file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp">
               </div>
             </div>
-            <div class="field">
-              <label for="doc_notes">Notes / remarks</label>
-              <input id="doc_notes" name="notes" type="text" placeholder="Optional notes for HR audit">
+            <div class="form-row cols-2">
+              <div class="field">
+                <label for="doc_external_url">Or document link (Google Drive / URL)</label>
+                <input id="doc_external_url" name="external_url" type="url" placeholder="https://drive.google.com/...">
+              </div>
+              <div class="field">
+                <label for="doc_notes">Notes / remarks</label>
+                <input id="doc_notes" name="notes" type="text" placeholder="Optional notes for HR audit">
+              </div>
             </div>
             <div class="form-actions mt-2">
-              <button class="btn btn-primary btn-sm" type="submit">Upload document</button>
+              <button class="btn btn-primary btn-sm" type="submit">Save document</button>
             </div>
           </form>
         </div>
@@ -991,12 +997,16 @@
               <tr>
                 <td data-label="Title"><strong>{{ d.title }}</strong></td>
                 <td data-label="Category"><span class="chip chip-info t-cap">{{ d.category_label }}</span></td>
-                <td data-label="Filename" class="mono small">{{ d.filename }}</td>
-                <td data-label="Size" class="small muted">{{ (d.size / 1024) | round(1) }} KB</td>
+                <td data-label="Filename" class="mono small">{{ 'External link' if d.external_url else d.filename }}</td>
+                <td data-label="Size" class="small muted">{{ 'Link' if d.external_url else ((d.size / 1024) | round(1) | string ~ ' KB') }}</td>
                 <td data-label="Uploaded by" class="small">{{ d.uploaded_by or 'system' }}</td>
                 <td data-label="Date" class="small">{{ d.uploaded_at[:10] }}</td>
                 <td class="actions-cell">
-                  <a class="btn btn-sm btn-outline" href="/documents/{{ d.id }}/file" target="_blank">Download</a>
+                  {% if d.external_url %}
+                    <a class="btn btn-sm btn-outline" href="{{ d.external_url }}" target="_blank" rel="noopener noreferrer">Open link ↗</a>
+                  {% else %}
+                    <a class="btn btn-sm btn-outline" href="/documents/{{ d.id }}/file" target="_blank">Download</a>
+                  {% endif %}
                   <form class="d-inline" method="post" action="/employees/{{ employee.id }}/documents/{{ d.id }}/delete" data-confirm="Delete this document permanently?">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                     {{ return_field(request) }}
