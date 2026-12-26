@@ -179,6 +179,7 @@ def test_employees_stats_single_query_and_empty(storage):
         "face_enrolled": 0,
         "missing_face": 0,
         "monthly_payroll": 0.0,
+        "incomplete_profiles": 0,
     }
 
     e1 = emp_svc.create_employee(
