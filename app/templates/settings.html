@@ -281,60 +281,188 @@
 
     {% elif section == 'permissions' %}
     <div class="card mb-3" id="team" data-anchor-section>
-      <div class="card-head"><h3>Staff permissions &amp; login OTP</h3></div>
+      <div class="card-head">
+        <div>
+          <h3>Staff permissions &amp; login OTP</h3>
+          <div class="hint">Control role access, department visibility, and login OTP approval per staff user.</div>
+        </div>
+        <a class="btn btn-ghost btn-sm" href="/settings/logins#add-login">+ Add staff login</a>
+      </div>
       <div class="card-body">
         <form id="staffRbacForm" data-onsubmit="saveStaffRbac" data-args='["$event"]'>
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <div class="field"><label for="rbacUser">Staff user</label>
-            <select id="rbacUser" name="user_id" required data-onchange="loadStaffRbac" data-args='["$value"]'>
-              {% for u in users if u.role in ('hr', 'admin', 'staff') %}
-              <option value="{{ u.id }}">{{ u.username }} ({{ u.role }})</option>
+
+          <div class="grid-2">
+            <div class="field"><label for="rbacUser">Staff user</label>
+              <select id="rbacUser" name="user_id" required data-onchange="loadStaffRbac" data-args='["$value"]'>
+                {% for u in users if u.role in ('hr', 'admin', 'staff') %}
+                <option value="{{ u.id }}">{{ u.username }} ({{ u.role }})</option>
+                {% endfor %}
+              </select>
+              <div id="rbacSummaryHint" class="hint"></div>
+            </div>
+            <div class="field"><label for="rbacRole">Access role</label>
+              <select id="rbacRole" name="role" data-onchange="syncRbacUiState">
+                <option value="staff">Scoped staff (custom permissions)</option>
+                <option value="admin">Company admin (full access)</option>
+                <option value="hr">Legacy HR (full access)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field"><label for="rbacOtpMode">Login OTP security</label>
+              <select id="rbacOtpMode" name="login_otp_mode" data-onchange="syncRbacUiState">
+                <option value="off">Off (password / passkey only)</option>
+                <option value="self">Self OTP (sent to staff email/WhatsApp)</option>
+                <option value="approver">Approver OTP (sent to admin / designated approver)</option>
+              </select>
+            </div>
+            <div class="field"><label for="rbacApprover">Designated OTP approver</label>
+              <select id="rbacApprover" name="login_otp_approver_id">
+                <option value="">Auto (active company admin)</option>
+                {% for u in users if u.role in ('hr', 'admin', 'staff') and u.active %}
+                <option value="{{ u.id }}">{{ u.display_name or u.username }}</option>
+                {% endfor %}
+              </select>
+              <div id="rbacApproverHint" class="hint">Used only when Login OTP security is set to Approver OTP.</div>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="rbac-section-head">
+              <label>Department scope <span id="rbacDeptBadge" class="chip chip-muted">All departments</span></label>
+              <button type="button" class="btn btn-ghost btn-sm" data-onclick="clearDeptScope">All departments</button>
+            </div>
+            {% if departments %}
+            <div id="rbacDeptsGrid" class="pill-row">
+              {% for d in departments %}
+              <label class="rbac-dept-pill">
+                <input type="checkbox" name="dept_scope" value="{{ d }}">
+                <span>{{ d }}</span>
+              </label>
               {% endfor %}
-            </select>
+            </div>
+            <div class="hint">Leave all unchecked to allow access across every department.</div>
+            {% else %}
+            <div class="hint">No departments configured yet — all departments are included by default.</div>
+            {% endif %}
           </div>
-          <div class="field"><label for="rbacRole">Access role</label>
-            <select id="rbacRole" name="role">
-              <option value="staff">Scoped staff (custom permissions)</option>
-              <option value="admin">Company admin (full access)</option>
-              <option value="hr">Legacy HR (full access)</option>
-            </select>
-          </div>
-          <div class="field"><label for="rbacDepts">Department scope (hold Ctrl/Cmd for multiple; empty = all)</label>
-            <select id="rbacDepts" name="dept_scope" multiple size="3">
-              {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="field"><label for="rbacOtpMode">Login OTP security</label>
-            <select id="rbacOtpMode" name="login_otp_mode">
-              <option value="off">Off (password / passkey only)</option>
-              <option value="self">Self OTP (sent to staff email/WhatsApp)</option>
-              <option value="approver">Approver OTP (sent to admin / designated approver)</option>
-            </select>
-          </div>
-          <div class="field"><label for="rbacApprover">Designated OTP approver</label>
-            <select id="rbacApprover" name="login_otp_approver_id">
-              <option value="">Auto (active company admin)</option>
-              {% for u in users if u.role in ('hr', 'admin', 'staff') and u.active %}
-              <option value="{{ u.id }}">{{ u.display_name or u.username }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="field"><label>Granular permissions (filtered by active SaaS plan)</label>
-            <div class="d-grid gap-sm ov-auto p-sm bordered r-lg maxh-sm">
-              {% for pkey, pgroup, plabel, pmod in permission_defs %}
-                {% if pmod in enabled_modules %}
-                <label class="d-flex items-center gap-sm w-400 m-0">
-                  <input type="checkbox" name="permissions" value="{{ pkey }}"> <span><strong>{{ pgroup }}:</strong> {{ plabel }}</span>
-                </label>
+
+          <div class="field">
+            <div class="rbac-section-head">
+              <label>Granular permissions (filtered by active SaaS plan)</label>
+              <div class="d-flex gap-sm">
+                <button type="button" class="btn btn-ghost btn-sm" data-onclick="toggleAllPerms" data-args='[true]'>Select all</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-onclick="toggleAllPerms" data-args='[false]'>Clear all</button>
+              </div>
+            </div>
+            <div id="rbacAdminBanner" class="rbac-admin-banner hidden">
+              Company admin logins automatically hold full access (<code>*</code>) across all modules and departments.
+            </div>
+            <div id="rbacPermsGrid" class="grid-2 rbac-perm-grid">
+              {% for pgroup, items in permission_defs | groupby(1) %}
+                {% set visible_items = [] %}
+                {% for pkey, _pg, plabel, pmod in items %}
+                  {% if pmod in enabled_modules %}
+                    {% set _ = visible_items.append((pkey, plabel)) %}
+                  {% endif %}
+                {% endfor %}
+                {% if visible_items %}
+                <div class="rbac-perm-group">
+                  <div class="rbac-perm-group-head">
+                    <span>{{ pgroup }}</span>
+                    <span class="chip chip-muted" data-group-count="{{ pgroup }}">0/{{ visible_items | length }}</span>
+                  </div>
+                  {% for pkey, plabel in visible_items %}
+                  <label class="rbac-perm-item">
+                    <input type="checkbox" name="permissions" value="{{ pkey }}" data-perm-group="{{ pgroup }}">
+                    <span>{{ plabel }}</span>
+                  </label>
+                  {% endfor %}
+                </div>
                 {% endif %}
               {% endfor %}
             </div>
           </div>
+
           <button class="btn btn-primary btn-block" type="submit">Save staff permissions</button>
           <div id="rbacStatus" class="hint mt-sm"></div>
         </form>
         <script>
         const USERS_RBAC = {{ users_rbac | tojson }};
+        function syncRbacUiState() {
+          const form = document.getElementById('staffRbacForm');
+          if (!form) return;
+          const isAdmin = form.role.value === 'admin';
+          const isApprover = form.login_otp_mode.value === 'approver';
+          const approverSel = document.getElementById('rbacApprover');
+          const approverHint = document.getElementById('rbacApproverHint');
+          if (approverSel) approverSel.disabled = !isApprover;
+          if (approverHint) approverHint.classList.toggle('hidden', isApprover);
+
+          const adminBanner = document.getElementById('rbacAdminBanner');
+          const permsGrid = document.getElementById('rbacPermsGrid');
+          if (adminBanner) adminBanner.classList.toggle('hidden', !isAdmin);
+          if (permsGrid) permsGrid.classList.toggle('is-admin-locked', isAdmin);
+
+          form.querySelectorAll('input[name="permissions"]').forEach(cb => {
+            if (isAdmin) cb.checked = true;
+            cb.disabled = isAdmin;
+          });
+          form.querySelectorAll('input[name="dept_scope"]').forEach(cb => {
+            if (isAdmin) cb.checked = false;
+            cb.disabled = isAdmin;
+          });
+
+          const deptChecked = Array.from(form.querySelectorAll('input[name="dept_scope"]:checked')).length;
+          const deptBadge = document.getElementById('rbacDeptBadge');
+          if (deptBadge) {
+            deptBadge.textContent = isAdmin || deptChecked === 0 ? 'All departments' : deptChecked + ' selected';
+            deptBadge.className = 'chip ' + (deptChecked > 0 && !isAdmin ? 'chip-primary' : 'chip-muted');
+          }
+
+          const groupTotals = {};
+          const groupChecked = {};
+          let totalPerms = 0;
+          let checkedPerms = 0;
+          form.querySelectorAll('input[name="permissions"]').forEach(cb => {
+            const g = cb.getAttribute('data-perm-group') || '';
+            groupTotals[g] = (groupTotals[g] || 0) + 1;
+            totalPerms += 1;
+            if (cb.checked) {
+              groupChecked[g] = (groupChecked[g] || 0) + 1;
+              checkedPerms += 1;
+            }
+          });
+          form.querySelectorAll('[data-group-count]').forEach(el => {
+            const g = el.getAttribute('data-group-count');
+            const c = groupChecked[g] || 0;
+            const t = groupTotals[g] || 0;
+            el.textContent = c + '/' + t;
+            el.className = 'chip ' + (c === t && t > 0 ? 'chip-ok' : (c > 0 ? 'chip-primary' : 'chip-muted'));
+          });
+
+          const summary = document.getElementById('rbacSummaryHint');
+          if (summary) {
+            const scopeLabel = isAdmin || deptChecked === 0 ? 'all departments' : deptChecked + ' dept(s)';
+            summary.textContent = isAdmin
+              ? 'Full access (*) across all departments'
+              : checkedPerms + ' of ' + totalPerms + ' permissions · ' + scopeLabel;
+          }
+        }
+        function clearDeptScope() {
+          const form = document.getElementById('staffRbacForm');
+          if (!form || form.role.value === 'admin') return;
+          form.querySelectorAll('input[name="dept_scope"]').forEach(cb => { cb.checked = false; });
+          syncRbacUiState();
+        }
+        function toggleAllPerms(checked) {
+          const form = document.getElementById('staffRbacForm');
+          if (!form || form.role.value === 'admin') return;
+          form.querySelectorAll('input[name="permissions"]').forEach(cb => { cb.checked = Boolean(checked); });
+          syncRbacUiState();
+        }
         function loadStaffRbac(uid) {
           const data = USERS_RBAC[String(uid)];
           if (!data) return;
@@ -343,14 +471,23 @@
           form.login_otp_mode.value = data.login_otp_mode || 'off';
           form.login_otp_approver_id.value = data.login_otp_approver_id ? String(data.login_otp_approver_id) : '';
           const depts = new Set(data.dept_scope || []);
-          Array.from(form.dept_scope.options).forEach(opt => { opt.selected = depts.has(opt.value); });
+          form.querySelectorAll('input[name="dept_scope"]').forEach(cb => { cb.checked = depts.has(cb.value); });
           const perms = new Set(data.permissions || []);
           const allStar = perms.has('*');
           form.querySelectorAll('input[name="permissions"]').forEach(cb => { cb.checked = allStar || perms.has(cb.value); });
+          syncRbacUiState();
         }
-        if (document.getElementById('rbacUser') && document.getElementById('rbacUser').value) {
-          loadStaffRbac(document.getElementById('rbacUser').value);
-        }
+        (function initStaffRbac() {
+          const form = document.getElementById('staffRbacForm');
+          if (!form) return;
+          form.addEventListener('change', function(ev) {
+            if (ev.target && (ev.target.name === 'dept_scope' || ev.target.name === 'permissions')) {
+              syncRbacUiState();
+            }
+          });
+          const userSel = document.getElementById('rbacUser');
+          if (userSel && userSel.value) loadStaffRbac(userSel.value);
+        })();
         async function saveStaffRbac(e) {
           e.preventDefault();
           const form = e.target;
@@ -373,6 +510,7 @@
               login_otp_mode: payload.login_otp_mode || 'off',
               login_otp_approver_id: payload.login_otp_approver_id || null,
             };
+            syncRbacUiState();
             st.textContent = 'Staff permissions & OTP security saved.';
             st.style.color = 'var(--success)';
           } catch (err) {

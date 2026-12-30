@@ -3196,3 +3196,96 @@ details.card:not([open]) > summary.card-head { border-bottom: 0; }
 table.data td > a:not(.btn):not(.chip),
 table.data td strong > a:not(.btn),
 table.data td > div > a:not(.btn):not(.chip) { display: inline-block; padding-block: .35rem; margin-block: -.35rem; }
+
+/* Staff permissions & RBAC matrix (/settings/permissions) */
+.rbac-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .45rem;
+}
+.rbac-section-head label { margin: 0; }
+.rbac-dept-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 36px;
+  padding: .3rem .75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--ink-soft);
+  font-size: .82rem;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.rbac-dept-pill:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.rbac-dept-pill:has(input:checked) {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 500;
+}
+.rbac-dept-pill input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.rbac-perm-group {
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: .85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+.rbac-perm-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding-bottom: .4rem;
+  border-bottom: 1px solid var(--border);
+  font-size: .82rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+.rbac-perm-item {
+  display: flex;
+  align-items: flex-start;
+  gap: .55rem;
+  padding: .3rem .4rem;
+  border-radius: var(--radius);
+  font-size: .84rem;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+.rbac-perm-item:hover {
+  background: var(--hover);
+}
+.rbac-perm-item input {
+  margin-top: .18rem;
+  flex: none;
+  accent-color: var(--primary);
+}
+.rbac-perm-grid.is-admin-locked {
+  opacity: .68;
+}
+.rbac-admin-banner {
+  padding: .6rem .85rem;
+  border-radius: var(--radius);
+  background: var(--info-soft);
+  border: 1px solid var(--info-border);
+  color: var(--info);
+  font-size: .83rem;
+  margin-bottom: .75rem;
+}
