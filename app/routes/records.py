@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 
 from .. import notify
@@ -12,7 +12,7 @@ from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render, return_target
 from ..forms import failed, keep_form
 from ..entitlements import require_module
-from ..rbac import require_staff_permission
+from ..rbac import check_employee_dept_scope, require_staff_permission, scope_departments
 from ..uploads import UploadError, enforce_storage_quota, human_size, path_for, read_capped
 from ..services import employees as employees_service
 from ..services import orgtime
@@ -40,12 +40,13 @@ def documents_page(
     employee_id: int | None = None,
     category: str = "all",
 ):
-    rows = records.list_documents(storage, employee_id=employee_id, category=category)
-    people = employees_service.list_employees(storage, status="all", limit=500)
+    scope = scope_departments(storage, user)
+    rows = records.list_documents(storage, employee_id=employee_id, category=category, departments=scope)
+    people = employees_service.list_employees(storage, status="all", limit=500, department=scope)
     return render(
         request, "documents.html", active="documents", user=user,
         rows=rows, employees=people, categories=records.DOC_CATEGORIES,
-        summary=records.document_summary(storage),
+        summary=records.document_summary(storage, departments=scope),
         filters={"employee_id": employee_id or "", "category": category},
         sizes={row["id"]: human_size(row["size"]) for row in rows},
     )
@@ -66,7 +67,6 @@ def upload_document(
     file: UploadFile | None = File(None),
 ):
     verify_form_csrf(user, csrf)
-    from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     try:
         has_file = bool(file and getattr(file, "filename", ""))
@@ -104,7 +104,7 @@ def download_document(
                         tab=None if session.is_hr else "documents")
     if not session.is_hr and session.employee_id != row["employee_id"]:
         return redirect("/me/profile", err="That document is not yours.", tab="documents")
-    if session.is_hr and session.role == "staff":
+    if session.is_hr and session.is_limited:
         from ..rbac import check_employee_dept_scope, user_has_permission
         if not user_has_permission(storage, session, "letters_docs.manage"):
             raise HTTPException(status_code=403, detail="Permission 'letters_docs.manage' is required.")
@@ -130,8 +130,7 @@ def verify_document(
 ):
     back = return_target(return_to, "/documents")
     verify_form_csrf(user, csrf)
-    if user.role == "staff":
-        from ..rbac import check_employee_dept_scope
+    if user.is_limited:
         doc = records.get_document(storage, document_id)
         check_employee_dept_scope(storage, user, int(doc["employee_id"]))
     records.set_verified(storage, document_id, verified=True, actor=user.username)
@@ -150,8 +149,7 @@ def delete_document(
 ):
     back = return_target(return_to, "/documents")
     verify_form_csrf(user, csrf)
-    if user.role == "staff":
-        from ..rbac import check_employee_dept_scope
+    if user.is_limited:
         doc = records.get_document(storage, document_id)
         check_employee_dept_scope(storage, user, int(doc["employee_id"]))
     records.delete_document(storage, settings, document_id, actor=user.username)
@@ -210,7 +208,8 @@ def assets_page(
         request, "assets.html", active="assets", user=user,
         rows=records.list_assets(storage, status=status, category=category, q=q),
         stats=records.asset_stats(storage),
-        employees=employees_service.list_employees(storage, status="active", limit=500),
+        employees=employees_service.list_employees(
+            storage, status="active", limit=500, department=scope_departments(storage, user)),
         categories=records.ASSET_CATEGORIES,
         statuses=records.ASSET_STATUSES,
         filters={"status": status, "category": category, "q": q or ""},
@@ -262,7 +261,6 @@ def assign_asset(
 ):
     back = return_target(return_to, "/assets")
     verify_form_csrf(user, csrf)
-    from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, employee_id)
     try:
         records.assign_asset(
@@ -286,6 +284,10 @@ def return_asset(
 ):
     back = return_target(return_to, "/assets")
     verify_form_csrf(user, csrf)
+    holder = storage.query_one(
+        "SELECT employee_id FROM asset_assignments WHERE asset_id = ? AND returned_on IS NULL", (asset_id,))
+    if holder:
+        check_employee_dept_scope(storage, user, int(holder["employee_id"]))
     try:
         records.return_asset(storage, asset_id=asset_id, condition_note=condition_note or None,
                              actor=user.username)
@@ -308,7 +310,8 @@ def asset_detail(
     return render(
         request, "asset_detail.html", active="assets", user=user, asset=asset,
         history=records.asset_history(storage, asset_id),
-        employees=employees_service.list_employees(storage, status="active", limit=500),
+        employees=employees_service.list_employees(
+            storage, status="active", limit=500, department=scope_departments(storage, user)),
         categories=records.ASSET_CATEGORIES,
     )
 
@@ -336,7 +339,7 @@ def expenses_page(
     status: str = "all",
 ):
     rows = records.list_claims(storage, status=status)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -370,7 +373,6 @@ def decide_expense(
         target_claim = records.get_claim(storage, claim_id)
     except ValueError as exc:
         return redirect(back, err=str(exc))
-    from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(target_claim["employee_id"]))
     if decision == "paid":
         try:
@@ -422,7 +424,7 @@ def claim_receipt(
         return redirect("/expenses" if session.is_hr else "/me/expenses", err="Claim not found.")
     if not session.is_hr and session.employee_id != claim["employee_id"]:
         return redirect("/me/expenses", err="That receipt is not yours.")
-    if session.is_hr and session.role == "staff":
+    if session.is_hr and session.is_limited:
         from ..rbac import check_employee_dept_scope, user_has_permission
         if not user_has_permission(storage, session, "loans_expenses.manage"):
             raise HTTPException(status_code=403, detail="Permission 'loans_expenses.manage' is required.")

@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from ..auth import SessionUser, require_employee, verify_form_csrf
 from fastapi import Response
 from ..deps import get_settings_dep, get_storage, redirect, render, return_target
-from ..forms import failed, keep_form, parse_amount
+from ..forms import MonthOrNone, failed, keep_form, parse_amount
 from ..entitlements import require_module
 from ..pdf import filename_for, payslip_document, render_payslip
 from .. import notify
@@ -182,7 +182,7 @@ def my_attendance(
     user: SessionUser = Depends(require_employee),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
 ):
     employee = _me(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
@@ -280,7 +280,10 @@ def my_payslips(
         (employee["id"],),
     )
     return render(
-        request, "me_payslips.html", active="me-payslips", user=user, employee=employee, slips=slips
+        request, "me_payslips.html", active="me-payslips", user=user, employee=employee, slips=slips,
+        preparing=None if slips else storage.scalar(
+            "SELECT MAX(period) FROM payslips WHERE employee_id = ?", (employee["id"],)
+        ),
     )
 
 
@@ -369,7 +372,7 @@ def my_leave(
 
 
 @router.post("/leave", dependencies=[Depends(require_module("attendance"))])
-async def request_leave(
+def request_leave(
     request: Request,
     user: SessionUser = Depends(require_employee),
     storage=Depends(get_storage),
@@ -491,7 +494,7 @@ async def request_leave(
                 from_date=orgtime.human_date(leave["from_date"]),
                 to_date=orgtime.human_date(leave["to_date"]),
             )
-        hr_phone = getattr(settings, "hr_whatsapp_phone", "")
+        hr_phone = storage.get_setting("hr_whatsapp_phone", getattr(settings, "hr_whatsapp_phone", ""))
         if hr_phone:
             notify.queue_whatsapp(
                 storage, hr_phone, "leave_requested",

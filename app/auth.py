@@ -85,10 +85,16 @@ class SessionUser:
     session_version: int = 0
     tenant_slug: str | None = None
     support_mode: bool = False
+    support_admin: str | None = None
 
     @property
     def is_hr(self) -> bool:
         return self.role in (ROLE_HR, ROLE_ADMIN, ROLE_STAFF)
+
+    @property
+    def is_limited(self) -> bool:
+        """HR-side logins whose permissions and departments apply. Only an admin is never limited."""
+        return self.role in (ROLE_HR, ROLE_STAFF)
 
     @property
     def is_kiosk(self) -> bool:
@@ -142,6 +148,8 @@ def create_session_token(user: dict[str, Any], settings: Settings, *, lifetime_s
         "ts": user.get("tenant_slug"),
         "sm": bool(user.get("support_mode", False)),
     }
+    if user.get("support_admin"):
+        payload["sa"] = str(user["support_admin"])
     encoded = _b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     token = f"{encoded}.{_sign(encoded, settings.secret_key)}"
     session = SessionUser(
@@ -156,6 +164,7 @@ def create_session_token(user: dict[str, Any], settings: Settings, *, lifetime_s
         session_version=payload["sv"],
         tenant_slug=payload.get("ts"),
         support_mode=bool(payload.get("sm", False)),
+        support_admin=payload.get("sa"),
     )
     return token, session
 
@@ -184,7 +193,26 @@ def read_session_token(token: str | None, settings: Settings) -> SessionUser | N
         session_version=int(payload.get("sv", 0)),
         tenant_slug=payload.get("ts"),
         support_mode=bool(payload.get("sm", False)),
+        support_admin=payload.get("sa"),
     )
+
+
+def _revoked_key(token: str) -> str:
+    return "revoked:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def revoke_token(token: str | None, expires_at: float) -> None:
+    """End one signed cookie at sign-out, so a copy of it stops working too (every worker)."""
+    from .shared_state import store
+
+    if token and expires_at > time.time():
+        store().put(_revoked_key(token), 1, expires_at - time.time())
+
+
+def is_token_revoked(token: str) -> bool:
+    from .shared_state import store
+
+    return store().get(_revoked_key(token)) is not None
 
 
 def set_session_cookie(response, token: str, settings: Settings, *, max_age: int) -> None:
@@ -228,7 +256,10 @@ def get_session(request: Request) -> SessionUser | None:
     if hasattr(request.state, "session_checked"):
         return request.state.session_checked
     settings: Settings = getattr(request.state, "tenant_settings", None) or request.app.state.settings
-    session = read_session_token(request.cookies.get(settings.session_cookie), settings)
+    token = request.cookies.get(settings.session_cookie)
+    session = read_session_token(token, settings)
+    if session is not None and is_token_revoked(token):
+        session = None
     active_slug = getattr(request.state, "tenant_slug", None)
     if session is not None and active_slug and session.tenant_slug != active_slug:
         session = None
@@ -293,7 +324,7 @@ def require_hr(request: Request) -> SessionUser:
     session = current_user(request)
     if not session.is_hr:
         if _wants_html(request):
-            home = "/me" if session.is_employee else "/kiosk?err=Kiosk+login+can+only+mark+attendance"
+            home = "/me" if session.is_employee else "/kiosk?notice=kiosk-only"
             raise HTTPException(status_code=status.HTTP_303_SEE_OTHER, headers={"Location": home})
         raise HTTPException(status_code=403, detail="HR access required")
     return session
@@ -410,6 +441,8 @@ def list_users(storage: Storage) -> list[dict[str, Any]]:
 def authenticate(storage: Storage, username: str, password: str) -> dict[str, Any] | None:
     user = get_user_by_username(storage, username)
     if not user or not user["active"]:
+        # Same work as a real check, so response time does not tell which logins exist.
+        verify_password(password, "0" * 64, "0" * 32)
         return None
     if not verify_password(password, user["password_hash"], user["salt"]):
         return None
@@ -461,14 +494,22 @@ def delete_user(storage: Storage, user_id: int) -> None:
 LOCKOUT_WINDOW_SECONDS = 600
 LOCKOUT_PER_USER = 5
 LOCKOUT_PER_IP = 20
+#: Wrong guesses on one username from everywhere together. High on purpose: a stranger must not
+#: be able to lock somebody else out by typing five wrong passwords.
+LOCKOUT_PER_USER_ALL_IPS = 50
 
 
 def login_locked(storage: Storage, username: str, ip: str | None) -> bool:
     since = time.time() - LOCKOUT_WINDOW_SECONDS
+    name = username.strip().lower()[:80]
+    anywhere = int(storage.scalar(
+        "SELECT COUNT(*) AS n FROM login_attempts WHERE username = ? AND at > ?", (name, since),
+    ))
+    if anywhere >= LOCKOUT_PER_USER_ALL_IPS:
+        return True
     per_user = storage.scalar(
-        "SELECT COUNT(*) AS n FROM login_attempts WHERE username = ? AND at > ?",
-        (username.strip().lower(), since),
-    )
+        "SELECT COUNT(*) AS n FROM login_attempts WHERE username = ? AND ip = ? AND at > ?", (name, ip, since),
+    ) if ip else anywhere
     per_ip = storage.scalar(
         "SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND at > ?", (ip, since)
     ) if ip else 0

@@ -61,7 +61,19 @@ def delete_template(storage: Storage, slug: str) -> bool:
     return True
 
 
-def list_generated_letters(storage: Storage, employee_id: int | None = None, limit: int = 100) -> list[dict[str, Any]]:
+def list_generated_letters(storage: Storage, employee_id: int | None = None, limit: int = 100,
+                           departments: list[str] | None = None) -> list[dict[str, Any]]:
+    """Newest first. ``departments`` limits the list to employees of those departments, which
+    leaves out candidate letters: a candidate belongs to no department yet."""
+    if departments and not employee_id:
+        from .employees import department_clause
+
+        dept_sql, params = department_clause(departments)
+        return storage.query(
+            "SELECT g.*, e.name AS employee_name, e.code AS employee_code FROM generated_letters g "
+            f"JOIN employees e ON e.id = g.employee_id WHERE {dept_sql} ORDER BY g.id DESC LIMIT ?",
+            (*params, limit),
+        )
     if employee_id:
         return storage.query(
             "SELECT g.*, COALESCE(e.name, g.candidate_name, 'Candidate') AS employee_name, "

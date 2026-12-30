@@ -31,11 +31,13 @@
     <div class="card mb-lg">
       <h1 class="mt-0 mr-0 mb-xs ml-0 t-h2">Verify payslip number</h1>
       <p class="muted mt-0 mr-0 mb-lg ml-0 t-cap">
-        Enter the Payslip No. printed at the top right of the payslip (e.g. <code>508</code> or <code>FIS-2026-0508</code>).
+        Enter the payslip number{% if not may_open %} and the code{% endif %} printed at the bottom of the payslip.
       </p>
       <form class="d-flex gap-sm wrap" method="get" action="/verify-payslip">
-        <input class="flex-1 minw-md" type="text" name="number" value="{{ query_number }}" placeholder="Enter payslip number…" required
-              >
+        <input class="flex-1 minw-md" type="text" name="number" value="{{ query_number }}" placeholder="Payslip number, e.g. 508" aria-label="Payslip number" required>
+        {% if not may_open %}
+        <input class="flex-1 minw-md" type="text" name="code" value="{{ query_code }}" placeholder="Code, e.g. ABCDE-FGHIJ" aria-label="Verification code" autocomplete="off" required>
+        {% endif %}
         <button type="submit" class="btn btn-primary">Verify</button>
       </form>
     </div>
@@ -62,7 +64,7 @@
             <div><span class="muted">Template:</span><br><strong>{{ result.template_name }}</strong></div>
           </div>
 
-          {% if user and user.is_hr %}
+          {% if may_open %}
             <div class="mt-lg pt-md bt d-flex gap-sm">
               <a class="btn btn-sm btn-primary" href="/payroll/slip/{{ result.slip_id }}">Open payslip</a>
               <a class="btn btn-sm" href="/payroll/slip/{{ result.slip_id }}.pdf" download>Download PDF</a>
@@ -71,9 +73,11 @@
         </div>
       {% else %}
         <div class="card accent-left-danger">
-          <div class="w-700 c-danger mb-xs">Not Found / Invalid Payslip Number</div>
+          <div class="w-700 c-danger mb-xs">Not verified</div>
           <p class="muted m-0 t-cap">
-            No payslip matching <strong>{{ query_number }}</strong> was found in {{ org_name }} records.
+            {% if may_open %}No payslip matches <strong>{{ query_number }}</strong>.
+            {% else %}The number and code do not match a released payslip from {{ org_name }}.
+            If the payslip is an older copy with no code, ask the employee to download it again.{% endif %}
           </p>
         </div>
       {% endif %}

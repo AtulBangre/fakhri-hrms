@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from ..config import DEFAULT_PL_ACCRUAL_PER_MONTH
 
-import math
-
 import json
+import logging
+import math
 from datetime import date
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -14,11 +14,11 @@ from urllib.parse import urlencode
 
 from .. import auth, notify
 from ..auth import SessionUser, generate_password, get_user_for_employee, require_hr
-from ..deps import get_face, get_settings_dep, get_storage, paginate, redirect, render, return_target
-from ..forms import failed, keep_form, submitted_values
+from ..deps import get_client_ip, get_face, get_settings_dep, get_storage, paginate, redirect, render, return_target
+from ..forms import MonthOrNone, failed, form_body, keep_form, submitted_values
 from ..face import FaceServiceBusy, FaceServiceError, FaceServiceUnavailable
 from ..services import records
-from ..uploads import UploadError, read_capped
+from ..uploads import UploadError, enforce_storage_quota, read_capped
 from ..services import attendance as attendance_service
 from ..services import deductions as deductions_service
 from ..services import employees as employees_service
@@ -28,6 +28,16 @@ from ..services import leave as leave_service
 from ..services import appraisal as appraisal_service
 from ..services import exits as exits_service
 from ..services import orgtime
+from ..rbac import (
+    check_employee_dept_scope,
+    deny_if_dept_scoped,
+    in_dept_scope,
+    require_manageable_login,
+    scope_departments,
+    user_dept_scope,
+    user_has_permission,
+)
+
 
 def _set_password_link(storage, portal_user: dict) -> str:
     """A one-time link for login messages, so a password is never stored in the outbox."""
@@ -54,18 +64,47 @@ def _month_presets(today: date) -> dict[str, str]:
     }
 
 
+logger = logging.getLogger("hrms.employees")
 router = APIRouter(prefix="/employees", tags=["employees"])
 
 
 def _require_emp_access(storage, user: SessionUser, employee_id: int, perm: str | None = None) -> None:
-    from ..rbac import check_employee_dept_scope, user_has_permission
-    if perm and user.role == "staff" and not user_has_permission(storage, user, perm):
+    if perm and user.is_limited and not user_has_permission(storage, user, perm):
         raise HTTPException(status_code=403, detail=f"Permission '{perm}' is required.")
     check_employee_dept_scope(storage, user, employee_id)
 
 ALLOWED_IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/bmp")
 MAX_FACE_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB
 PER_PAGE = 50
+
+
+def _can_see_salary(storage, user: SessionUser) -> bool:
+    return user_has_permission(storage, user, "salary.view_edit") or user_has_permission(storage, user, "payroll.manage")
+
+
+def _tail(value: str | None) -> str:
+    """``30012345678`` → ``••••5678``: enough to recognise, not to use."""
+    text = str(value or "").strip()
+    return f"••••{text[-4:]}" if text else ""
+
+
+def _hide_private(storage, user: SessionUser, employee: dict) -> dict:
+    """A copy of the employee without the pay and identity details this login may not see."""
+    employee = dict(employee)
+    if not _can_see_salary(storage, user):
+        for field in ("monthly_gross", "retention_percent", "retention_months", "retention_enabled"):
+            employee[field] = None
+    if not user_has_permission(storage, user, "employees.sensitive"):
+        for field in ("pan", "account_number", "ifsc"):
+            employee[field] = _tail(employee.get(field))
+    return employee
+
+
+def _check_department(storage, user: SessionUser, department: str | None) -> None:
+    """Someone limited to departments may only place people in those departments."""
+    if not in_dept_scope(storage, user, department):
+        raise employees_service.ValidationError(
+            "Choose one of your own departments: " + ", ".join(user_dept_scope(storage, user)) + ".", field="department")
 
 
 def _as_float(value: str | None) -> float:
@@ -94,22 +133,22 @@ def list_page(
 ):
     sort = sort if sort in employees_service.EMPLOYEE_SORTS else "name"
     direction = "desc" if dir == "desc" else "asc"
+    show_salary = _can_see_salary(storage, user)
+    if sort == "gross" and not show_salary:
+        sort = "name"  # the order alone would reveal who earns more
+    in_scope = scope_departments(storage, user, department)
     total_count = employees_service.count_employees(
-        storage, q=q, department=department, shift_id=shift_id, work_mode=work_mode, profile=profile, status=status
+        storage, q=q, department=in_scope, shift_id=shift_id, work_mode=work_mode, profile=profile, status=status
     )
     pager = paginate(total_count, page, PER_PAGE)
     people = employees_service.list_employees(
-        storage, q=q, department=department, shift_id=shift_id, work_mode=work_mode, profile=profile, status=status, limit=PER_PAGE, offset=pager["offset"],
+        storage, q=q, department=in_scope, shift_id=shift_id, work_mode=work_mode, profile=profile, status=status, limit=PER_PAGE, offset=pager["offset"],
         sort=sort, direction=direction,
     )
-    if user.role == "staff":
-        from ..rbac import filter_by_dept_scope, get_user_rbac
-
-        scope = get_user_rbac(storage, user.id)["dept_scope"]
-        if scope:
-            people = filter_by_dept_scope(people, scope)
     for person in people:
         person["completeness"] = employees_service.employee_profile_completeness(person)
+        if not show_salary:
+            person["monthly_gross"] = None
     shifts = storage.query("SELECT * FROM shifts ORDER BY is_default DESC, name ASC")
     export_query = urlencode(
         {k: v for k, v in (("q", q or ""), ("department", department or ""), ("status", status or "all"), ("shift_id", shift_id or ""), ("work_mode", work_mode or ""), ("profile", profile or "")) if v}
@@ -120,7 +159,8 @@ def list_page(
         active="employees",
         user=user,
         employees=people,
-        stats=employees_service.stats(storage),
+        show_salary=show_salary,
+        stats=employees_service.stats(storage, user_dept_scope(storage, user)),
         departments=employees_service.departments(storage),
         shifts=shifts,
         filters={"q": q or "", "department": department or "", "shift_id": shift_id or "", "work_mode": work_mode or "", "profile": profile or "", "status": status, "sort": sort, "dir": direction},
@@ -130,17 +170,21 @@ def list_page(
     )
 
 
-def _scoped_department_filter(storage, user: SessionUser, department: str):
-    """Limit an export to a dept-scoped staff member's departments (never wider than asked)."""
-    from ..rbac import user_dept_scope
+def _export_hidden_columns(storage, user: SessionUser) -> frozenset[str]:
+    hide = frozenset() if _can_see_salary(storage, user) else employees_export.SALARY_FIELDS
+    if not user_has_permission(storage, user, "employees.sensitive"):
+        hide |= employees_export.IDENTITY_FIELDS
+    return hide
 
-    scope = user_dept_scope(storage, user)
-    if not scope:
-        return department
-    if department:
-        allowed = {d.strip().lower() for d in scope}
-        return [department] if department.strip().lower() in allowed else ["__no_department_in_scope__"]
-    return scope
+
+def _audit_export(request: Request, storage, user: SessionUser, kind: str, hide: frozenset[str]) -> None:
+    """Who took a copy of the staff list, and whether pay and bank details were in it."""
+    contains = [label for label, fields in (("salary", employees_export.SALARY_FIELDS),
+                                            ("bank and identity", employees_export.IDENTITY_FIELDS))
+                if not fields <= hide]
+    storage.audit(actor=user.username, action="export_employees", entity="employee",
+                  detail=f"{kind}; includes {' and '.join(contains) or 'no salary or bank details'}",
+                  ip=get_client_ip(request))
 
 
 @router.get("/export.xlsx")
@@ -156,9 +200,11 @@ def export_xlsx(
     status: str = "all",
 ):
     """Download full employee records in styled Excel (.xlsx) spreadsheet format."""
-    department = _scoped_department_filter(storage, user, department)
+    hide = _export_hidden_columns(storage, user)
+    _audit_export(request, storage, user, "Excel", hide)
     xlsx_bytes = employees_export.export_employees_xlsx(
-        storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status
+        storage, settings, q=q, department=scope_departments(storage, user, department), shift_id=shift_id,
+        work_mode=work_mode, status=status, hide=hide,
     )
     today_str = orgtime.today(settings).isoformat()
     filename = f"employees_all_details_{today_str}.xlsx"
@@ -182,9 +228,11 @@ def export_csv(
     status: str = "all",
 ):
     """Download full employee records in UTF-8 BOM CSV format for Excel."""
-    department = _scoped_department_filter(storage, user, department)
+    hide = _export_hidden_columns(storage, user)
+    _audit_export(request, storage, user, "CSV", hide)
     csv_text = employees_export.export_employees_csv(
-        storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status
+        storage, settings, q=q, department=scope_departments(storage, user, department), shift_id=shift_id,
+        work_mode=work_mode, status=status, hide=hide,
     )
     today_str = orgtime.today(settings).isoformat()
     filename = f"employees_all_details_{today_str}.csv"
@@ -204,6 +252,7 @@ def org_chart(
     rows = storage.query(
         "SELECT id, code, name, department, designation, manager_id, status FROM employees WHERE status = 'active' ORDER BY department, name"
     )
+    rows = [row for row in rows if in_dept_scope(storage, user, row["department"])]
     dept_map: dict[str, list[dict]] = {}
     for r in rows:
         d = r["department"] or "General"
@@ -244,6 +293,7 @@ def bulk_update_page(
         where += " AND department = ?"
         params.append(department)
     people = storage.query(f"SELECT id, code, name, department, designation, shift_id FROM employees {where} ORDER BY name", params)
+    people = [person for person in people if in_dept_scope(storage, user, person["department"])]
     shifts = storage.query("SELECT id, name, start_time, end_time FROM shifts ORDER BY name")
     return render(
         request,
@@ -269,11 +319,18 @@ def bulk_update_apply(
     recalculate_current_month: str = Form("0"),
 ):
     auth.verify_form_csrf(user, csrf)
-    from ..rbac import check_employee_dept_scope, user_has_permission
     if not user_has_permission(storage, user, "employees.manage"):
         raise HTTPException(status_code=403, detail="Insufficient permissions to bulk-update employees.")
     for emp_id in employee_ids:
         check_employee_dept_scope(storage, user, emp_id)
+    if new_department.strip():
+        try:
+            _check_department(storage, user, new_department)
+        except employees_service.ValidationError as exc:
+            return redirect("/employees/bulk-update", err=str(exc))
+    if new_shift_id.strip() and not (new_shift_id.strip().isdigit() and storage.query_one(
+            "SELECT 1 AS ok FROM shifts WHERE id = ?", (int(new_shift_id),))):
+        return redirect("/employees/bulk-update", err="Choose a shift from the list.")
     with storage.transaction():
         for emp_id in employee_ids:
             if new_department.strip():
@@ -310,20 +367,22 @@ def bulk_template(
 
 
 @router.post("/bulk-upload")
-async def bulk_upload(
+def bulk_upload(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    form=Depends(form_body),
 ):
     """Bulk import employees and past 18-month disbursed salaries from CSV."""
     from ..auth import verify_form_csrf
-    from ..rbac import user_has_permission
 
-    form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
-    if user.role == "staff" and not user_has_permission(storage, user, "employees.manage"):
+    if user.is_limited and not user_has_permission(storage, user, "employees.manage"):
         raise HTTPException(status_code=403, detail="Permission 'employees.manage' is required.")
+    deny_if_dept_scoped(storage, user, "Bulk import")
+    if user.is_limited and not user_has_permission(storage, user, "salary.view_edit"):
+        raise HTTPException(status_code=403, detail="Bulk import sets salaries, so permission 'salary.view_edit' is required.")
     file_item = form.get("file")
     if not file_item or not getattr(file_item, "filename", ""):
         return JSONResponse(status_code=400, content={"ok": False, "error": "Please select a valid CSV file to upload."})
@@ -357,6 +416,24 @@ async def bulk_upload(
         return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
 
 
+def _can_edit_salary(storage, user: SessionUser) -> bool:
+    return user_has_permission(storage, user, "salary.view_edit")
+
+
+def _candidate_letter(storage, user: SessionUser, letter_id: int | None) -> dict | None:
+    """The candidate letter a new employee may be created from, or ``None``.
+
+    Needs the letters permission, and only a letter that belongs to no employee yet: linking
+    any other letter would copy someone else's letter into this person's documents.
+    """
+    if not letter_id or not user_has_permission(storage, user, "letters_docs.manage"):
+        return None
+    from ..services import letters as letters_service
+
+    letter = letters_service.get_generated_letter(storage, letter_id)
+    return letter if letter and not letter.get("employee_id") and letter.get("candidate_name") else None
+
+
 @router.get("/new")
 def new_page(
     request: Request,
@@ -372,9 +449,10 @@ def new_page(
     storage=Depends(get_storage),
 ):
     prefill = {}
+    if user.is_limited and not user_has_permission(storage, user, "employees.manage"):
+        raise HTTPException(status_code=403, detail="Permission 'employees.manage' is required.")
     if from_letter_id:
-        from ..services import letters as letters_service
-        letter = letters_service.get_generated_letter(storage, from_letter_id)
+        letter = _candidate_letter(storage, user, from_letter_id)
         if letter:
             prefill["from_letter_id"] = str(from_letter_id)
             prefill["name"] = letter.get("candidate_name") or letter.get("employee_name") or ""
@@ -396,11 +474,11 @@ def new_page(
     if department: prefill["department"] = department
     if monthly_gross: prefill["monthly_gross"] = monthly_gross
     if joined_on: prefill["joined_on"] = joined_on
-    if from_letter_id and "from_letter_id" not in prefill:
-        prefill["from_letter_id"] = str(from_letter_id)
     if "professional_tax" not in prefill:
         prefill["professional_tax"] = "0"
 
+    if not _can_edit_salary(storage, user):
+        prefill.pop("monthly_gross", None)
     today = orgtime.today(storage.settings)
     return render(
         request,
@@ -408,6 +486,7 @@ def new_page(
         active="employees",
         user=user,
         employee=None,
+        show_salary=_can_edit_salary(storage, user),
         suggested_code=employees_service.next_employee_code(storage),
         departments=employees_service.departments(storage),
         employment_types=employees_service.EMPLOYMENT_TYPES,
@@ -446,6 +525,7 @@ def _form_error(request, user, storage, data, message, errors: dict | None = Non
     keep_form(request, "employee", message, page="/employees/new", errors=errors)
     return render(
         request, "employee_form.html", active="employees", user=user, employee=None,
+        show_salary=_can_edit_salary(storage, user), month_presets=_month_presets(orgtime.today(storage.settings)),
         form=data, suggested_code=data.get("code") or employees_service.next_employee_code(storage),
         departments=employees_service.departments(storage),
         employment_types=employees_service.EMPLOYMENT_TYPES,
@@ -460,11 +540,12 @@ def _form_error(request, user, storage, data, message, errors: dict | None = Non
 
 
 @router.post("")
-async def create(
+def create(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    form=Depends(form_body),
 ):
     """Onboard an employee: details, salary, optional KYC files and a portal login (C1–C3).
 
@@ -472,11 +553,9 @@ async def create(
     reported on the employee page instead.
     """
     from ..auth import verify_form_csrf
-    from ..rbac import user_has_permission
 
-    form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
-    if user.role == "staff" and not user_has_permission(storage, user, "employees.manage"):
+    if user.is_limited and not user_has_permission(storage, user, "employees.manage"):
         raise HTTPException(status_code=403, detail="Permission 'employees.manage' is required.")
     tenant = getattr(request.state, "tenant", None)
     if getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
@@ -484,10 +563,11 @@ async def create(
         max_emp = int(tenant.get("max_employees") or 25)
         if active_emp >= max_emp:
             return _form_error(
-                request, user, storage, {},
+                request, user, storage, {k: str(v) for k, v in form.items() if isinstance(v, str) and k != "_csrf"},
                 f"Employee quota reached ({active_emp}/{max_emp}). Upgrade your SaaS plan to add more staff.",
             )
     text = lambda key, default="": str(form.get(key) or default).strip()  # noqa: E731
+    can_salary = _can_edit_salary(storage, user)
     data = {
         "name": text("name"), "code": text("code"), "email": text("email"), "phone": text("phone"),
         "department": text("department"), "designation": text("designation"),
@@ -503,24 +583,34 @@ async def create(
         "custom_sl_quota": text("custom_sl_quota") or None,
         "custom_cl_quota": text("custom_cl_quota") or None,
         "remote_work_enabled": 1 if text("remote_work_enabled") in ("1", "on", "true") else 0,
-        "custom_grace_minutes": int(text("custom_grace_minutes")) if text("custom_grace_minutes") else None,
+        "custom_grace_minutes": text("custom_grace_minutes") or None,
         "custom_shift_start": text("custom_shift_start") or None,
         "custom_shift_end": text("custom_shift_end") or None,
         "retention_enabled": 1 if text("retention_enabled") in ("1", "on", "true") else 0,
         "retention_percent": _as_float(text("retention_percent", "20")),
-        "retention_months": int(text("retention_months", "3")) if text("retention_months") else 3,
+        "retention_months": text("retention_months") or 3,
         **{field: text(field) for field in IDENTITY_FIELDS},
         "skip_documents": text("skip_documents"), "create_login": text("create_login"),
         "send_welcome": text("send_welcome"), "portal_username": text("portal_username"),
     }
     required = (("name", "Name"), ("code", "Employee code"), ("joined_on", "Date of joining"))
     missing = {key: f"{label} is required." for key, label in required if not data.get(key)}
-    if data["monthly_gross"] <= 0:
+    if not can_salary:
+        # Someone with the salary permission adds the pay later; nothing sent here counts.
+        for field in ("monthly_gross", "basic", "hra", "other_allowances", "pf", "esi", "professional_tax"):
+            data[field] = 0.0
+        data.update(statutory_mode="fixed", retention_enabled=0, retention_percent=20.0, retention_months=3)
+    elif data["monthly_gross"] <= 0 and data["employment_type"] not in ("trainee", "intern"):
         missing["monthly_gross"] = "Monthly gross is required."
     if missing:
         names = ", ".join(text.replace(" is required.", "").lower() for text in missing.values())
         return _form_error(request, user, storage, data, f"Please fill in: {names}.", errors=missing)
     try:
+        for field, kind in (("custom_grace_minutes", int), ("retention_months", int), ("shift_id", int),
+                            ("manager_id", int), ("custom_pl_accrual", float), ("custom_sl_quota", float),
+                            ("custom_cl_quota", float)):
+            data[field] = _opt_number(str(data[field] if data[field] is not None else ""), field, kind)
+        _check_department(storage, user, data["department"])
         employee_id = employees_service.create_employee(storage, dict(data))
     except employees_service.ValidationError as exc:
         return _form_error(request, user, storage, data, str(exc),
@@ -540,7 +630,9 @@ async def create(
             if not getattr(item, "filename", ""):
                 continue
             try:
-                records.add_document(storage, settings, employee_id=employee_id, data=read_capped(item.file),
+                content = read_capped(item.file)
+                enforce_storage_quota(settings, tenant, len(content))
+                records.add_document(storage, settings, employee_id=employee_id, data=content,
                                      original_name=item.filename, category=category, uploaded_by=user.username)
                 uploaded += 1
             except (UploadError, ValueError) as exc:
@@ -548,10 +640,11 @@ async def create(
 
     # Link candidate letter if onboarded from offer letter
     letter_id_val = text("from_letter_id")
-    if letter_id_val:
+    if letter_id_val.isdigit() and _candidate_letter(storage, user, int(letter_id_val)):
         try:
             lid = int(letter_id_val)
-            storage.execute("UPDATE generated_letters SET employee_id = ? WHERE id = ?", (employee_id, lid))
+            storage.execute("UPDATE generated_letters SET employee_id = ? WHERE id = ? AND employee_id IS NULL",
+                            (employee_id, lid))
             from ..services import letters as letters_service
             letter_row = letters_service.get_generated_letter(storage, lid)
             if letter_row and letter_row.get("body_text"):
@@ -570,7 +663,8 @@ async def create(
                 )
                 uploaded += 1
         except Exception:
-            pass
+            logger.exception("could not file the offer letter for employee %s", employee_id)
+            failed.append("Offer letter: could not be added to the documents")
 
     # Portal login (C3)
     credentials = None
@@ -586,26 +680,29 @@ async def create(
                 "email": employee.get("email"),
                 "phone": employee.get("phone"),
             }
-            if employee.get("email") and data.get("send_welcome", "1") in ("1", "true", "on"):
+            # One link for every channel: issuing a new one cancels the one before it.
+            welcome = data.get("send_welcome", "1") in ("1", "true", "on") and (employee.get("email") or employee.get("phone"))
+            link = _set_password_link(storage, portal_user) if welcome else ""
+            if employee.get("email") and welcome:
                 notify.queue_email(
                     storage, employee["email"], "welcome", settings=settings, category="welcome",
                     name=employee["name"].split(" ")[0],
                     code=employee.get("code") or "",
                     username=portal_user["username"],
-                    link=_set_password_link(storage, portal_user),
+                    link=link,
                     hours=auth.PASSWORD_LINK_HOURS,
                     email=employee["email"],
                     phone=employee.get("phone"),
                 )
                 login_note = f" A link to set their password was emailed to {employee['email']}."
-            if employee.get("phone") and data.get("send_welcome", "1") in ("1", "true", "on"):
+            if employee.get("phone") and welcome:
                 try:
                     notify.queue_whatsapp(
                         storage, employee["phone"], "welcome", settings=settings,
                         name=employee["name"].split(" ")[0],
                         code=employee.get("code") or "",
                         username=portal_user["username"],
-                        link=_set_password_link(storage, portal_user),
+                        link=link,
                         hours=auth.PASSWORD_LINK_HOURS,
                         email=employee.get("email"),
                         phone=employee["phone"],
@@ -656,6 +753,9 @@ def _render_edit(request, user, storage, employee, submitted: dict | None = None
     def _s(val: object) -> str:
         return "" if val is None else str(val)
 
+    show_salary = _can_edit_salary(storage, user)
+    if not show_salary:
+        employee, latest_salary = {**employee, "monthly_gross": None}, {}
     salary_form = {
         "monthly_gross": _s(employee.get("monthly_gross")),
         "basic": _s(latest_salary.get("basic")),
@@ -688,6 +788,7 @@ def _render_edit(request, user, storage, employee, submitted: dict | None = None
         active="employees",
         user=user,
         employee=employee,
+        show_salary=show_salary,
         suggested_code=employee["code"],
         departments=employees_service.departments(storage),
         employment_types=employees_service.EMPLOYMENT_TYPES,
@@ -712,7 +813,7 @@ def detail(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
     tab: str = "",
     back: str = "",
 ):
@@ -805,13 +906,25 @@ def detail(
         "has_id": any(d.get("category") in ("aadhaar", "pan") for d in docs),
     }
 
+    show_salary = _can_see_salary(storage, user)
+    completeness = employees_service.employee_profile_completeness(employee)
+    has_salary = float(employee.get("monthly_gross") or 0) > 0
+    employee = _hide_private(storage, user, employee)
+    if not show_salary:
+        annotated_history, salary_defaults, latest_slip = [], {key: 0 for key in salary_defaults}, None
+        emp_deductions, total_deductions_amount = [], 0.0
+        if tab == "salary":
+            tab = "overview"
+
     return render(
         request,
         "employee_detail.html",
         active="employees",
         user=user,
         employee=employee,
-        completeness=employees_service.employee_profile_completeness(employee),
+        show_salary=show_salary,
+        has_salary=has_salary,
+        completeness=completeness,
         active_tab=tab if tab in PROFILE_TABS else ("attendance" if month_asked else "overview"),
         back_url=return_target(back, "/employees"),
         manager=manager,
@@ -947,11 +1060,18 @@ def update(
         }
     except employees_service.ValidationError as exc:
         return refused(exc)
+    if not _can_edit_salary(storage, user):
+        # These decide pay, so the profile form must not be a way around the salary permission.
+        monthly_gross = ""
+        for field in ("retention_enabled", "retention_percent", "retention_months"):
+            data.pop(field)
     if aadhaar.strip():  # empty means "keep what is on file"
         data["aadhaar"] = aadhaar
     if self_punch_mode:
         data["self_punch_mode"] = self_punch_mode
     try:
+        if department.strip().lower() != str(before.get("department") or "").strip().lower():
+            _check_department(storage, user, department)
         # One unit: a refused salary revision must not leave the profile half saved.
         with storage.transaction():
             if status != before["status"] and status == "active":
@@ -1057,17 +1177,16 @@ def toggle_remote(
 
 
 @router.post("/{employee_id}/documents")
-async def upload_document(
+def upload_document(
     request: Request,
     employee_id: int,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    form=Depends(form_body),
 ):
     from ..auth import verify_form_csrf
-    from ..rbac import user_has_permission
 
-    form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
     # Back to the tab (and row) the upload was sent from; the Documents tab by default.
     back = return_target(str(form.get("return_to") or ""), f"/employees/{employee_id}?tab=documents")
@@ -1155,8 +1274,7 @@ def set_salary(
     verify_form_csrf(user, csrf)
     back = return_target(return_to, f"/employees/{employee_id}?tab=salary")
     _require_emp_access(storage, user, employee_id, perm="employees.manage")
-    if user.role == "staff":
-        from ..rbac import user_has_permission
+    if user.is_limited:
 
         if not user_has_permission(storage, user, "salary.view_edit"):
             raise HTTPException(status_code=403, detail="Permission 'salary.view_edit' is required.")
@@ -1356,16 +1474,20 @@ def create_portal_login(
     employee = employees_service.get_employee(storage, employee_id)
     if employee is None:
         return redirect("/employees", err="Employee not found.")
-    is_reset = get_user_for_employee(storage, employee_id) is not None
+    existing = get_user_for_employee(storage, employee_id)
+    if existing:
+        require_manageable_login(storage, user, existing["id"])
+    is_reset = existing is not None
     try:
         portal_user, _ = ensure_employee_login(storage, employee, password=password)
         delivery_note = ""
+        link = _set_password_link(storage, portal_user) if employee.get("email") or employee.get("phone") else ""
         if employee.get("email"):
             notify.queue_email(
                 storage, employee["email"], "welcome", settings=settings, category="welcome",
                 name=employee["name"].split(" ")[0],
                 username=portal_user["username"],
-                link=_set_password_link(storage, portal_user),
+                link=link,
                 hours=auth.PASSWORD_LINK_HOURS,
                 email=employee["email"],
                 phone=employee.get("phone"),
@@ -1377,7 +1499,7 @@ def create_portal_login(
                     storage, employee["phone"], "welcome", settings=settings,
                     name=employee["name"].split(" ")[0],
                     username=portal_user["username"],
-                    link=_set_password_link(storage, portal_user),
+                    link=link,
                     hours=auth.PASSWORD_LINK_HOURS,
                     email=employee.get("email"),
                     phone=employee["phone"],

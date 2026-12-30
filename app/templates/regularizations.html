@@ -80,7 +80,7 @@
             <form class="inline-form w-full" method="post" action="/attendance/regularizations/{{ row.id }}/reject" data-row-of="reg-{{ row.id }}" data-row-leaves data-inplace>
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
               {{ return_field(request) }}
-              <input class="flex-1 minw-md" name="note" type="text" placeholder="Reason for rejecting (shown to the employee)">
+              <input aria-label="Reason for rejecting (shown to the employee)" class="flex-1 minw-md" name="note" type="text" placeholder="Reason for rejecting (shown to the employee)">
               <button class="btn btn-sm btn-danger" type="submit">Reject request</button>
             </form>
           </td>

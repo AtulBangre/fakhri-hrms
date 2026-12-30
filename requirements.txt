@@ -6,11 +6,11 @@ python-multipart==0.0.32
 httpx==0.28.1
 pillow==13.0.0
 python-dotenv==1.2.4
-fpdf2>=2.7.9
-psycopg2-binary>=2.9.9
+fpdf2==2.8.9
+psycopg2-binary==2.9.13
 pywebpush==2.5.0
 webauthn==3.0.1
-google-auth>=2.29.0
-cryptography>=44.0  # AES-GCM for stored secrets and backups
-pymongo>=4.6,<5  # Read-only external KPI/manager score sync (primary tenant)
-dnspython>=2.4
+google-auth==2.63.3
+cryptography==50.0.2  # AES-GCM for stored secrets and backups
+pymongo==4.20.2  # Read-only external KPI/manager score sync (primary tenant)
+dnspython==2.9.2

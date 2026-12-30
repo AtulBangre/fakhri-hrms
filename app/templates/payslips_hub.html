@@ -5,7 +5,7 @@
 <div class="page-head">
   <div class="titles">
     <h1>All payslips</h1>
-    <div class="sub">Central archive of all generated payslips, templates, numbering sequence &amp; verification</div>
+    <div class="sub">Every payslip, plus templates and numbering</div>
   </div>
   <div class="page-actions">
     <a class="btn" href="/verify-payslip">{{ icon('shield') }} Verify payslip</a>
@@ -17,10 +17,10 @@
 {% if err %}<div class="alert alert-err">{{ err }}</div>{% endif %}
 
 <div class="ios-segmented-control mb-lg d-iflex wrap">
-  <a class="seg-btn{% if tab == 'list' %} active{% endif %}" href="/payslips?tab=list">
+  <a class="ios-segmented-btn{% if tab == 'list' %} active{% endif %}" href="/payslips?tab=list">
     All payslips <span class="chip">{{ hub.total }}</span>
   </a>
-  <a class="seg-btn{% if tab == 'settings' %} active{% endif %}" href="/payslips?tab=settings">
+  <a class="ios-segmented-btn{% if tab == 'settings' %} active{% endif %}" href="/payslips?tab=settings">
     Payslip settings &amp; templates <span class="chip">{{ templates | length }}</span>
   </a>
 </div>
@@ -38,7 +38,7 @@
       <select name="period">
         <option value="">All periods</option>
         {% for p in hub.periods %}
-          <option value="{{ p }}"{% if filters.period == p %} selected{% endif %}>{{ p }}</option>
+          <option value="{{ p }}"{% if filters.period == p %} selected{% endif %}>{{ p | month_name }}</option>
         {% endfor %}
       </select>
     </label>
@@ -131,7 +131,7 @@
             <a href="/employees/{{ row.employee_id }}"><strong>{{ row.emp_name }}</strong></a>
             <div class="muted t-cap">{{ row.emp_code }} · {{ row.department or '—' }}</div>
           </td>
-          <td data-label="Period">{{ row.period }}</td>
+          <td data-label="Period">{{ row.period | month_name }}</td>
           <td data-label="Template"><span class="chip">{{ row.template_name or 'Standard Corporate' }}</span></td>
           <td data-label="Gross" class="num">{{ row.earned_gross | money }}</td>
           <td data-label="Deductions" class="num">{{ row.total_deductions | money }}</td>

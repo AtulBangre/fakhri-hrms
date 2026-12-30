@@ -28,7 +28,7 @@
   </div>
 </div>
 
-{% set _has_salary = (employee.monthly_gross or 0) > 0 %}
+{% set _has_salary = has_salary %}
 {% set _has_face = employee.face_id is not none and employee.face_id != '' %}
 {% set _has_portal = ess_user is defined and ess_user %}
 {% set _has_bank = employee.bank_name is not none and employee.bank_name != '' %}
@@ -36,17 +36,18 @@
   {# ui-ux.md 9.2: each missing item links to the place that completes it #}
   <div class="setup-list mb-3" aria-label="Setup checklist">
     <span class="setup-title">To finish setting up {{ employee.name.split(' ')[0] }}:</span>
-    {% if not _has_salary %}<a href="?tab=salary#revise">{{ icon('alert') }} Add salary</a>{% endif %}
+    {% if not _has_salary and show_salary %}<a href="?tab=salary#revise">{{ icon('alert') }} Add salary</a>{% elif not _has_salary %}<span>{{ icon('alert') }} Salary not added yet</span>{% endif %}
     {% if not _has_face %}<a href="#face">{{ icon('alert') }} Enrol face</a>{% endif %}
     {% if not _has_portal %}<a href="#portal">{{ icon('alert') }} Create portal login</a>{% endif %}
     {% if not _has_bank %}<a class="is-optional" href="/employees/{{ employee.id }}/edit#bank_details_section">{{ icon('minus-circle') }} Add bank details (optional)</a>{% endif %}
+    {% if completeness is defined and not completeness.is_complete %}<a class="is-optional" href="/employees/{{ employee.id }}/edit" title="Missing: {{ completeness.missing_labels | join(', ') }}">{{ icon('minus-circle') }} {{ completeness.missing_count }} other profile details</a>{% endif %}
     {% if _has_salary %}<span class="is-done">{{ icon('check') }} Salary</span>{% endif %}
     {% if _has_face %}<span class="is-done">{{ icon('check') }} Face</span>{% endif %}
     {% if _has_portal %}<span class="is-done">{{ icon('check') }} Portal</span>{% endif %}
   </div>
 {% endif %}
 
-{% if completeness is defined and not completeness.is_complete %}
+{% if completeness is defined and not completeness.is_complete and _has_salary and _has_face and _has_portal and _has_bank %}
   <div class="card mb-3" style="padding:12px 16px;">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
       <div>
@@ -82,12 +83,14 @@
     <span>{{ icon('leave') }} Leave &amp; balance</span>
     <span class="tab-badge">{{ balance.total_available | number }}d</span>
   </button>
+  {% if show_salary %}
   <button type="button" class="profile-tab-btn{{ ' active' if active_tab == 'salary' }}" data-tab="salary" role="tab" aria-selected="{{ 'true' if active_tab == 'salary' else 'false' }}">
     <span>{{ icon('coins') }} Salary &amp; deductions</span>
     {% if total_deductions_amount and total_deductions_amount > 0 %}
       <span class="tab-badge bg-danger-soft c-danger">-₹{{ total_deductions_amount | plain }}</span>
     {% endif %}
   </button>
+  {% endif %}
   <button type="button" class="profile-tab-btn{{ ' active' if active_tab == 'documents' }}" data-tab="documents" role="tab" aria-selected="{{ 'true' if active_tab == 'documents' else 'false' }}">
     <span>{{ icon('folder') }} Documents &amp; KYC</span>
     <span class="tab-badge">{{ docs | length }}</span>
@@ -125,7 +128,7 @@
             <span class="summary-figure">{{ latest_slip.net_pay | money }}</span>
             <span class="summary-foot">Net pay · {{ latest_slip.status | status_label }}</span>
           </a>
-        {% else %}
+        {% elif show_salary %}
           <a class="card summary-card" href="?tab=salary">
             <span class="summary-label">Latest payslip</span>
             <span class="summary-figure muted">None yet</span>
@@ -559,7 +562,7 @@
                     <div class="form-row cols-4 m-cols-2">
                       <div class="field">
                         <label>Status</label>
-                        <select name="status" class="att-status-select">
+                        <select aria-label="Status" name="status" class="att-status-select">
                           {% for val in all_statuses %}
                             <option value="{{ val }}" {{ 'selected' if item.raw_status == val or (not item.raw_status and item.status == val) }}>{{ status_labels.get(val, val) }}</option>
                           {% endfor %}
@@ -567,15 +570,15 @@
                       </div>
                       <div class="field field-check-in">
                         <label>Check in</label>
-                        <input name="check_in" type="time" value="{{ item.raw_in or ('' if item.status in ('absent', 'leave') else shift_start) }}">
+                        <input aria-label="Check in" name="check_in" type="time" value="{{ item.raw_in or ('' if item.status in ('absent', 'leave') else shift_start) }}">
                       </div>
                       <div class="field field-check-out">
                         <label>Check out</label>
-                        <input name="check_out" type="time" value="{{ item.raw_out or ('' if item.is_today or item.status in ('absent', 'leave') else shift_end) }}">
+                        <input aria-label="Check out" name="check_out" type="time" value="{{ item.raw_out or ('' if item.is_today or item.status in ('absent', 'leave') else shift_end) }}">
                       </div>
                       <div class="field field-leave-type">
                         <label>Leave type (if half/leave)</label>
-                        <select name="leave_type">
+                        <select aria-label="Leave type (if half/leave)" name="leave_type">
                           <option value="">—</option>
                           {% for lt in leave_types %}
                             <option value="{{ lt }}" {{ 'selected' if item.raw_leave_type == lt }}>{{ leave_labels[lt] }}</option>
@@ -586,7 +589,7 @@
                     <div class="form-row cols-2 mt-1">
                       <div class="field">
                         <label>Reason / note for correction</label>
-                        <input name="note" type="text" placeholder="e.g. scanner missed / HR correction" value="{{ item.note or '' }}">
+                        <input aria-label="Reason / note for correction" name="note" type="text" placeholder="e.g. scanner missed / HR correction" value="{{ item.note or '' }}">
                       </div>
                       <div class="field d-flex col justify-end gap-xs">
                         <label class="checkline small mb-0">
@@ -694,6 +697,7 @@
     </div>
 
     <!-- ==================== TAB 4: SALARY, DEDUCTIONS & PAYROLL ==================== -->
+    {% if show_salary %}
     <div id="tab-salary" class="tab-pane{{ ' active' if active_tab == 'salary' }}" role="tabpanel">
       <!-- Active CTC Breakdown & Month Deductions -->
       <div class="grid grid-2 mb-3">
@@ -837,7 +841,7 @@
                 </button>
               </div>
               <div class="d-flex gap-md items-center">
-                <input class="maxw-2xs" id="effective_from" name="effective_from" type="date" value="{{ month_presets.cur_month_iso }}" data-onchange="onCustomDateInput" data-args='["$value"]' required>
+                <input aria-label="Effective from" class="maxw-2xs" id="effective_from" name="effective_from" type="date" value="{{ month_presets.cur_month_iso }}" data-onchange="onCustomDateInput" data-args='["$value"]' required>
                 <span class="small muted" id="detail_eff_subtext">Effective starting 1st of {{ month_presets.cur_month_label }}.</span>
               </div>
             </div>
@@ -924,6 +928,7 @@
       </div>
     </div>
 
+    {% endif %}
     <!-- ==================== TAB 5: DOCUMENTS & KYC VAULT ==================== -->
     <div id="tab-documents" class="tab-pane{{ ' active' if active_tab == 'documents' }}" role="tabpanel">
       <!-- Upload Document Card -->

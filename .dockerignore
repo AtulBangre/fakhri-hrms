@@ -1,0 +1,19 @@
+# Keep secrets, live data and backups out of the build context.
+.git
+.github
+.env
+.env.*
+!.env.example
+.venv
+**/__pycache__
+data
+backups*
+*.db
+*.db-wal
+*.db-shm
+*firebase*adminsdk*.json
+firebase-service-account.json
+mobile
+tests
+docs
+AUDIT_REPORT_*.md

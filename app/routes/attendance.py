@@ -10,9 +10,12 @@ from fastapi.responses import PlainTextResponse
 from .. import notify
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, paginate, redirect, render, return_target
+from ..forms import Day, DayOrBlank, DayOrNone, MonthOrNone
 from ..services import attendance as attendance_service
 from ..services import employees as employees_service
 from ..services import locks, orgtime
+
+from ..rbac import deny_if_dept_scoped, scope_departments, user_has_permission
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -23,7 +26,7 @@ def daily(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    day: str | None = None,
+    day: DayOrNone = None,
     work_mode: str | None = None,
     department: str | None = None,
     status_filter: str | None = None,
@@ -31,7 +34,7 @@ def daily(
 ):
     target = orgtime.parse_date(day) if day else orgtime.today(settings)
     all_rows = attendance_service.daily_rows(storage, settings, target)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_rbac
 
         scope = get_user_rbac(storage, user.id)["dept_scope"]
@@ -131,7 +134,6 @@ def daily(
 
 
 def _require_attendance_manage(storage, user: SessionUser) -> None:
-    from ..rbac import user_has_permission
     if not user_has_permission(storage, user, "attendance.manage"):
         raise HTTPException(status_code=403, detail="Permission 'attendance.manage' is required.")
 
@@ -152,7 +154,7 @@ def mark(
     note: str = Form(""),
     late_fine: str = Form(""),
     waive_fine: str = Form(""),
-    return_day: str = Form(""),
+    return_day: DayOrBlank = Form(""),
     release_leave: str = Form(""),
     early_leave: str = Form(""),
     allow_negative: str = Form(""),
@@ -227,7 +229,7 @@ def waive_fine_route(
 def clear_get(
     request: Request,
     user: SessionUser = Depends(require_hr),
-    return_day: str = "",
+    return_day: DayOrBlank = "",
     work_date: str = "",
 ):
     return redirect("/attendance", day=return_day or work_date or None)
@@ -241,7 +243,7 @@ def clear(
     csrf: str = Form("", alias="_csrf"),
     employee_id: int = Form(...),
     work_date: str = Form(...),
-    return_day: str = Form(""),
+    return_day: DayOrBlank = Form(""),
 ):
     verify_form_csrf(user, csrf)
     _require_attendance_manage(storage, user)
@@ -274,7 +276,7 @@ def register(
         parsed = current
     data = attendance_service.monthly_register(storage, settings, parsed, department=department or None)
     all_rows = data["rows"]
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -309,7 +311,11 @@ def lop_ledger(
     period: str | None = None,
 ):
     parsed = orgtime.parse_period(period) if period else None
-    ledger = attendance_service.lop_ledger(storage, settings, parsed or orgtime.period_of(orgtime.today(settings)))
+    ledger = attendance_service.lop_ledger(storage, settings, parsed or orgtime.period_of(orgtime.today(settings)),
+                                           departments=scope_departments(storage, user))
+    if not (user_has_permission(storage, user, "salary.view_edit") or user_has_permission(storage, user, "payroll.manage")):
+        for row in ledger["rows"]:  # the salary lost would reveal the salary
+            row["salary_cut"] = None
     return render(request, "lop_ledger.html", active="lop", user=user, ledger=ledger)
 
 
@@ -318,12 +324,12 @@ def register_csv(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
     department: str | None = None,
 ):
     period = orgtime.parse_period(period) or orgtime.period_of(orgtime.today(settings))
     data = attendance_service.monthly_register(storage, settings, period, department=department or None)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -341,12 +347,12 @@ def summary_csv(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
     department: str | None = None,
 ):
     period = orgtime.parse_period(period) or orgtime.period_of(orgtime.today(settings))
     data = attendance_service.monthly_register(storage, settings, period, department=department or None)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -370,12 +376,13 @@ def add_holiday(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
-    day: str = Form(...),
+    day: Day = Form(...),
     name: str = Form(...),
     return_to: str = Form("/attendance"),
 ):
     verify_form_csrf(user, csrf)
     _require_attendance_manage(storage, user)
+    deny_if_dept_scoped(storage, user, "The holiday list")
     from ..db import utcnow_iso
 
     return_to = _local(return_to)
@@ -406,6 +413,7 @@ def delete_holiday(
 ):
     verify_form_csrf(user, csrf)
     _require_attendance_manage(storage, user)
+    deny_if_dept_scoped(storage, user, "The holiday list")
     return_to = _local(return_to)
     row = storage.query_one("SELECT day FROM holidays WHERE id = ?", (holiday_id,))
     if row:

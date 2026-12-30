@@ -18,9 +18,11 @@ from ..auth import (
     set_user_active,
     verify_form_csrf,
 )
-from ..config import SETTING_DEFS
+from ..config import SETTING_DEFS, setting_problem
 from ..db import utcnow_iso
-from ..deps import get_face, get_settings_dep, get_storage, redirect, render, return_target
+from ..deps import get_client_ip, get_face, get_settings_dep, get_storage, redirect, render, return_target
+from ..forms import form_body
+from ..rbac import in_dept_scope, require_manageable_login, why_cannot_manage_login
 from ..entitlements import require_module
 from ..face import FaceServiceUnavailable
 from ..services import employees as employees_service
@@ -90,14 +92,14 @@ def tenant_otps_page(
     from datetime import datetime, timezone
     from ..platform.auth import decrypt_secret
 
-    if user.role == "staff":
-        raise HTTPException(status_code=403, detail="Only HR and Admin can view Live OTPs.")
+    if user.role == "staff" or user.support_mode:
+        raise HTTPException(status_code=403, detail="Only HR and Admin can view pending login codes.")
 
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     storage.execute("DELETE FROM otp_codes WHERE expires_at <= ? OR used_at IS NOT NULL", (now_iso,))
     rows = storage.query(
         """
-        SELECT o.id, o.code_encrypted, o.target_email, o.created_at, o.expires_at,
+        SELECT o.id, u.id AS user_id, e.department, o.code_encrypted, o.target_email, o.created_at, o.expires_at,
                u.username, u.role, COALESCE(e.name, u.username) AS full_name
         FROM otp_codes o
         JOIN users u ON u.id = o.user_id
@@ -110,10 +112,18 @@ def tenant_otps_page(
     )
     otps = []
     for r in rows:
-        try:
-            code = decrypt_secret(settings, r["code_encrypted"]) if r["code_encrypted"] else "------"
-        except Exception:
-            code = "------"
+        if not in_dept_scope(storage, user, r["department"]):
+            continue
+        # Reading a code is as good as signing in, so office logins never show theirs here.
+        code = None
+        if r["role"] in ("employee", "kiosk") and r["code_encrypted"]:
+            try:
+                code = decrypt_secret(settings, r["code_encrypted"])
+            except Exception:
+                code = None
+        if code:
+            storage.audit(actor=user.username, action="login_code_viewed", entity="user",
+                          entity_id=r["user_id"], ip=get_client_ip(request))
         otps.append(
             {
                 "id": r["id"],
@@ -218,6 +228,13 @@ LOCKED_SAAS_SETTING_KEYS = frozenset(
 )
 
 
+def _refuse_admin_grant(storage, user: SessionUser, role: str) -> None:
+    """Only an admin makes another admin. A workspace that has none yet may create its first."""
+    if role == "admin" and user.role != "admin" and storage.query_one(
+            "SELECT 1 AS ok FROM users WHERE role = 'admin' AND active = 1"):
+        raise HTTPException(status_code=403, detail="Only an admin can give someone the Admin role.")
+
+
 @router.post("/users/{user_id}/rbac")
 def update_user_rbac(
     request: Request,
@@ -243,9 +260,8 @@ def update_user_rbac(
         raise HTTPException(status_code=403, detail="You cannot modify your own role or permissions.")
     if user.role == "staff" and role in ("admin", "hr"):
         raise HTTPException(status_code=403, detail="Staff users cannot grant Admin or HR roles.")
-    target_row = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
-    if user.role == "staff" and target_row and target_row["role"] in ("admin", "hr"):
-        raise HTTPException(status_code=403, detail="Staff users cannot modify an Admin or HR account.")
+    _refuse_admin_grant(storage, user, role)
+    require_manageable_login(storage, user, user_id)
     if login_otp_mode not in ("off", "self", "approver"):
         raise HTTPException(status_code=400, detail="Invalid OTP mode.")
 
@@ -257,13 +273,19 @@ def update_user_rbac(
         approver_id = int(raw_approver)
 
     clean_perms = ["*"] if role == "admin" else sorted(p for p in permissions if p in ALL_PERMISSION_KEYS)
-    if user.role == "staff":
-        # A staff member can only hand out access they hold themselves.
-        from ..rbac import get_user_rbac
+    if user.is_limited:
+        # Nobody can hand out access they do not hold themselves.
+        from ..rbac import get_user_rbac, holds, user_dept_scope
 
-        actor_perms = set(get_user_rbac(storage, user.id)["permissions"])
+        actor_perms = get_user_rbac(storage, user.id)["permissions"]
+        mine = {d.strip().lower() for d in user_dept_scope(storage, user)}
+        wanted = {d.strip().lower() for d in dept_scope if d and d.strip()}
+        if mine and (not wanted or not wanted <= mine):
+            raise HTTPException(status_code=403, detail="Choose departments from your own: you cannot grant access to others.")
         if "*" not in actor_perms:
-            beyond = sorted(set(clean_perms) - actor_perms)
+            if role == "hr" and not clean_perms:  # an empty list on an HR login means full access
+                raise HTTPException(status_code=403, detail="Choose the permissions this HR login should have.")
+            beyond = sorted(p for p in clean_perms if not holds(actor_perms, p))
             if beyond:
                 raise HTTPException(
                     status_code=403,
@@ -326,6 +348,10 @@ def save_value(
     elif key == "saturday_off_weeks":
         weeks = sorted(w for w in orgtime.parse_weekdays(value) if 1 <= w <= 5)
         value = ",".join(str(week) for week in weeks)
+    else:
+        problem = setting_problem(key, value)
+        if problem:
+            return redirect(back, err=problem)
     storage.set_setting(key, value.strip())
     storage.audit(actor=user.username, action="update_setting", entity="settings", entity_id=key,
                   detail=value.strip()[:120])
@@ -333,18 +359,18 @@ def save_value(
 
 
 @router.post("/values")
-async def save_values(
+def save_values(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    form=Depends(form_body),
 ):
     """Save the whole rules form at once (only keys that actually changed)."""
-    form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
     back = return_target(str(form.get("return_to") or ""), "/settings")
     current = storage.all_settings()
-    changed = []
+    pending: list[tuple[str, str]] = []
     for key, default, _label, kind, _help in SETTING_DEFS:
         if getattr(settings, "saas_mode", False) and key in LOCKED_SAAS_SETTING_KEYS:
             continue
@@ -356,16 +382,16 @@ async def save_values(
             value = str(form.get(key) or "").strip()
             if key == "saturday_off_weeks":
                 value = ",".join(str(w) for w in sorted(w for w in orgtime.parse_weekdays(value) if 1 <= w <= 5))
-            if kind == "number" and value:
-                try:
-                    float(value)
-                except ValueError:
-                    return redirect(back, err=f"{_label} must be a number.")
         else:
             continue
         if value != current.get(key, default):
-            storage.set_setting(key, value)
-            changed.append(key)
+            problem = setting_problem(key, value)  # only what changed, so an old odd value never blocks the form
+            if problem:
+                return redirect(back, err=f"{problem} Nothing was saved.")
+            pending.append((key, value))
+    for key, value in pending:
+        storage.set_setting(key, value)
+    changed = [key for key, _value in pending]
     if changed:
         # If shift timing or grace/half-day rules changed, keep the default shift in sync
         if any(k in changed for k in ("shift_start", "shift_end", "late_grace_minutes", "half_day_min_minutes")):
@@ -414,6 +440,12 @@ def add_user(
         return redirect("/settings/logins#add-login", err="Role must be hr, admin, staff, or kiosk.")
     if user.role == "staff" and role in (auth.ROLE_ADMIN, auth.ROLE_HR):
         raise HTTPException(status_code=403, detail="Staff users cannot create Admin or HR accounts.")
+    _refuse_admin_grant(storage, user, role)
+    if role == auth.ROLE_HR and user.is_limited:
+        from ..rbac import get_user_rbac
+
+        if "*" not in get_user_rbac(storage, user.id)["permissions"]:
+            raise HTTPException(status_code=403, detail="A new HR login has full access, so only a full-access login can create one.")
     tenant = getattr(request.state, "tenant", None)
     if role == auth.ROLE_KIOSK and tenant is not None and not tenant.get("is_primary"):
         active_kiosks = int((storage.query_one("SELECT COUNT(*) AS n FROM users WHERE role='kiosk' AND active=1") or {}).get("n") or 0)
@@ -449,10 +481,7 @@ def reset_password(
     password: str = Form(...),
 ):
     verify_form_csrf(user, csrf)
-    if user.role == "staff":
-        target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
-        if target and target["role"] in ("admin", "hr"):
-            raise HTTPException(status_code=403, detail="Staff users cannot reset Admin or HR passwords.")
+    require_manageable_login(storage, user, user_id)
     if len(password) < 8:
         return redirect(f"/settings/logins#user-{user_id}", err="Password must be at least 8 characters.")
     change_password(storage, user_id, password)
@@ -472,8 +501,7 @@ def toggle_user(
 ):
     verify_form_csrf(user, csrf)
     target = storage.query_one("SELECT role, active FROM users WHERE id = ?", (user_id,))
-    if user.role == "staff" and target and target["role"] in ("admin", "hr"):
-        raise HTTPException(status_code=403, detail="Staff users cannot modify Admin or HR accounts.")
+    require_manageable_login(storage, user, user_id)
     if active == "1" and target and target["role"] == "kiosk" and not target["active"]:
         tenant = getattr(request.state, "tenant", None)
         if getattr(settings, "saas_mode", False) and tenant is not None and not tenant.get("is_primary"):
@@ -498,10 +526,7 @@ def set_email(
     email: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
-    if user.role == "staff":
-        target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
-        if target and target["role"] in ("admin", "hr"):
-            raise HTTPException(status_code=403, detail="Staff users cannot modify Admin or HR emails.")
+    require_manageable_login(storage, user, user_id)
     value = email.strip().lower()
     if value and ("@" not in value or "." not in value.split("@")[-1]):
         return redirect(f"/settings/logins#user-{user_id}", err="Enter a valid email address.")
@@ -519,9 +544,9 @@ def sign_out_everywhere(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
-    target = auth.get_user(storage, user_id)
-    if user.role == "staff" and target and target.get("role") in ("admin", "hr"):
-        return redirect(f"/settings/logins#user-{user_id}", err="Sub-HR cannot sign out Admin or HR logins.")
+    reason = why_cannot_manage_login(storage, user, user_id)
+    if reason:
+        return redirect(f"/settings/logins#user-{user_id}", err=reason)
     auth.revoke_sessions(storage, user_id)
     storage.audit(actor=user.username, action="revoke_sessions", entity="user", entity_id=user_id)
     if user_id == user.id:
@@ -538,10 +563,7 @@ def remove_user(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
-    if user.role == "staff":
-        target = storage.query_one("SELECT role FROM users WHERE id = ?", (user_id,))
-        if target and target["role"] in ("admin", "hr"):
-            raise HTTPException(status_code=403, detail="Staff users cannot delete Admin or HR accounts.")
+    require_manageable_login(storage, user, user_id)
     if user_id == user.id:
         return redirect(f"/settings/logins#user-{user_id}", err="You cannot delete your own account.")
     delete_user(storage, user_id)
@@ -841,7 +863,6 @@ def manual_housekeeping(
     purged = alerts._housekeeping(storage, today)
     msg = (
         f"Housekeeping complete: Purged {purged.get('notifications', 0)} notifications (>30d), "
-        f"{purged.get('audit_log', 0)} audit logs (>120d), "
         f"{purged.get('password_tokens', 0) + purged.get('otp_codes', 0)} expired tokens, "
         f"{purged.get('punch_photos', 0)} gate photos (>180d)."
     )

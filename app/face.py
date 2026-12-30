@@ -21,6 +21,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from urllib.parse import quote
 
 import httpx
 
@@ -307,6 +308,19 @@ class FaceService:
             except httpx.HTTPError as exc:
                 raise FaceServiceUnavailable(f"Cannot reach the face service at {self.base_url}.") from exc
 
+    def delete_collection(self, collection: str) -> bool:
+        """Delete a collection and every face in it. ``False`` when it did not exist."""
+        try:
+            with self._client() as client:
+                response = client.delete(f"/v1/collections/{quote(collection, safe='')}")
+                if response.status_code == 404:
+                    return False
+                if response.status_code >= 400:
+                    raise self._error_from_response(response)
+                return True
+        except httpx.HTTPError as exc:
+            raise FaceServiceUnavailable(f"Cannot reach the face service at {self.base_url}.") from exc
+
     def delete_face(self, face_id: str) -> bool:
         try:
             with self._client() as client:
@@ -429,91 +443,43 @@ class FaceService:
                 raise FaceServiceUnavailable(f"Cannot reach the face service at {self.base_url}.") from exc
 
 
-class _ScopedFaceView:
-    """Lightweight tenant-collection view over a shared ``FaceService``."""
+class _ScopedFaceView(FaceService):
+    """A tenant's collection on a shared :class:`FaceService`.
+
+    Every call runs the same code as the parent, so timeouts, error translation, the
+    concurrency cap and the circuit breaker behave identically for every tenant.
+    """
 
     def __init__(self, parent: FaceService, collection: str) -> None:
+        # No super().__init__(): the pool, slots and breaker stay the parent's.
         self._parent = parent
         self.collection = collection
 
     def __getattr__(self, name: str):
+        if name == "_parent":  # not initialised yet (copy/pickle): avoid recursing
+            raise AttributeError(name)
         return getattr(self._parent, name)
 
-    def ensure_collection(self) -> None:
-        self._parent.ensure_collection(self.collection)
+    def for_collection(self, collection: str) -> "FaceService":
+        return self._parent.for_collection(collection)
 
-    def collection_stats(self) -> dict:
-        with self._parent._client() as client:
-            res = client.get(f"/v1/collections/{self.collection}")
-            if res.status_code == 404:
-                return {"name": self.collection, "face_count": 0, "exists": False}
-            if res.status_code >= 400:
-                raise self._parent._error_from_response(res)
-            data = res.json()
-            data["exists"] = True
-            return data
+    def ensure_collection(self, collection: str | None = None) -> None:
+        self._parent.ensure_collection(collection or self.collection)
 
-    def list_faces(self, *, limit: int = 500) -> list[dict]:
-        with self._parent._client() as client:
-            res = client.get(f"/v1/collections/{self.collection}/faces", params={"limit": limit})
-            if res.status_code == 404:
-                return []
-            if res.status_code >= 400:
-                raise self._parent._error_from_response(res)
-            return res.json().get("faces", [])
+    def _client(self):
+        return self._parent._client()
 
-    def enrol_face(self, image_bytes: bytes, *, external_id: str, filename: str = "face.jpg", timeout: float | None = 15.0) -> EnrolmentResult:
-        with self._parent._guarded(timeout=timeout):
-            self.ensure_collection()
-            with self._parent._client() as client:
-                res = client.post(
-                    f"/v1/collections/{self.collection}/faces",
-                    files={"image": (filename, image_bytes, "image/jpeg")},
-                    data={"external_id": external_id, "metadata": f'{{"source":"hrms","collection":"{self.collection}"}}'},
-                )
-                if res.status_code >= 400:
-                    raise self._parent._error_from_response(res)
-                body = res.json()
-                return EnrolmentResult(face_id=body["face_id"], det_score=body.get("det_score"), box=body.get("box"), faces_in_image=1)
+    def _guarded(self, timeout: float | None = None):
+        return self._parent._guarded(timeout=timeout)
 
-    def delete_face(self, face_id: str) -> bool:
-        with self._parent._client() as client:
-            res = client.delete(f"/v1/collections/{self.collection}/faces/{face_id}")
-            if res.status_code == 404:
-                return False
-            if res.status_code >= 400:
-                raise self._parent._error_from_response(res)
-            return True
+    def _record_failure(self) -> None:
+        self._parent._record_failure()
 
-    def identify(self, image_bytes: bytes, *, filename: str = "scan.jpg", checks: bool = False, timeout: float | None = None) -> IdentificationResult:
-        with self._parent._guarded(timeout=timeout):
-            self.ensure_collection()
-            with self._parent._client() as client:
-                res = client.post(
-                    "/v1/identify",
-                    params={"collection": self.collection, "top_k": CANDIDATE_LIMIT, "checks": checks},
-                    files={"image": (filename, image_bytes, "image/jpeg")},
-                    timeout=self._parent._scan_timeout,
-                )
-                if res.status_code == 422:
-                    return IdentificationResult(matched=False, external_id=None, similarity=None, face_id=None, threshold=None, message="No face detected in the frame.")
-                if res.status_code >= 400:
-                    raise self._parent._error_from_response(res)
-                return self._parent._parse_identification(res.json())
+    def status(self) -> dict:
+        return self._parent.status()
 
-    def identify_secure(self, frames: list[bytes], *, challenge_token: str) -> IdentificationResult:
-        with self._parent._guarded():
-            self.ensure_collection()
-            with self._parent._client() as client:
-                res = client.post(
-                    "/v1/identify/secure",
-                    params={"collection": self.collection, "top_k": CANDIDATE_LIMIT},
-                    data={"challenge_token": challenge_token},
-                    files=[("frames", (f"{i}.jpg", frame, "image/jpeg")) for i, frame in enumerate(frames)],
-                    timeout=self._parent._scan_timeout * 2,
-                )
-                if res.status_code == 422:
-                    return IdentificationResult(matched=False, external_id=None, similarity=None, face_id=None, threshold=None, message="No face detected.")
-                if res.status_code >= 400:
-                    raise self._parent._error_from_response(res)
-                return self._parent._parse_identification(res.json())
+    def health(self, force: bool = False) -> dict:
+        return self._parent.health(force)
+
+    def close(self) -> None:
+        """The shared pool belongs to the parent."""

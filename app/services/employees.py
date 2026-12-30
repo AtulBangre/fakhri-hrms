@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from ..config import BRAND
 from ..db import Storage, utcnow_iso
 from ..face import EnrolmentResult, FaceService, FaceServiceError, IdentificationResult
 from . import orgtime
@@ -69,15 +70,42 @@ class ValidationError(ValueError):
         self.field = field
 
 
-def next_employee_code(storage: Storage, prefix: str = "FITS") -> str:
-    """Suggest the next sequential employee code."""
-    rows = storage.query("SELECT code FROM employees WHERE code LIKE ?", (f"{prefix}%",))
-    highest = 0
-    for row in rows:
-        digits = "".join(ch for ch in row["code"][len(prefix):] if ch.isdigit())
-        if digits:
-            highest = max(highest, int(digits))
-    return f"{prefix}{highest + 1:03d}"
+def default_code_prefix(storage: Storage) -> str:
+    """The prefix for a workspace's first employee code (Settings → employee code prefix)."""
+    chosen = (storage.get_setting("employee_code_prefix", "") or "").strip().upper()
+    if chosen:
+        return chosen
+    settings = storage.settings
+    own = not getattr(settings, "saas_mode", False) or settings.org_name == BRAND["org_name"]
+    return "FITS" if own else "EMP"
+
+
+def letter_ref_prefix(storage: Storage) -> str:
+    """Start of the reference on a new letter: the workspace's own choice, else its code prefix."""
+    chosen = (storage.get_setting("letter_ref_prefix", "") or "").strip().strip("/").upper()
+    if chosen:
+        return chosen
+    prefix = default_code_prefix(storage)
+    return f"{prefix}/HR" if prefix != "EMP" else "HR"
+
+
+def next_employee_code(storage: Storage, prefix: str | None = None) -> str:
+    """Suggest the next code in the workspace's own pattern (``E041`` → ``E042``).
+
+    The pattern is the prefix and width most employees share; ``prefix`` forces one.
+    """
+    pattern = re.compile(r"^(.*?)(\d+)$")
+    groups: dict[str, list[tuple[int, int]]] = {}
+    for row in storage.query("SELECT code FROM employees"):
+        match = pattern.match(str(row["code"] or "").strip().upper())
+        if match:
+            groups.setdefault(match.group(1), []).append((int(match.group(2)), len(match.group(2))))
+    if prefix is None:
+        chosen = (storage.get_setting("employee_code_prefix", "") or "").strip().upper()
+        prefix = chosen or (max(groups, key=lambda key: len(groups[key])) if groups else default_code_prefix(storage))
+    used = groups.get(prefix.upper(), [])
+    highest, width = max(used) if used else (0, 3)
+    return f"{prefix}{highest + 1:0{width}d}"
 
 
 # ------------------------------------------------------------------ queries
@@ -156,6 +184,17 @@ def employee_profile_completeness(emp: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def department_clause(departments: str | list[str] | None, column: str = "e.department") -> tuple[str, list[Any]]:
+    """``("LOWER(TRIM(e.department)) IN (?, ?)", [...])`` for one or several departments."""
+    if not departments:
+        return "", []
+    names = [departments] if isinstance(departments, str) else list(departments)
+    names = [str(name).strip().lower() for name in names if str(name).strip()]
+    if not names:
+        return "", []
+    return f"LOWER(TRIM(COALESCE({column}, ''))) IN ({','.join('?' for _ in names)})", names
+
+
 def _employee_filters(
     storage: Storage,
     q: str | None,
@@ -171,9 +210,10 @@ def _employee_filters(
     if status and status != "all":
         clauses.append("e.status = ?")
         params.append(status)
-    if department:
-        clauses.append("e.department = ? COLLATE NOCASE")
-        params.append(department.strip())
+    dept_sql, dept_params = department_clause(department)
+    if dept_sql:
+        clauses.append(dept_sql)
+        params.extend(dept_params)
     if work_mode:
         wm = str(work_mode).strip().lower()
         if wm in ("remote", "wfh"):
@@ -300,8 +340,9 @@ def departments(storage: Storage) -> list[str]:
     return [row["department"] for row in rows]
 
 
-def stats(storage: Storage) -> dict[str, Any]:
+def stats(storage: Storage, departments: str | list[str] | None = None) -> dict[str, Any]:
     inc_expr = _INCOMPLETE_PROFILE_SQL.replace("e.", "")
+    dept_sql, dept_params = department_clause(departments, "department")
     row = storage.query_one(
         f"""
         SELECT
@@ -311,8 +352,9 @@ def stats(storage: Storage) -> dict[str, Any]:
             COALESCE(SUM(CASE WHEN status = 'active' AND face_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS face_enrolled,
             COALESCE(SUM(CASE WHEN status = 'active' THEN monthly_gross ELSE 0 END), 0) AS monthly_payroll,
             COALESCE(SUM(CASE WHEN status = 'active' AND {inc_expr} THEN 1 ELSE 0 END), 0) AS incomplete_profiles
-        FROM employees
-        """
+        FROM employees {"WHERE " + dept_sql if dept_sql else ""}
+        """,
+        dept_params,
     ) or {}
     total = int(row.get("total") or 0)
     active = int(row.get("active") or 0)

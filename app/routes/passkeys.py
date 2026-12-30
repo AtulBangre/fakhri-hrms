@@ -39,6 +39,7 @@ from .. import auth
 from ..auth import SessionUser, _sign
 from ..config import Settings
 from ..deps import get_client_ip, get_session, get_settings_dep, get_storage, redirect, render
+from ..forms import json_body
 from ..services import alerts, orgtime
 from .auth_routes import _home_for, is_safe_redirect
 
@@ -204,14 +205,16 @@ def register_options(
 
 
 @router.post("/api/passkey/register/verify")
-async def register_verify(
+def register_verify(
     request: Request,
     user: SessionUser = Depends(_member_with_csrf),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    body=Depends(json_body),
 ):
     rp_id, origin = _required_party(request, settings)
-    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="This device could not be verified.")
     challenge = _read_challenge(request, storage, settings)
     try:
         verified = verify_registration_response(
@@ -255,15 +258,17 @@ def login_options(request: Request, settings=Depends(get_settings_dep)):
 
 
 @router.post("/api/passkey/login/verify")
-async def login_verify(request: Request, storage=Depends(get_storage), settings=Depends(get_settings_dep)):
+def login_verify(request: Request, storage=Depends(get_storage), settings=Depends(get_settings_dep), body=Depends(json_body)):
     rp_id, origin = _required_party(request, settings)
     ip = get_client_ip(request)
     failure_name = f"{FAILURE_NAME}:{ip or 'unknown'}"  # per IP, not one shared counter
     refused = JSONResponse({"detail": "Could not sign in with this device."}, status_code=401)
     if auth.login_locked(storage, failure_name, ip):
         return JSONResponse({"detail": "Too many failed sign-ins. Wait 10 minutes and try again."}, status_code=429)
-    body = await request.json()
-    credential = body.get("credential") if isinstance(body, dict) else None
+    body = body if isinstance(body, dict) else {}
+    credential = body.get("credential")
+    if not isinstance(credential, dict):
+        credential = None
     challenge = _read_challenge(request, storage, settings)
 
     credential_id = (credential or {}).get("id") or ""

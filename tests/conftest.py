@@ -7,7 +7,14 @@ import os
 import re
 from pathlib import Path
 
-# Must run before the app is imported: tests never talk to a real cloud database.
+# Must run before the app is imported: tests never read the project's .env, never send
+# real messages and never talk to a real cloud database.
+os.environ["HRMS_SKIP_DOTENV"] = "1"
+for _name in ("HRMS_SMTP_HOST", "HRMS_SMTP_USER", "HRMS_SMTP_PASSWORD", "HRMS_FIREBASE_CREDENTIALS",
+              "HRMS_WAHA_URL", "HRMS_WAHA_API_KEY"):
+    os.environ.pop(_name, None)
+os.environ["HRMS_WHATSAPP_PROVIDER"] = "console"
+os.environ["HRMS_SMS_PROVIDER"] = "console"
 os.environ["HRMS_SUPABASE_SYNC_ENABLED"] = "false"
 os.environ["HRMS_SUPABASE_DB_URL"] = ""
 os.environ["HRMS_SUPABASE_URL"] = ""

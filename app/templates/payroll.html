@@ -47,13 +47,16 @@
   </div>
 </div>
 
+{% if not company_wide %}
+  <div class="alert alert-info">{{ icon('info') }}<div>You see payslips for your departments only. Someone with full payroll access generates, finalises and exports the run.</div></div>
+{% else %}
 <div class="card mb-3">
   <div class="card-body py-sm px-md">
     <div class="inline-form w-full">
       <form method="post" action="/payroll/generate">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="period" value="{{ period }}">
-        <button class="btn btn-primary" type="submit" {{ 'disabled' if state.future }}
+        <button class="btn {{ '' if run else 'btn-primary' }}" type="submit" {{ 'disabled' if state.future }}
                 title="{{ 'This month has not started yet' if state.future }}">
           {{ 'Recalculate draft' if run and run.status == 'draft' else 'Generate payroll' }}
         </button>
@@ -64,11 +67,6 @@
       </form>
 
       {% if run %}
-        <a class="btn btn-primary" href="/payroll/export-payout.csv?period={{ period }}" title="Bank transfer payout CSV (NEFT/RTGS) with Account No and IFSC">{{ icon('download') }} Bank payout CSV</a>
-        <a class="btn" href="/payroll/export.csv?period={{ period }}" title="Detailed payroll register CSV for CA and internal audits">{{ icon('download') }} Register CSV</a>
-        <a class="btn" href="/payroll/export.zip?period={{ period }}" title="Download all employee payslips as PDF in a ZIP file">{{ icon('download') }} All payslips (ZIP)</a>
-        <a class="btn" href="/payroll/export-ecr.txt?period={{ period }}" title="Download EPFO Electronic Challan cum Return text file">{{ icon('download') }} EPFO ECR</a>
-        <a class="btn" href="/payroll/export-esic.csv?period={{ period }}" title="Download ESIC Monthly Contribution Return CSV">{{ icon('download') }} ESIC return</a>
         {% if run.status == 'draft' %}
           <form method="post" action="/payroll/status" data-confirm="Finalise {{ period_label }}? Payslips become read-only.">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -84,12 +82,6 @@
             <input type="hidden" name="status" value="paid">
             <button class="btn btn-primary" type="submit" {{ 'disabled' if not state.closable }}>Mark as paid</button>
           </form>
-          <form method="post" action="/payroll/status" data-confirm="Reopen the run for editing?">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <input type="hidden" name="period" value="{{ period }}">
-            <input type="hidden" name="status" value="draft">
-            <button class="btn" type="submit">Reopen</button>
-          </form>
         {% endif %}
         {% if run.status != 'draft' %}
           <form method="post" action="/payroll/email">
@@ -97,20 +89,48 @@
             <input type="hidden" name="period" value="{{ period }}">
             <input type="hidden" name="only_missing" value="1">
             <input type="hidden" name="send_now" value="1">
-            <button class="btn btn-primary" type="submit">Email payslips</button>
+            <button class="btn" type="submit">Email payslips</button>
           </form>
         {% endif %}
-        {% if run.status == 'draft' %}
-          <form method="post" action="/payroll/delete" data-confirm="Delete the {{ period_label }} run and all its payslips?">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <details class="menu">
+          <summary class="btn">Export {{ icon('chevron-down') }}</summary>
+          <div class="menu-list menu-left" role="menu">
+            <a role="menuitem" href="/payroll/export-payout.csv?period={{ period }}">{{ icon('download') }} Bank payout (CSV)</a>
+            <a role="menuitem" href="/payroll/export.csv?period={{ period }}">{{ icon('download') }} Payroll register (CSV)</a>
+            <a role="menuitem" href="/payroll/export.zip?period={{ period }}">{{ icon('download') }} All payslips (ZIP)</a>
+            <a role="menuitem" href="/payroll/export-ecr.txt?period={{ period }}">{{ icon('download') }} EPFO ECR file</a>
+            <a role="menuitem" href="/payroll/export-esic.csv?period={{ period }}">{{ icon('download') }} ESIC return (CSV)</a>
+          </div>
+        </details>
+        {% if run.status == 'finalized' %}
+        <details class="menu">
+          <summary class="btn">More {{ icon('chevron-down') }}</summary>
+          <div class="menu-list menu-left">
+            <form method="post" action="/payroll/status" data-confirm="Reopen the run for editing?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input type="hidden" name="period" value="{{ period }}">
-            <button class="btn btn-danger" type="submit">Delete run</button>
-          </form>
+              <input type="hidden" name="status" value="draft">
+              <button type="submit">Reopen for editing</button>
+            </form>
+          </div>
+        </details>
+        {% elif run.status == 'draft' %}
+        <details class="menu">
+          <summary class="btn">More {{ icon('chevron-down') }}</summary>
+          <div class="menu-list menu-left">
+            <form method="post" action="/payroll/delete" data-confirm="Delete the {{ period_label }} run and all its payslips?">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="period" value="{{ period }}">
+              <button class="is-danger" type="submit">{{ icon('trash') }} Delete run</button>
+            </form>
+          </div>
+        </details>
         {% endif %}
       {% endif %}
     </div>
   </div>
 </div>
+{% endif %}
 
 {% if state.future %}
   <div class="alert alert-info">{{ icon('info') }}<div>{{ period_label }} has not started yet, so there is nothing to pay. Payroll can be generated from the 1st.</div></div>
@@ -168,12 +188,12 @@
     </div>
 
     <div class="table-wrap">
-      <table class="data stack dense">
+      <table class="data stack dense keep-actions">
         <thead>
           <tr>
-            <th class="check-cell center w-32"><input type="checkbox" id="check-all-slips" data-onchange="toggleAllSlips" data-args='["$this"]' title="Select all"></th>
+            <th class="check-cell center w-32"><input aria-label="Select all payslips" type="checkbox" id="check-all-slips" data-onchange="toggleAllSlips" data-args='["$this"]' title="Select all"></th>
             <th>Employee</th><th>Status</th><th class="num">Gross</th><th class="num">Present</th><th class="num">PL</th>
-            <th class="num">LOP</th><th class="num">Earned</th><th class="num">Bonus</th><th class="num">TDS</th><th class="num">Deductions</th>
+            <th class="num">LOP</th><th class="num">Earned</th><th class="num">Bonus</th><th class="num">Deductions</th>
             <th class="num">Net pay</th><th></th>
           </tr>
         </thead>
@@ -181,7 +201,7 @@
         {% for slip in slips %}
           <tr id="slip-{{ slip.id }}"{% if slip.status == 'on_hold' %} class="row-hold"{% endif %}>
             <td class="check-cell center">
-              <input type="checkbox" class="slip-checkbox" value="{{ slip.id }}" data-status="{{ slip.status or 'draft' }}" data-name="{{ slip.name }}" data-onchange="updateSlipSelection">
+              <input aria-label="Select {{ slip.name }}" type="checkbox" class="slip-checkbox" value="{{ slip.id }}" data-status="{{ slip.status or 'draft' }}" data-name="{{ slip.name }}" data-onchange="updateSlipSelection">
             </td>
             <td data-label="Employee">
               <a href="/employees/{{ slip.employee_id }}"><strong>{{ slip.name }}</strong></a>
@@ -199,8 +219,7 @@
             </td>
             <td data-label="Earned" class="num">{{ slip.earned_gross | money }}</td>
             <td data-label="Bonus" class="num">{{ slip.bonus | money if slip.bonus else '—' }}{% if slip.arrears %}<span class="sub" title="{{ slip.arrears_note or '' }}">+ {{ slip.arrears | money }} arrears</span>{% endif %}</td>
-            <td data-label="TDS" class="num">{{ slip.tds | money if slip.tds else '—' }}</td>
-            <td data-label="Deductions" class="num">{{ slip.total_deductions | money }}</td>
+            <td data-label="Deductions" class="num">{{ slip.total_deductions | money }}{% if slip.tds %}<span class="sub">TDS {{ slip.tds | money }}</span>{% endif %}</td>
             <td data-label="Net pay" class="num"><strong>{{ slip.net_pay | money }}</strong></td>
             <td class="actions-cell">
               {% if slip.status == 'on_hold' %}
@@ -224,14 +243,14 @@
                 </form>
               {% elif run.status == 'draft' %}
                 <button class="btn btn-sm btn-ghost" type="button" data-onclick="singleHoldPrompt" data-args='[{{ slip.id | tojson }}, {{ slip.name | tojson }}]' title="Put this employee on hold">Hold</button>
-                <button class="btn btn-sm" type="button" data-adjust='{{ {"id": slip.id, "name": slip.name, "code": slip.code, "bonus": slip.bonus | round(0) | int, "bonus_note": slip.bonus_note or "", "advance": slip.advance | round(0) | int, "advance_note": slip.advance_note or "", "other_deduction": slip.other_deduction | round(0) | int, "other_deduction_note": slip.other_deduction_note or "", "tds": slip.tds | round(0) | int, "tds_note": slip.tds_note or "", "note": slip.note or ""} | tojson }}'>{{ icon('edit') }} Adjust</button>
+                <button class="btn btn-sm" type="button" data-adjust='{{ {"id": slip.id, "name": slip.name, "code": slip.code, "bonus": slip.bonus | round(0) | int, "bonus_note": slip.bonus_note or "", "advance": slip.advance | round(0) | int, "advance_note": slip.advance_note or "", "other_deduction": slip.other_deduction | round(0) | int, "other_deduction_note": slip.other_deduction_note or "", "tds": slip.tds | round(0) | int, "tds_note": slip.tds_note or "", "note": slip.note or ""} | tojson }}'>Adjust</button>
               {% endif %}
               <a class="btn btn-sm" href="/payroll/slip/{{ slip.id }}">Payslip</a>
               <a class="btn btn-sm btn-ghost" href="/payroll/slip/{{ slip.id }}.pdf" title="Download PDF" aria-label="Download PDF">{{ icon('download') }}</a>
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="13" class="empty-state">One payslip per active employee appears here. This run has none; add employees, then use <strong>Recalculate draft</strong>.</td></tr>
+          <tr><td colspan="12" class="empty-state">One payslip per active employee appears here. This run has none; add employees, then use <strong>Recalculate draft</strong>.</td></tr>
         {% endfor %}
         </tbody>
         {% if slips %}
@@ -246,8 +265,7 @@
             <td class="num" data-label="LOP">{{ totals.lop_days | number }}</td>
             <td class="num"></td>
             <td class="num" data-label="Bonus">{{ totals.bonus | money }}</td>
-            <td class="num" data-label="TDS">{{ totals.tds | money }}</td>
-            <td class="num" data-label="Deductions">{{ totals.deductions | money }}</td>
+            <td class="num" data-label="Deductions">{{ totals.deductions | money }}{% if totals.tds %}<span class="sub">TDS {{ totals.tds | money }}</span>{% endif %}</td>
             <td class="num" data-label="Net pay">{{ totals.net | money }}</td>
             <td></td>
           </tr>
@@ -264,7 +282,7 @@
         <p class="mb-1"><strong>Per day rate</strong> = monthly gross ÷ {{ basis_days }} {{ 'calendar days' if basis_days > 26 else 'fixed days' }}.</p>
         <p class="mb-1"><strong>LOP days</strong> = absent days + unpaid leave + half-day penalties for repeat late marks.</p>
         <p class="mb-1"><strong>Earned gross</strong> = monthly gross − (LOP days × per day rate).</p>
-        <p class="mb-0"><strong>Net pay</strong> = earned gross + bonus − PF − ESI − professional tax − TDS − advance − other deductions.</p>
+        <p class="mb-0"><strong>Net pay</strong> = earned gross + overtime + bonus − PF − ESI − professional tax − TDS − advance − other deductions.</p>
         <p class="mb-0 mt-1"><strong>TDS</strong> comes from each employee's <a href="/tax">tax profile</a>: the CA-confirmed annual figure, less what was already deducted this financial year, spread over the months left.</p>
       </div>
     </div>

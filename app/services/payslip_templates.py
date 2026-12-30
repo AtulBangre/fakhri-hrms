@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import re
 from pathlib import Path
 from typing import Any
@@ -324,6 +327,31 @@ def allocate_payslip_number(storage: Storage, *, period: str, emp_code: str = ""
 
 
 # ------------------------------------------------------------------ verification
+def verification_code(settings: Any, slip: dict[str, Any]) -> str:
+    """Code printed on the slip. Numbers run 1, 2, 3…, so a number alone must not reveal anyone."""
+    from ..platform.auth import derive_key
+
+    if not slip.get("id") or not slip.get("employee_id"):
+        return ""  # template preview
+    text = f"{slip['id']}|{slip['employee_id']}|{slip.get('period')}"
+    digest = hmac.new(derive_key(settings, "payslip-verify"), text.encode("utf-8"), hashlib.sha256).digest()
+    code = base64.b32encode(digest).decode("ascii")[:10]
+    return f"{code[:5]}-{code[5:]}"
+
+
+def verify_payslip_public(storage: Storage, settings: Any, number: str, code: str) -> dict[str, Any]:
+    """What a visitor without payroll access may learn: details only for a released slip and its own code."""
+    found = verify_payslip(storage, number)
+    typed = re.sub(r"[^A-Z0-9]", "", (code or "").upper())
+    if found.get("found") and found["verdict"] == "valid" and typed:
+        expected = verification_code(
+            settings, {"id": found["slip_id"], "employee_id": found["employee_id"], "period": found["period"]}
+        ).replace("-", "")
+        if expected and hmac.compare_digest(typed, expected):
+            return found
+    return {"found": False, "query": number}
+
+
 def verify_payslip(storage: Storage, query_str: str) -> dict[str, Any]:
     raw = (query_str or "").strip()
     if not raw:

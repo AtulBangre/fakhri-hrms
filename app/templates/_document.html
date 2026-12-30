@@ -101,7 +101,7 @@
 
     <div class="doc-notes">{% for note in doc.notes %}<div>{{ note }}</div>{% endfor %}</div>
     {% if doc.verification_number %}
-      <div class="doc-verify-line">Verification: Payslip no. <strong>{{ doc.verification_number }}</strong> (verify at <code>/verify-payslip</code>).</div>
+      <div class="doc-verify-line">Verification: Payslip no. <strong>{{ doc.verification_number }}</strong>{% if doc.verification_code %}, code <strong>{{ doc.verification_code }}</strong>{% endif %} (verify at <code>/verify-payslip</code>).</div>
     {% endif %}
     <div class="doc-footer">{{ doc.footer }}</div>
 

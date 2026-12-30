@@ -265,7 +265,13 @@ def test_centralized_login_picker_otp_dashboards_and_autopurge(tmp_path):
         assert notif is not None and "sign-in verification code" in notif["subject"]
         plat_otp = master.query_one("SELECT * FROM platform_live_otps WHERE tenant_slug = 'acme' AND username = 'admin@acme.in'")
         assert plat_otp is not None
-        live_code = decrypt_secret(settings, plat_otp["code_encrypted"])
+        assert plat_otp["code_encrypted"] == ""  # the platform never holds the code
+
+        def current_code():
+            row = a_storage.query_one("SELECT code_encrypted FROM otp_codes WHERE used_at IS NULL ORDER BY id DESC LIMIT 1")
+            return decrypt_secret(a_settings, row["code_encrypted"])
+
+        live_code = current_code()
         assert len(live_code) == 6 and live_code in notif["body"]
 
         # Resend OTP issues a fresh code and shows confirmation
@@ -277,10 +283,9 @@ def test_centralized_login_picker_otp_dashboards_and_autopurge(tmp_path):
         assert resend_resp.status_code == 303 and resend_resp.headers["location"] == "/login/otp?resent=1"
         resent_page = client.get("/login/otp?resent=1", headers={"Host": "hrms.fakhriitservices.com"})
         assert resent_page.status_code == 200 and "A new 6-digit OTP has been sent." in resent_page.text
-        plat_otp = master.query_one("SELECT * FROM platform_live_otps WHERE tenant_slug = 'acme' AND username = 'admin@acme.in'")
-        live_code = decrypt_secret(settings, plat_otp["code_encrypted"])
+        live_code = current_code()
 
-        # Platform /otps shows it
+        # Platform /otps lists the pending code without revealing it
         client.post(
             "/login",
             headers={"Host": "platform.hrms.fakhriitservices.com"},
@@ -288,7 +293,7 @@ def test_centralized_login_picker_otp_dashboards_and_autopurge(tmp_path):
             follow_redirects=False,
         )
         p_otps = client.get("/otps", headers={"Host": "platform.hrms.fakhriitservices.com"})
-        assert p_otps.status_code == 200 and live_code in p_otps.text
+        assert p_otps.status_code == 200 and "admin@acme.in" in p_otps.text and live_code not in p_otps.text
 
         # Tenant admin /settings/otps: acme sees it, gamma does NOT
         g_login = client.post(

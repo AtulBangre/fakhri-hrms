@@ -14,7 +14,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 
-from ..auth import verify_password
+from ..auth import is_token_revoked, verify_password
 from ..config import Settings
 from .master_db import MasterStorage, _now_iso
 
@@ -30,6 +30,7 @@ class PlatformAdmin:
     full_name: str
     csrf: str
     exp: int = 0
+    password_stamp: str = ""
 
 
 def _root_secret(settings: Settings) -> bytes:
@@ -52,6 +53,11 @@ def _signing_key(settings: Settings) -> bytes:
     return derive_key(settings, "platform-tokens")
 
 
+def _password_stamp(settings: Settings, password_hash: str) -> str:
+    """Changes with the password, so a password change ends every other session."""
+    return hmac.new(_signing_key(settings), f"pv:{password_hash}".encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+
+
 def sign_platform_session(settings: Settings, admin: dict[str, Any], ttl_hours: int = 12) -> str:
     now = int(time.time())
     payload = {
@@ -60,6 +66,7 @@ def sign_platform_session(settings: Settings, admin: dict[str, Any], ttl_hours: 
         "email": admin["email"],
         "name": admin["full_name"],
         "csrf": secrets.token_urlsafe(16),
+        "pv": _password_stamp(settings, admin["password_hash"]),
         "exp": now + ttl_hours * 3600,
     }
     raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
@@ -88,11 +95,25 @@ def verify_platform_session(settings: Settings, token: str | None) -> PlatformAd
         full_name=str(data.get("name", "Platform Owner")),
         csrf=str(data["csrf"]),
         exp=int(data["exp"]),
+        password_stamp=str(data.get("pv") or ""),
     )
 
 
 def get_platform_session(request: Request, settings: Settings) -> PlatformAdmin | None:
-    return verify_platform_session(settings, request.cookies.get(PLATFORM_COOKIE))
+    """The signed-in platform admin: still active, same password, not signed out."""
+    token = request.cookies.get(PLATFORM_COOKIE)
+    admin = verify_platform_session(settings, token)
+    if admin is None or is_token_revoked(token):
+        return None
+    master = getattr(request.app.state, "master_db", None)
+    row = master.query_one(
+        "SELECT is_active, password_hash FROM platform_admins WHERE id = ?", (admin.id,)
+    ) if master is not None else None
+    if row is None or not row["is_active"]:
+        return None
+    if not hmac.compare_digest(admin.password_stamp, _password_stamp(settings, row["password_hash"])):
+        return None
+    return admin
 
 
 def authenticate_platform_admin(master: MasterStorage, email: str, password: str) -> dict[str, Any] | None:
@@ -101,6 +122,7 @@ def authenticate_platform_admin(master: MasterStorage, email: str, password: str
         (email.strip(),),
     )
     if not row:
+        verify_password(password, "0" * 64, "0" * 32)  # same time as a real check
         return None
     if not verify_password(password, row["password_hash"], row["password_salt"]):
         return None

@@ -346,6 +346,14 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
         payable_days += days
         earn(f"Salary {orgtime.month_label(month)}", slip["earned_gross"],
              f"{slip['employed_days']} day(s) employed · {slip['lop_days']:g} LOP")
+        if float(slip.get("overtime_pay") or 0):
+            earn(f"Overtime {orgtime.month_label(month)}", float(slip["overtime_pay"]))
+        drafted = storage.query_one(
+            "SELECT p.bonus, p.bonus_note FROM payslips p JOIN payroll_runs r ON r.id = p.run_id "
+            "WHERE p.employee_id = ? AND p.period = ? AND r.status = 'draft'", (employee["id"], month),
+        )
+        if drafted and float(drafted["bonus"] or 0):
+            earn(f"Bonus {orgtime.month_label(month)}", float(drafted["bonus"]), drafted["bonus_note"] or "")
         for key in totals:
             totals[key] += float(slip[key])
     if totals["pf"]:
@@ -363,10 +371,16 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
     if len(months) > 1:
         notes.append(f"Includes {len(months)} months not yet paid through payroll.")
 
+    # Draft payslips for the months paid here are withdrawn at settlement, so whatever they
+    # carry (arrears, claims, loan EMI) belongs in this statement.
+    month_marks = ",".join("?" for _ in months) or "NULL"
+    not_months = f"p.period NOT IN ({month_marks})" if months else "1 = 1"
+
     # back-dated raise differences for finalised months, unless a draft run already carries them
     in_draft = float(storage.scalar(
         "SELECT COALESCE(SUM(p.arrears), 0) AS t FROM payslips p JOIN payroll_runs r ON r.id = p.run_id "
-        "WHERE p.employee_id = ? AND r.status = 'draft'", (employee["id"],), 0,
+        f"WHERE p.employee_id = ? AND r.status = 'draft' AND {not_months}",
+        (employee["id"], *months), 0,
     ) or 0)
     if in_draft:
         notes.append(f"Salary arrears of ₹{numfmt.group(in_draft)} are in the draft payroll run, so they are not repeated here.")
@@ -408,8 +422,9 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
     # claims already attached to a payroll run are paid through that payslip
     claims = storage.query(
         "SELECT id, amount FROM expense_claims WHERE employee_id = ? AND status = 'approved' "
-        "AND payroll_run_id IS NULL",
-        (employee["id"],),
+        "AND (payroll_run_id IS NULL OR payroll_run_id IN "
+        f"(SELECT id FROM payroll_runs WHERE status = 'draft' AND period IN ({month_marks})))",
+        (employee["id"], *months),
     )
     if claims:
         earn("Approved expense claims", sum(float(c["amount"]) for c in claims), f"{len(claims)} claim(s)")
@@ -457,8 +472,8 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
     ):
         pending_emi = float(storage.scalar(
             "SELECT COALESCE(SUM(MIN(p.advance, p.loan_emi)), 0) AS t FROM payslips p "
-            "JOIN payroll_runs r ON r.id = p.run_id WHERE p.loan_id = ? AND r.status = 'draft'",
-            (loan["id"],), 0,
+            f"JOIN payroll_runs r ON r.id = p.run_id WHERE p.loan_id = ? AND r.status = 'draft' AND {not_months}",
+            (loan["id"], *months), 0,
         ) or 0)
         owed = max(0.0, float(loan["remaining_balance"]) - pending_emi)
         if owed > 0:
@@ -481,6 +496,7 @@ def compute_fnf(storage: Storage, settings: Settings, exit_row: dict[str, Any]) 
         "basic": round(basic, 2),
         "per_day": round(per_day, 2),
         "payable_days": payable_days,
+        "salary_months": months,
         "leave_balance": leave_balance,
         "service_days": service_days,
         "service_years": round(service_days / 365.25, 2),
@@ -550,6 +566,16 @@ def settle(storage: Storage, settings: Settings, exit_id: int, *, actor: str | N
                 f"UPDATE expense_claims SET status = 'paid', note = COALESCE(note, 'paid in F&F') WHERE id IN ({marks})",
                 statement["claim_ids"],
             )
+        # the statement pays these months: withdraw any draft payslip so they are not paid twice
+        for month in statement.get("salary_months") or []:
+            draft = storage.query_one(
+                "SELECT p.id, p.run_id FROM payslips p JOIN payroll_runs r ON r.id = p.run_id "
+                "WHERE p.employee_id = ? AND p.period = ? AND r.status = 'draft'",
+                (row["employee_id"], month),
+            )
+            if draft:
+                storage.execute_tx("DELETE FROM payslips WHERE id = ?", (draft["id"],))
+                payroll._recompute_totals(storage, draft["run_id"])
         # the outstanding loan was recovered in the statement: book it so the loan closes
         for item in statement.get("loan_recoveries") or []:
             storage.execute_tx(

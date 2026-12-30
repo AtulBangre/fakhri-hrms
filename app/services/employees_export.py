@@ -28,6 +28,11 @@ from ..services import leave as leave_service
 from ..services import orgtime
 
 
+#: Columns left empty for a login without the matching permission.
+SALARY_FIELDS = frozenset({"monthly_gross", "basic", "hra", "other_allowances", "pf", "esi", "professional_tax",
+                           "statutory_mode", "salary_effective_from"})
+IDENTITY_FIELDS = frozenset({"pan", "aadhaar_last4", "bank_name", "account_holder", "account_number", "ifsc"})
+
 EXPORT_COLUMNS: list[tuple[str, str, str]] = [
     # (Header Title, Field Key, Data Type: 'text' | 'number' | 'date')
     ("Employee ID", "id", "number"),
@@ -104,6 +109,7 @@ def get_employees_dataset(
     shift_id: str = "",
     work_mode: str = "",
     status: str = "all",
+    hide: frozenset[str] = frozenset(),
 ) -> tuple[list[str], list[list[Any]]]:
     """Compile exhaustive dataset of all employees with linked salary, leave, shift and portal data."""
     # 1. Base query with optional filters
@@ -311,7 +317,7 @@ def get_employees_dataset(
             "updated_at": updated_at,
         }
 
-        row = [data_dict.get(col[1], "") for col in EXPORT_COLUMNS]
+        row = ["" if col[1] in hide else data_dict.get(col[1], "") for col in EXPORT_COLUMNS]
         rows.append(row)
 
     return headers, rows
@@ -326,10 +332,11 @@ def export_employees_xlsx(
     shift_id: str = "",
     work_mode: str = "",
     status: str = "all",
+    hide: frozenset[str] = frozenset(),
 ) -> bytes:
     """Generate fully-featured OpenXML Spreadsheet (.xlsx) bytes with brand styling."""
     headers, rows = get_employees_dataset(
-        storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status
+        storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status, hide=hide
     )
 
     out = io.BytesIO()
@@ -490,15 +497,16 @@ def export_employees_csv(
     shift_id: str = "",
     work_mode: str = "",
     status: str = "all",
+    hide: frozenset[str] = frozenset(),
 ) -> str:
     """Generate UTF-8 with BOM CSV for 100% native Microsoft Excel compatibility."""
     headers, rows = get_employees_dataset(
-        storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status
+        storage, settings, q=q, department=department, shift_id=shift_id, work_mode=work_mode, status=status, hide=hide
     )
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(headers)
     for row in rows:
         writer.writerow(["" if val is None else neutralize(val) for val in row])
-    # Prepend UTF-8 BOM so Excel opens the CSV correctly with proper encoding
-    return "\ufeff" + out.getvalue()
+    # The route encodes this as utf-8-sig, which adds the one byte-order mark Excel needs.
+    return out.getvalue()

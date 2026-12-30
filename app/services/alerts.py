@@ -26,7 +26,7 @@ CHECKOUT_REMINDER_MINUTES = 30
 SUMMARY_AFTER_START_MINUTES = 60
 CLAIM_PREFIX = "alert_day:"
 NOTIFICATION_RETENTION_DAYS = 30   # permanently delete notifications (push, email, whatsapp) older than 30 days
-AUDIT_LOG_RETENTION_DAYS = 120     # permanently delete audit logs older than 120 days
+AUDIT_LOG_RETENTION_DAYS = 8 * 366  # who changed pay and access: kept as long as the payroll books
 PUNCH_PHOTO_RETENTION_DAYS = 180   # gate snapshots are evidence for disputes, not an archive of faces
 INBOX_RETENTION_DAYS = 30          # backward-compatibility
 OFFLINE_SCAN_ID_DAYS = 14         # long enough to outlast any scan a device may still resend
@@ -244,7 +244,7 @@ def _housekeeping(storage: Storage, today: date) -> dict[str, int]:
     """Keep transient logs, claims, and expired tokens from growing forever.
     Permanently deletes:
     - All notifications (push, email, whatsapp) older than 30 days
-    - Audit logs older than 120 days
+    - Audit log entries past AUDIT_LOG_RETENTION_DAYS (8 years)
     - Expired or already-used password tokens and OTP codes
     - Login rate-limit attempts older than 24 hours
     """
@@ -267,7 +267,7 @@ def _housekeeping(storage: Storage, today: date) -> dict[str, int]:
     cur = storage.execute("DELETE FROM notifications WHERE created_at < ?", (notif_cutoff,))
     purged["notifications"] = cur.rowcount
 
-    # 2. Audit log: permanently delete records older than 120 days
+    # 2. Audit log: only what is past the long retention period
     audit_cutoff = (today - timedelta(days=AUDIT_LOG_RETENTION_DAYS)).isoformat()
     cur = storage.execute("DELETE FROM audit_log WHERE at < ?", (audit_cutoff,))
     purged["audit_log"] = cur.rowcount

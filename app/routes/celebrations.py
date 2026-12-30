@@ -47,7 +47,7 @@ def celebrations_page(
     stats = celebrations_service.celebration_stats(storage, today)
     missing = celebrations_service.missing_dob_employees(storage)
     dept_list = employees_service.departments(storage)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:

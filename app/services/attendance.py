@@ -453,11 +453,12 @@ def unmarked_working_days(storage: Storage, settings: Settings, period: str) -> 
     return result
 
 
-def recent_scans(storage: Storage, *, limit: int = 12, day: date | None = None) -> list[dict]:
-    params: list = []
-    clause = ""
+def recent_scans(storage: Storage, *, limit: int = 12, day: date | None = None,
+                 departments: list[str] | None = None) -> list[dict]:
+    dept_sql, params = employees_service.department_clause(departments)
+    clause = f"AND {dept_sql}" if dept_sql else ""
     if day:
-        clause = "AND a.work_date = ?"
+        clause += " AND a.work_date = ?"
         params.append(day.isoformat())
     params.append(limit)
     rows = storage.query(
@@ -1150,9 +1151,13 @@ def clear_day(storage: Storage, *, employee_id: int, work_date: str, actor: str 
 
 
 # ---------------------------------------------------------------- dashboards
-def dashboard(storage: Storage, settings: Settings, day: date | None = None, *, include_trend: bool = True) -> dict:
+def dashboard(storage: Storage, settings: Settings, day: date | None = None, *, include_trend: bool = True,
+              departments: list[str] | None = None) -> dict:
     day = day or orgtime.today(settings)
     rows = daily_rows(storage, settings, day)
+    dept_sql, dept_params = employees_service.department_clause(departments)
+    if dept_sql:
+        rows = [row for row in rows if str(row.get("department") or "").strip().lower() in dept_params]
     kind = orgtime.day_kind(storage, day)
 
     counts = {
@@ -1196,10 +1201,12 @@ def dashboard(storage: Storage, settings: Settings, day: date | None = None, *, 
         trend_counts = {
             r["work_date"]: int(r["n"])
             for r in storage.query(
-                "SELECT work_date, COUNT(*) AS n FROM attendance "
-                "WHERE work_date BETWEEN ? AND ? AND status IN ('present','half_day') "
-                "GROUP BY work_date",
-                (start_day.isoformat(), day.isoformat()),
+                "SELECT a.work_date, COUNT(*) AS n FROM attendance a "
+                + ("JOIN employees e ON e.id = a.employee_id " if dept_sql else "")
+                + "WHERE a.work_date BETWEEN ? AND ? AND a.status IN ('present','half_day') "
+                + (f"AND {dept_sql} " if dept_sql else "")
+                + "GROUP BY a.work_date",
+                (start_day.isoformat(), day.isoformat(), *dept_params),
             )
         }
         for offset in range(6, -1, -1):
@@ -1225,8 +1232,8 @@ def dashboard(storage: Storage, settings: Settings, day: date | None = None, *, 
         "counts": counts,
         "rows": rows,
         "trend": trend,
-        "recent": recent_scans(storage, limit=8, day=day),
-        "headcount": employees_service.stats(storage),
+        "recent": recent_scans(storage, limit=8, day=day, departments=departments),
+        "headcount": employees_service.stats(storage, departments),
     }
 
 
@@ -1235,17 +1242,15 @@ def monthly_register(
     settings: Settings,
     period: str,
     *,
-    department: str | None = None,
+    department: str | list[str] | None = None,
     include_inactive: bool = False,
 ) -> dict:
     """Employees × days matrix used by the attendance register screen and CSV."""
     start, end = orgtime.month_bounds(period)
     status_filter = "WHERE e.status = 'active'" if not include_inactive else "WHERE 1=1"
-    if department:
-        status_filter += " AND e.department = ? COLLATE NOCASE"
-        params: list = [department.strip()]
-    else:
-        params = []
+    dept_sql, params = employees_service.department_clause(department)
+    if dept_sql:
+        status_filter += f" AND {dept_sql}"
     staff = storage.query(
         f"SELECT e.id, e.code, e.name, e.department, e.designation, e.joined_on, e.shift_id FROM employees e {status_filter} "
         "ORDER BY e.name COLLATE NOCASE",
@@ -1371,9 +1376,10 @@ def monthly_register(
 DEFAULT_SHIFT_LABEL = "Company shift"
 
 
-def lop_ledger(storage: Storage, settings: Settings, period: str) -> dict:
+def lop_ledger(storage: Storage, settings: Settings, period: str,
+               departments: str | list[str] | None = None) -> dict:
     """Who lost pay this month and for which days: the register's own figures, explained."""
-    register = monthly_register(storage, settings, period)
+    register = monthly_register(storage, settings, period, department=departments)
     slips = {slip["employee_id"]: slip for slip in storage.query(
         "SELECT employee_id, monthly_gross, earned_gross FROM payslips WHERE period = ?", (period,)
     )}

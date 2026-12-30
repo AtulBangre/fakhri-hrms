@@ -108,9 +108,9 @@ docker compose --profile tls up -d
 curl -s https://hrms.yourdomain.com/api/health
 ```
 
-Once Caddy is in front, stop publishing the app port directly
-(`HOST_PORT=127.0.0.1:8100:8100`) or remove the `ports:` entry from `api:` so only
-Caddy can reach it.
+The app port is published on `127.0.0.1` only by default, so visitors can reach it
+through Caddy alone. If your `.env` sets `HOST_PORT=8100`, remove that line: it opens the
+port to everyone. On an office network without Caddy, use `HOST_PORT=0.0.0.0:8100`.
 
 ### Firewall
 
@@ -294,6 +294,7 @@ refuses to start when the unsafe settings below are detected; without it, it log
 | `HRMS_SAAS_MODE=1`, `HRMS_BASE_DOMAIN`, `HRMS_PLATFORM_HOST` | Tenant routing |
 | `HRMS_SECRET_KEY` | Root secret. Separate keys are derived from it for sessions, platform tokens, stored secrets and the sign-in directory. Never change it after launch. |
 | `HRMS_BACKUP_KEY` | Dedicated backup key, kept offline in a password manager. Backups stay readable even if the server (and `HRMS_SECRET_KEY`) is lost. |
+| `HRMS_DAILY_BACKUP_HOUR`, `HRMS_BACKUP_COPY_DIR` | Daily checked backup at this UTC hour, plus a copy in a folder outside this server. Off until the hour is set. |
 | `HRMS_SECURE_COOKIES` | On by default in SaaS mode. Leave it on. |
 | `HRMS_STRICT_PRODUCTION=1` | Refuse to start with an unsafe configuration. |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Self-serve billing. Point the Razorpay webhook (`payment.captured`, `order.paid`) at `https://<platform host>/webhooks/razorpay`. |

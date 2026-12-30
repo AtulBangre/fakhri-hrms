@@ -115,9 +115,11 @@ def get_document(storage: Storage, document_id: int) -> dict[str, Any]:
 
 
 def list_documents(
-    storage: Storage, *, employee_id: int | None = None, category: str | None = None, limit: int = 300
+    storage: Storage, *, employee_id: int | None = None, category: str | None = None, limit: int = 300,
+    departments: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    clauses, params = [], []
+    dept_sql, params = employees_service.department_clause(departments)
+    clauses = [dept_sql] if dept_sql else []
     if employee_id:
         clauses.append("d.employee_id = ?")
         params.append(employee_id)
@@ -157,14 +159,17 @@ def set_verified(storage: Storage, document_id: int, *, verified: bool, actor: s
     return get_document(storage, document_id)
 
 
-def document_summary(storage: Storage, employee_id: int | None = None) -> dict[str, Any]:
-    params: list[Any] = []
-    clause = ""
+def document_summary(storage: Storage, employee_id: int | None = None,
+                     departments: list[str] | None = None) -> dict[str, Any]:
+    dept_sql, params = employees_service.department_clause(departments)
+    clauses = [dept_sql] if dept_sql else []
     if employee_id:
-        clause = "WHERE employee_id = ?"
+        clauses.append("d.employee_id = ?")
         params.append(employee_id)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = storage.query(
-        f"SELECT category, COUNT(*) AS n FROM documents {clause} GROUP BY category", params
+        f"SELECT d.category, COUNT(*) AS n FROM documents d JOIN employees e ON e.id = d.employee_id "
+        f"{where} GROUP BY d.category", params
     )
     by_category = {row["category"]: int(row["n"]) for row in rows}
     return {
@@ -207,7 +212,7 @@ def add_asset(
     tag = (tag or "").strip().upper()
     name = (name or "").strip()
     if not tag:
-        raise employees_service.ValidationError("An asset needs a tag (e.g. FITS-LAP-001).", field="tag")
+        raise employees_service.ValidationError("An asset needs a tag (e.g. LAP-001).", field="tag")
     if not name:
         raise employees_service.ValidationError("An asset needs a name.", field="name")
     if category not in ASSET_CATEGORIES:

@@ -47,7 +47,7 @@ def _context(request: Request) -> tuple[Any, Any, dict[str, Any]]:
 
 def require_billing_admin(request: Request, user: SessionUser = Depends(require_hr), storage=Depends(get_storage)) -> SessionUser:
     """Company admins and HR; staff need the Settings permission."""
-    if user.role == "staff" and not user_has_permission(storage, user, "settings.manage"):
+    if user.is_limited and not user_has_permission(storage, user, "settings.manage"):
         raise HTTPException(status_code=403, detail="Permission 'settings.manage' is required.")
     if getattr(user, "support_mode", False):
         raise HTTPException(status_code=403, detail="Billing is not available in a support session.")
@@ -248,14 +248,23 @@ def billing_invoice(request: Request, sub_id: int, user: SessionUser = Depends(r
 
 # ------------------------------------------------------- data export and closure
 #: Tables in the export, with columns that must never leave the server.
-EXPORT_TABLES: dict[str, tuple[str, ...]] = {
-    "employees": (), "attendance": (), "leave_requests": (), "salary_revisions": (), "payroll_runs": (),
-    "payslips": (), "holidays": (), "shifts": (), "documents": (), "assets": (), "asset_assignments": (),
-    "expense_claims": (), "employee_loans": (), "loan_repayments": (), "monthly_deductions": (),
-    "tax_profiles": (), "tax_declarations": (), "attendance_regularizations": (), "employee_exits": (),
-    "appraisal_cycles": (), "appraisals": (), "appraisal_goals": (), "generated_letters": (), "audit_log": (),
+#: Never exported: short-lived security data, device push tokens, and messages that may contain sign-in codes.
+EXPORT_SKIP_TABLES = frozenset({
+    "login_attempts", "otp_codes", "password_tokens", "mobile_devices", "notifications", "sqlite_sequence",
+})
+#: Columns left out of the export (secrets, and what would identify an anonymous sender).
+EXPORT_HIDDEN_COLUMNS: dict[str, tuple[str, ...]] = {
     "users": ("password_hash", "salt", "totp_secret", "passkeys_json"),
+    "kiosk_devices": ("device_token_hash",),
+    "anonymous_feedback": ("sender_hash",),
 }
+_SECRET_SETTING = re.compile(r"password|secret|token|api_key|_key$|db_url|credential", re.I)
+
+
+def export_tables(storage) -> list[str]:
+    """Every table except the named exclusions, so a table added later is exported by default."""
+    rows = storage.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    return [r["name"] for r in rows if r["name"] not in EXPORT_SKIP_TABLES and not r["name"].startswith("sqlite_")]
 
 
 def build_data_export(storage, uploads_dir) -> Path:
@@ -271,11 +280,11 @@ def build_data_export(storage, uploads_dir) -> Path:
     fd.close()
     path = Path(fd.name)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for table, hidden in EXPORT_TABLES.items():
-            try:
-                rows = storage.query(f"SELECT * FROM {table}")  # noqa: S608 - fixed table names
-            except Exception:
-                continue
+        for table in export_tables(storage):
+            hidden = EXPORT_HIDDEN_COLUMNS.get(table, ())
+            rows = storage.query(f'SELECT * FROM "{table}"')  # noqa: S608 - names come from the schema
+            if table == "app_settings":
+                rows = [r for r in rows if not _SECRET_SETTING.search(r["key"])]
             buf = io.StringIO()
             writer = csv.writer(buf)
             cols = [c for c in (rows[0].keys() if rows else []) if c not in hidden]

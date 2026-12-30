@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, Form, Request
 from .. import notify
 from ..auth import SessionUser, require_employee, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
-from ..forms import failed, keep_form
+from ..forms import failed, form_body, keep_form
 from ..services import appraisal, orgtime
+
+from ..rbac import check_employee_dept_scope, deny_if_dept_scoped
 
 router = APIRouter(tags=["appraisal"])
 
@@ -63,6 +65,7 @@ def create_cycle(
     goals: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    deny_if_dept_scoped(storage, user, "An appraisal cycle")
 
     def refused(error, field=None):
         """Show the page again with the form as typed (ui-ux.md 7.1)."""
@@ -89,7 +92,7 @@ def cycle_page(
     except appraisal.ValidationError as exc:
         return redirect("/appraisals", err=str(exc))
     rows = appraisal.cycle_appraisals(storage, cycle_id)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -120,6 +123,7 @@ def cycle_action(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    deny_if_dept_scoped(storage, user, "An appraisal cycle")
     back = f"/appraisals/cycles/{cycle_id}"
     try:
         if action == "launch":
@@ -150,7 +154,6 @@ def review_page(
         row = appraisal.get_appraisal(storage, appraisal_id)
     except appraisal.ValidationError as exc:
         return redirect("/appraisals", err=str(exc))
-    from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(row["employee_id"]))
     history = [item for item in appraisal.for_employee(storage, row["employee_id"]) if item["id"] != appraisal_id]
     return render(
@@ -160,20 +163,19 @@ def review_page(
 
 
 @router.post("/appraisals/{appraisal_id}/review")
-async def save_review(
+def save_review(
     request: Request,
     appraisal_id: int,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    form=Depends(form_body),
 ):
-    form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
     try:
         target_row = appraisal.get_appraisal(storage, appraisal_id)
     except appraisal.ValidationError as exc:
         return redirect("/appraisals", err=str(exc))
-    from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(target_row["employee_id"]))
     complete = form.get("complete") == "1"
     try:
@@ -190,6 +192,12 @@ async def save_review(
     return redirect(f"/appraisals/{appraisal_id}", ok="Review completed." if complete else "Draft saved.")
 
 
+def _check_scope(storage, user: SessionUser, appraisal_id: int) -> None:
+    row = storage.query_one("SELECT employee_id FROM appraisals WHERE id = ?", (appraisal_id,))
+    if row:
+        check_employee_dept_scope(storage, user, int(row["employee_id"]))
+
+
 @router.post("/appraisals/{appraisal_id}/goals")
 def add_goal(
     request: Request,
@@ -202,6 +210,7 @@ def add_goal(
     target: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    _check_scope(storage, user, appraisal_id)
     try:
         appraisal.add_goal(storage, appraisal_id, title=title, weight=float(weight or 1), target=target,
                            actor=user.username)
@@ -219,6 +228,7 @@ def withdraw(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    _check_scope(storage, user, appraisal_id)
     try:
         appraisal.withdraw(storage, appraisal_id, actor=user.username)
     except appraisal.ValidationError as exc:
@@ -235,6 +245,7 @@ def reopen(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    _check_scope(storage, user, appraisal_id)
     try:
         appraisal.reopen(storage, appraisal_id, actor=user.username)
     except appraisal.ValidationError as exc:
@@ -251,6 +262,9 @@ def delete_goal(
     csrf: str = Form("", alias="_csrf"),
 ):
     verify_form_csrf(user, csrf)
+    goal = storage.query_one("SELECT appraisal_id FROM appraisal_goals WHERE id = ?", (goal_id,))
+    if goal:
+        _check_scope(storage, user, int(goal["appraisal_id"]))
     try:
         appraisal_id = appraisal.remove_goal(storage, goal_id)
     except appraisal.ValidationError as exc:
@@ -273,13 +287,13 @@ def my_appraisal(
 
 
 @router.post("/me/appraisal/{appraisal_id}")
-async def save_self_review(
+def save_self_review(
     request: Request,
     appraisal_id: int,
     user: SessionUser = Depends(require_employee),
     storage=Depends(get_storage),
+    form=Depends(form_body),
 ):
-    form = await request.form()
     verify_form_csrf(user, str(form.get("_csrf") or ""))
     submit = form.get("submit") == "1"
     try:

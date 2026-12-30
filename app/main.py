@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from .auth import ensure_default_users
 from .config import BRAND, Settings, get_settings
-from .db import Storage
+from .db import SUPPORT_ACTOR, Storage
 from .deps import STATIC_DIR, get_session, templates
 from .face import FaceService
 from .notify import NotificationWorker
@@ -165,6 +165,7 @@ async def lifespan(app: FastAPI):
         app.state.tenant_pool = tenant_pool
         app.state.platform_app = create_platform_app(settings, master_db)
         app.state.platform_app.state.tenant_pool = tenant_pool
+        app.state.platform_app.state.face = app.state.face
 
         from .platform import login_directory
 
@@ -194,6 +195,32 @@ async def lifespan(app: FastAPI):
                     logger.exception("login directory sync failed")
 
         _threading.Thread(target=_directory_loop, name="login-directory-sync", daemon=True).start()
+
+        def _backup_loop() -> None:
+            from datetime import datetime, timezone
+
+            from .platform.backup_offsite import run_daily_backup
+            from .platform.public_api import send_platform_email
+            from .shared_state import store
+
+            while not directory_stop.wait(300):
+                try:
+                    now = datetime.now(timezone.utc)
+                    # one run per day, also while two copies of the app overlap during a deploy
+                    if now.hour != int(settings.daily_backup_hour) or not store().consume_once(
+                        f"daily-backup:{now:%Y-%m-%d}", time.time() + 86400
+                    ):
+                        continue
+                    outcome = run_daily_backup(master_db, settings)
+                    if not outcome["ok"]:
+                        for row in master_db.query("SELECT email FROM platform_admins WHERE is_active = 1"):
+                            send_platform_email(settings, row["email"], "Fakhri HRMS: the daily backup failed",
+                                                "<p>Today's backup did not finish. The reason is in the platform audit log.</p>")
+                except Exception:  # pragma: no cover
+                    logger.exception("daily backup loop failed")
+
+        if settings.daily_backup_hour.isdigit() and int(settings.daily_backup_hour) < 24:
+            _threading.Thread(target=_backup_loop, name="daily-backup", daemon=True).start()
     app.state.notifier = NotificationWorker(
         app.state.storage,
         settings,
@@ -298,6 +325,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             return HTMLResponse(body, status_code=code)
 
+        def _support_admin(scope, entry) -> str | None:
+            """Email of the support person behind this request, or ``None`` for the customer's own logins."""
+            from starlette.requests import Request as _Req
+
+            from .auth import read_session_token
+
+            session = read_session_token(_Req(scope).cookies.get(entry.settings.session_cookie), entry.settings)
+            return (session.support_admin or "support") if session is not None and session.support_mode else None
+
         def _support_read_only_refusal(scope, entry):
             """Support sessions cannot change anything when the tenant chose read-only support."""
             from starlette.requests import Request as _Req
@@ -373,6 +409,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         if refused is not None:
                             await refused(scope, receive, send)
                             return
+                    # Requests run in their own context, so this never reaches another request.
+                    SUPPORT_ACTOR.set(_support_admin(scope, entry))
                     state = scope.setdefault("state", {})
                     state["tenant"] = tenant
                     state["tenant_slug"] = tenant["slug"]
@@ -532,13 +570,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "_csrf": "reload the page and try again",
         }
         parts: list[str] = []
+        wrong: list[str] = []
         for error in errors:
             loc = error.get("loc") or ()
             field = str(loc[-1]) if loc else ""
+            if error.get("type") == "value_error":  # filled in, but wrong: say what is wrong
+                said = str((error.get("ctx") or {}).get("error") or "")
+                if said and said not in wrong:
+                    wrong.append(said)
+                continue
             text = friendly.get(field) or (f"fill in {field.replace('_', ' ')}" if field else "")
             if text and text not in parts:
                 parts.append(text)
-        message = ("Please " + "; ".join(parts) + ".") if parts else \
+        message = " ".join(wrong + (["Please " + "; ".join(parts) + "."] if parts else [])) if wrong or parts else \
             "Some details were missing or not valid. Please check the form and try again."
         if request.url.path.startswith("/api/") or "application/json" in request.headers.get("accept", ""):
             return JSONResponse({"detail": jsonable_encoder(errors), "error": {"message": message}},

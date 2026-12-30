@@ -315,7 +315,8 @@ def test_h8_fnf_recovers_outstanding_loan_and_counts_only_final_retention(storag
     fnf = exits_service.compute_fnf(storage, settings, exit_row)
     labels = {line["label"]: line["amount"] for line in fnf["deductions"] + fnf["earnings"]}
     assert "Refund of Salary Retention Fund" not in labels
-    assert labels["Outstanding loan / advance"] == 15000.0  # 20,000 minus the EMI the draft run takes
+    # F&F pays the leaving month itself, so that month's draft payslip (and its EMI) is withdrawn
+    assert labels["Outstanding loan / advance"] == 20000.0
 
 
 # -------------------------------------------------------------------- M2

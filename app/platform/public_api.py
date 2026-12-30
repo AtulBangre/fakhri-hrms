@@ -300,7 +300,7 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
         preset = (payload.industry_preset or "services").strip().lower()
         if preset not in ("services", "factory", "school", "generic"):
             preset = "services"
-        master.execute(
+        lead_id = master.execute(
             """
             INSERT INTO trial_leads (
                 company_name, requested_slug, contact_name, email,
@@ -320,9 +320,13 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
             ),
         )
         if pending_xlsx_bytes is not None:
-            pending_dir = Path(settings.data_dir) / "pending_onboarding"
-            pending_dir.mkdir(parents=True, exist_ok=True)
-            (pending_dir / f"{clean_slug}.xlsx").write_bytes(pending_xlsx_bytes)
+            from .provisioning import pending_onboarding_file, remove_stale_onboarding_files
+
+            # One file per request. Named by workspace, a second sign-up could replace the first one's file.
+            pending_file = pending_onboarding_file(settings, lead_id)
+            pending_file.parent.mkdir(parents=True, exist_ok=True)
+            pending_file.write_bytes(pending_xlsx_bytes)
+            remove_stale_onboarding_files(master, settings)
         link = f"https://{settings.platform_host}/api/public/verify-trial?token={token}"
         if settings.platform_host.endswith("localhost"):
             link = f"http://{settings.platform_host}/api/public/verify-trial?token={token}"
@@ -538,6 +542,8 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
 
     @router.post("/mobile-login")
     def mobile_auto_login(request: Request, payload: MobileLoginPayload) -> Response:
+        from ..routes.auth_routes import login_otp_required
+
         settings = _settings(request)
         cors = _cors_headers(request)
         ip = get_client_ip(request)
@@ -608,7 +614,7 @@ def build_public_router(get_master_fn: Any) -> APIRouter:
         tenant, user = matches[0]
         workspace_url = _workspace_url(settings, tenant)
         base = {"ok": True, "slug": tenant["slug"], "org_name": tenant["org_name"], "workspace_url": workspace_url}
-        if (user.get("login_otp_mode") or "off").strip().lower() in ("self", "approver"):
+        if login_otp_required(request, settings, user):
             # Login OTP is never bypassed: finish on the workspace's own sign-in page.
             return JSONResponse({**base, "status": "otp_required", "login_url": f"{workspace_url}/login"}, headers=cors)
 

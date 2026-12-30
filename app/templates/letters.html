@@ -28,7 +28,7 @@
               {{ t.title }}
             </div>
             <div class="small muted mb-md">
-              {{ t.subject or 'Official letterhead document' }}
+              {{ (t.subject or 'Official letterhead document') | replace('{{', '') | replace('}}', '') | replace('_', ' ') }}
             </div>
           </div>
           <a class="btn btn-sm btn-primary self-start" href="/letters/generate?slug={{ t.slug }}">
@@ -45,7 +45,7 @@
     <h2>Generated letters history</h2>
     <span class="spacer"></span>
     <form class="d-flex gap-sm items-center" method="get" action="/letters">
-      <select class="t-cap py-xs px-sm" name="employee_id" data-autosubmit>
+      <select aria-label="Employee" class="t-cap py-xs px-sm" name="employee_id" data-autosubmit>
         <option value="">All employees</option>
         {% for emp in employees %}
           <option value="{{ emp.id }}" {{ 'selected' if selected_employee_id == emp.id }}>

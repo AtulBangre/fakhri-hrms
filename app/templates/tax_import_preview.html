@@ -43,7 +43,7 @@
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="fy" value="{{ fy }}">
   <input type="hidden" name="step" value="apply">
-  <textarea name="csv_text" class="hidden">{{ csv_text }}</textarea>
+  <textarea aria-label="CSV rows" name="csv_text" class="hidden">{{ csv_text }}</textarea>
   <button class="btn btn-primary" type="submit" {{ 'disabled' if parsed.errors or not parsed.rows }}>Apply to {{ parsed.rows | length }} employee(s)</button>
   <a class="btn" href="/tax?fy={{ fy }}">Cancel</a>
 </form>

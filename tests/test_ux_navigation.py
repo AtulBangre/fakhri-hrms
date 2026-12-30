@@ -101,8 +101,9 @@ def test_forged_flash_cookie_is_ignored(hr_client: TestClient):
     assert "Forged text" not in page.text
 
 
-def test_url_message_still_shown_for_old_links(hr_client: TestClient):
-    assert "Legacy note" in hr_client.get("/dashboard?ok=Legacy+note").text
+def test_a_link_cannot_make_the_app_say_something(hr_client: TestClient):
+    page = hr_client.get("/dashboard?ok=Call+this+number&err=Account+blocked").text
+    assert "Call this number" not in page and "Account blocked" not in page
 
 
 # ---------------------------------------------------------------- stay in place

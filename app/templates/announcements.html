@@ -17,7 +17,7 @@
     <div class="card mb-3">
       <div class="card-head"><h2>Post an announcement</h2></div>
       <div class="card-body">
-        <form method="post" action="/announcements">
+        <form method="post" action="/announcements" id="announce-form">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <div class="field">
             <label for="title">Title</label>
@@ -56,13 +56,12 @@
           </div>
 
           <div class="divider"></div>
-          <div class="small muted mb-1">Also send it out ({{ employee_count }} active employees):</div>
-          <div class="checkline mb-1"><input id="also_email" name="also_email" type="checkbox" value="1" checked>
+          <div class="small muted mb-1">Everyone sees it in the app. Also send it to {{ employee_count }} active employees by:</div>
+          <div class="checkline mb-1"><input id="also_email" name="also_email" type="checkbox" value="1">
             <label class="m-0" for="also_email">Email everyone with an address</label></div>
           <div class="checkline mb-2"><input id="also_whatsapp" name="also_whatsapp" type="checkbox" value="1">
             <label class="m-0" for="also_whatsapp">WhatsApp everyone with a number</label></div>
-          <div class="checkline mb-2"><input id="send_now" name="send_now" type="checkbox" value="1" checked>
-            <label class="m-0" for="send_now">Send immediately (otherwise the background sender handles it)</label></div>
+          <input type="hidden" name="send_now" value="1">
 
           <button class="btn btn-primary btn-block" type="submit">Publish</button>
           <div class="small muted mt-1">Email driver: {{ email_driver }} · WhatsApp: {{ whatsapp_provider }}</div>
@@ -145,12 +144,30 @@
     <div class="card">
       <div class="card-head"><h3>How delivery works</h3></div>
       <div class="card-body small muted">
-        <p class="mb-1">Messages are queued in the database and a background thread sends them every
-          {{ settings.notify_interval_seconds | int }}s — so a kiosk scan never waits for SMTP.</p>
+        <p class="mb-1">Messages usually arrive within a minute. If one fails, it is tried again.</p>
         <p class="mb-1"><strong>Email:</strong> {{ email_driver }}</p>
         <p class="mb-0"><strong>WhatsApp:</strong> {{ whatsapp_provider }}</p>
       </div>
     </div>
   </div>
 </div>
+<script>
+  // Ask first when the notice also leaves the app: a message to everyone cannot be called back.
+  (function () {
+    var form = document.getElementById("announce-form");
+    if (!form) return;
+    form.addEventListener("change", function () {
+      var ways = [];
+      if (form.also_email.checked) ways.push("email");
+      if (form.also_whatsapp.checked) ways.push("WhatsApp");
+      if (ways.length) {
+        form.dataset.confirm = "Send to {{ employee_count }} employees?";
+        form.dataset.confirmBody = "The notice goes out by " + ways.join(" and ") + " as soon as you publish it. It cannot be called back.";
+        form.dataset.confirmAction = "Publish and send";
+      } else {
+        delete form.dataset.confirm;
+      }
+    });
+  })();
+</script>
 {% endblock %}

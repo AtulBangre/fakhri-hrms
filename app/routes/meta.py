@@ -188,7 +188,7 @@ def employee_avatar(
         )
         if scanned is None:
             return Response(status_code=404)
-    elif user.role == "staff":
+    elif user.is_limited:
         from ..rbac import check_employee_dept_scope
         check_employee_dept_scope(storage, user, employee_id)
     row = storage.query_one("SELECT photo_filename FROM employees WHERE id = ?", (employee_id,))
@@ -219,12 +219,12 @@ def punch_photo(
         return Response(status_code=401)
     if not user.is_hr:
         return Response(status_code=403)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import check_employee_dept_scope, user_has_permission
         if not user_has_permission(storage, user, "attendance.view"):
             return Response(status_code=403)
         att_row = storage.query_one(
-            "SELECT employee_id FROM attendance WHERE in_photo = ? OR out_photo = ? LIMIT 1",
+            "SELECT employee_id FROM attendance WHERE punch_in_photo = ? OR punch_out_photo = ? LIMIT 1",
             (filename, filename),
         )
         if att_row:
@@ -253,23 +253,23 @@ def quick_search(
     term = (q or "").strip()
     if len(term) < 1:
         return JSONResponse({"employees": []})
+    from ..rbac import user_dept_scope, user_has_permission
+
+    if not user_has_permission(storage, user, "employees.view"):
+        return JSONResponse({"employees": []})
     like = f"%{term}%"
+    scope = [d.strip().lower() for d in user_dept_scope(storage, user)]
+    in_scope = f"AND LOWER(TRIM(department)) IN ({','.join('?' * len(scope))})" if scope else ""
     rows = storage.query(
-        """
+        f"""
         SELECT id, code, name, department, designation, status
         FROM employees
-        WHERE name LIKE ? OR code LIKE ? OR department LIKE ? OR designation LIKE ?
+        WHERE (name LIKE ? OR code LIKE ? OR department LIKE ? OR designation LIKE ?) {in_scope}
         ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, name COLLATE NOCASE
-        LIMIT 25
+        LIMIT 8
         """,
-        (like, like, like, like),
+        (like, like, like, like, *scope),
     )
-    if user.role == "staff":
-        from ..rbac import filter_by_dept_scope, get_user_dept_scope
-        scope = get_user_dept_scope(storage, user.id)
-        if scope:
-            rows = filter_by_dept_scope(rows, scope)
-    rows = rows[:8]
     employees = [
         {
             "id": r["id"],

@@ -41,7 +41,7 @@ def ask_hr(
     if not user:
         return {"answer": "Please log in to ask questions.", "suggestions": [], "actions": []}
     dept_scope: list[str] | None = None
-    if user.is_hr and user.role == "staff":
+    if user.is_hr and user.is_limited:
         needed = _required_permission_for_query(payload.query)
         if needed and not user_has_permission(storage, user, needed):
             raise HTTPException(

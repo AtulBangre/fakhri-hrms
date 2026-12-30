@@ -706,7 +706,7 @@ def _notify_punch(storage, settings, employee: dict, outcome) -> None:
 def _require_device_admin(request: Request, user: SessionUser = Depends(require_hr), storage=Depends(get_storage)) -> SessionUser:
     from ..rbac import user_has_permission
 
-    if user.role == "staff" and not user_has_permission(storage, user, "settings.manage"):
+    if user.is_limited and not user_has_permission(storage, user, "settings.manage"):
         raise HTTPException(status_code=403, detail="Permission 'settings.manage' is required.")
     return user
 
