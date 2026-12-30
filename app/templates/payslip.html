@@ -11,10 +11,19 @@
   </div>
   <div class="page-actions">
     <a class="btn" href="{{ back_url or ('/payroll?period=' ~ slip.period) }}">{{ icon('chevron-left') }} Back</a>
-    <a class="btn btn-primary" href="{{ pdf_url or ('/payroll/slip/' ~ slip.id ~ '.pdf' ~ ('?template_id=' ~ active_template_id if active_template_id else '')) }}" download>{{ icon('download') }} Download PDF</a>
-    <button type="button" class="btn desktop-only" data-print>{{ icon('printer') }} Print</button>
+    {% if not is_draft_preview %}
+      <a class="btn btn-primary" href="{{ pdf_url or ('/payroll/slip/' ~ slip.id ~ '.pdf' ~ ('?template_id=' ~ active_template_id if active_template_id else '')) }}" download>{{ icon('download') }} Download PDF</a>
+      <button type="button" class="btn desktop-only" data-print>{{ icon('printer') }} Print</button>
+    {% endif %}
   </div>
 </div>
+
+{% if is_draft_preview %}
+<div class="card mb-3 p-md bordered no-print">
+  <span class="chip chip-warn">Provisional Draft</span>
+  <span class="small muted ml-sm">Figures may change until HR finalises payroll. PDF download unlocks once finalised.</span>
+</div>
+{% endif %}
 
 {% include "_document.html" %}
 {% endblock %}

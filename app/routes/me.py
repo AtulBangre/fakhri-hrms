@@ -39,19 +39,35 @@ from .. import numfmt
 router = APIRouter(prefix="/me", tags=["self-service"])
 
 
+def _prev_period(settings) -> str:
+    """Return YYYY-MM of the month immediately before the current local month."""
+    today = orgtime.local_now(settings).date()
+    return orgtime.period_of(today.replace(day=1) - timedelta(days=1))
+
+
 def _is_final(storage, period: str) -> bool:
-    """Employees only ever see finalised or paid payslips — drafts can still change."""
+    """Employees only ever download finalised or paid payslips — drafts can still change."""
     run = payroll.get_run(storage, period)
     return bool(run and run["status"] in ("finalized", "paid"))
 
 
 def _is_final_slip(storage, slip: dict | None) -> bool:
-    """Check if a specific payslip is finalized/paid and visible to the employee."""
+    """Check if a specific payslip is finalized/paid (eligible for PDF download)."""
     if not slip or slip.get("status") == "on_hold":
         return False
     if slip.get("status") in ("finalized", "paid"):
         return True
     return _is_final(storage, slip["period"])
+
+
+def _is_visible_slip(storage, settings, slip: dict | None) -> bool:
+    """Employees see finalised/paid slips, plus draft slips once the next month has ended."""
+    if not slip or slip.get("status") == "on_hold":
+        return False
+    if _is_final_slip(storage, slip):
+        return True
+    run = payroll.get_run(storage, slip["period"])
+    return bool(run and run["status"] == "draft" and slip["period"] < _prev_period(settings))
 
 
 def _me(storage, user: SessionUser) -> dict:
@@ -84,14 +100,20 @@ def dashboard(
     summary = attendance_service.employee_month_summary(storage, settings, employee["id"], period)
     balance = leave_service.balance(storage, settings, employee["id"])
 
+    prev_period = _prev_period(settings)
     slips = storage.query(
         """
-        SELECT p.* FROM payslips p JOIN payroll_runs r ON r.id = p.run_id 
-        WHERE p.employee_id = ? 
-          AND (p.status IN ('finalized', 'paid') OR (r.status IN ('finalized', 'paid') AND p.status != 'on_hold'))
+        SELECT p.*, r.status AS run_status FROM payslips p JOIN payroll_runs r ON r.id = p.run_id
+        WHERE p.employee_id = ?
+          AND p.status != 'on_hold'
+          AND (
+            p.status IN ('finalized', 'paid')
+            OR r.status IN ('finalized', 'paid')
+            OR (r.status = 'draft' AND p.period < ?)
+          )
         ORDER BY p.period DESC LIMIT 3
         """,
-        (employee["id"],)
+        (employee["id"], prev_period),
     )
     latest_slip = slips[0] if slips else None
 
@@ -265,19 +287,26 @@ def my_payslips(
     request: Request,
     user: SessionUser = Depends(require_employee),
     storage=Depends(get_storage),
+    settings=Depends(get_settings_dep),
 ):
     employee = _me(storage, user)
     if not payroll.intern_payslip_allowed(storage, employee.get("employment_type")):
         return redirect("/me")
+    prev_period = _prev_period(settings)
     slips = storage.query(
         """
         SELECT p.*, r.status AS run_status FROM payslips p
         JOIN payroll_runs r ON r.id = p.run_id
-        WHERE p.employee_id = ? 
-          AND (p.status IN ('finalized', 'paid') OR (r.status IN ('finalized', 'paid') AND p.status != 'on_hold'))
+        WHERE p.employee_id = ?
+          AND p.status != 'on_hold'
+          AND (
+            p.status IN ('finalized', 'paid')
+            OR r.status IN ('finalized', 'paid')
+            OR (r.status = 'draft' AND p.period < ?)
+          )
         ORDER BY p.period DESC
         """,
-        (employee["id"],),
+        (employee["id"], prev_period),
     )
     return render(
         request, "me_payslips.html", active="me-payslips", user=user, employee=employee, slips=slips,
@@ -300,9 +329,13 @@ def my_payslip_pdf(
     if not payroll.intern_payslip_allowed(storage, employee.get("employment_type")):
         return redirect("/me")
     slip = payroll.get_slip(storage, slip_id)
-    if (slip is None or slip["employee_id"] != int(user.employee_id or 0)
-            or not _is_final_slip(storage, slip)):
+    if slip is None or slip["employee_id"] != int(user.employee_id or 0) or not _is_visible_slip(storage, settings, slip):
         return redirect("/me/payslips", err="That payslip was not found in your account.")
+    if not _is_final_slip(storage, slip):
+        return redirect(
+            f"/me/payslips/{slip_id}",
+            err="This payslip is still a provisional draft. PDF download unlocks once HR finalises payroll.",
+        )
     data = render_payslip(
         slip, settings=settings,
         org_name=storage.get_setting("org_name", settings.org_name),
@@ -329,9 +362,10 @@ def my_payslip(
     slip = payroll.get_slip(storage, slip_id)
     # A payslip is a private document: someone else's id must look like it does not exist.
     if (slip is None or slip["employee_id"] != int(user.employee_id or 0)
-            or not _is_final_slip(storage, slip)):
+            or not _is_visible_slip(storage, settings, slip)):
         return redirect("/me/payslips", err="That payslip was not found in your account.")
     run = payroll.get_run(storage, slip["period"])
+    is_final = _is_final_slip(storage, slip)
     label = orgtime.month_label(slip["period"])
     org_name = storage.get_setting("org_name", settings.org_name)
     return render(
@@ -343,7 +377,8 @@ def my_payslip(
         run=run,
         label=label,
         back_url="/me/payslips",
-        pdf_url=f"/me/payslips/{slip['id']}.pdf",
+        pdf_url=f"/me/payslips/{slip['id']}.pdf" if is_final else None,
+        is_draft_preview=not is_final,
         doc=payslip_document(slip, org_name=org_name, period_label=label, storage=storage,
                              run_status=run["status"] if run else None),
     )

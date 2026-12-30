@@ -348,14 +348,31 @@ def test_pay10_finalised_month_is_locked(hr_client: TestClient, storage: Storage
 
 
 def test_pay11_employees_only_see_final_payslips(ess_client: TestClient, storage: Storage, settings, ess_credentials):
+    from datetime import timedelta
+    from app.services import orgtime
     employee_id = ess_credentials["employee"]["id"]
+    # Previous month's draft (salary still being prepared this month) is completely hidden.
+    prev_period = orgtime.period_of(orgtime.local_now(settings).date().replace(day=1) - timedelta(days=1))
+    payroll.generate_run(storage, settings, prev_period)
+    prev_slip = next(s for s in payroll.list_slips(storage, prev_period) if s["employee_id"] == employee_id)
+    assert f"/me/payslips/{prev_slip['id']}" not in ess_client.get("/me/payslips").text
+    assert ess_client.get(f"/me/payslips/{prev_slip['id']}", follow_redirects=False).status_code == 303
+    assert ess_client.get(f"/me/payslips/{prev_slip['id']}.pdf", follow_redirects=False).status_code == 303
+
+    # Older draft (next month has ended) is visible as a provisional preview, with PDF still blocked.
     payroll.generate_run(storage, settings, AUG)
     slip = next(s for s in payroll.list_slips(storage, AUG) if s["employee_id"] == employee_id)
-    assert f"/me/payslips/{slip['id']}" not in ess_client.get("/me/payslips").text
-    assert ess_client.get(f"/me/payslips/{slip['id']}", follow_redirects=False).status_code == 303
+    list_html = ess_client.get("/me/payslips").text
+    assert f"/me/payslips/{slip['id']}" in list_html
+    assert f"/me/payslips/{slip['id']}.pdf" not in list_html
+    detail = ess_client.get(f"/me/payslips/{slip['id']}")
+    assert detail.status_code == 200 and "Provisional Draft" in detail.text
     assert ess_client.get(f"/me/payslips/{slip['id']}.pdf", follow_redirects=False).status_code == 303
+
+    # Finalizing unlocks PDF download as well.
     payroll.set_run_status(storage, AUG, "finalized")
-    assert f"/me/payslips/{slip['id']}" in ess_client.get("/me/payslips").text
+    assert f"/me/payslips/{slip['id']}.pdf" in ess_client.get("/me/payslips").text
+    assert ess_client.get(f"/me/payslips/{slip['id']}.pdf").status_code == 200
 
 
 def test_pay14_approved_expenses_are_reimbursed_through_payroll(storage: Storage, settings, aarav):

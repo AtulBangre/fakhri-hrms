@@ -51,7 +51,11 @@
       </div>
       <div class="me-wallet-actions">
         <a class="btn btn-primary" href="/me/payslips/{{ slip.id }}">Open payslip</a>
-        <a class="btn btn-ghost" href="/me/payslips/{{ slip.id }}.pdf">Download PDF</a>
+        {% if slip.run_status != 'draft' %}
+          <a class="btn btn-ghost" href="/me/payslips/{{ slip.id }}.pdf">Download PDF</a>
+        {% else %}
+          <span class="chip chip-warn">Preview only</span>
+        {% endif %}
       </div>
     </div>
   {% else %}
@@ -85,7 +89,9 @@
           </td>
           <td class="actions-cell">
             <a class="btn btn-sm" href="/me/payslips/{{ slip.id }}">Open</a>
-            <a class="btn btn-sm btn-primary" href="/me/payslips/{{ slip.id }}.pdf">PDF</a>
+            {% if slip.run_status != 'draft' %}
+              <a class="btn btn-sm btn-primary" href="/me/payslips/{{ slip.id }}.pdf">PDF</a>
+            {% endif %}
           </td>
         </tr>
       {% else %}

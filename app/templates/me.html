@@ -528,7 +528,7 @@
       {% if latest_slip %}
         <div class="me-wallet-amount" data-salary-mask data-real="{{ latest_slip.net_pay | money }}">₹••••••</div>
         <div class="me-wallet-sub">
-          <span><strong>Net Pay</strong> (credited)</span>
+          <span><strong>Net Pay</strong> {{ '(provisional draft)' if latest_slip.run_status == 'draft' else '(credited)' }}</span>
           <span>·</span>
           <span>Monthly Gross: <span data-salary-mask data-real="{{ latest_slip.monthly_gross | money }}">₹••••••</span></span>
         </div>
