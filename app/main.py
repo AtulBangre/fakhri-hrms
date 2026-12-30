@@ -241,7 +241,8 @@ async def lifespan(app: FastAPI):
         except Exception:  # pragma: no cover - a repair problem must never stop the app
             logger.exception("legacy arrears repair failed; continuing")
     else:
-        app.state.supabase_sync = None
+        app.state.supabase_sync = SupabaseSyncWorker(None, settings, master_db=master_db)
+        app.state.supabase_sync.start()
         created = []
     health = app.state.face.health()
 

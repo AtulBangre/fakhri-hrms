@@ -14,6 +14,7 @@ import sqlite3
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from ..config import Settings
@@ -73,7 +74,7 @@ def get_pg_connection(db_url: str):
     """Open an SSL-encrypted PostgreSQL connection to Supabase pooler."""
     if not HAS_PSYCOPG2:
         raise RuntimeError("psycopg2 is required for Supabase sync.")
-    return psycopg2.connect(db_url, sslmode="require", connect_timeout=12)
+    return psycopg2.connect(db_url, sslmode="require", gssencmode="disable", connect_timeout=15)
 
 
 def test_connection(db_url: str) -> tuple[bool, str]:
@@ -117,7 +118,9 @@ def _source_has_data(storage: Storage) -> bool:
 
 #: Never mirrored: the outbox holds whole email bodies (big, and personal), and these
 #: tables hold sign-in secrets or short-lived security state.
-EXCLUDED_TABLES = {"notifications", "login_attempts", "otp_codes", "password_tokens"}
+EXCLUDED_TABLES = {"notifications", "login_attempts", "otp_codes", "password_tokens", "platform_live_otps"}
+
+_SCHEMA_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 #: Rows are only ever added, never changed: sync just the new ones.
 APPEND_ONLY_TABLES = {"audit_log", "loan_repayments"}
 #: Rows sent per round trip / held in memory at once.
@@ -140,11 +143,15 @@ def _table_signature(cur: sqlite3.Cursor, table: str, has_updated: bool) -> tupl
 
 
 def sync_database(
-    storage: Storage,
+    storage: Storage | None,
     settings: Settings,
     override_url: str | None = None,
     force: bool = False,
     state: dict[str, Any] | None = None,
+    *,
+    db_path_override: Path | str | None = None,
+    schema: str = "public",
+    skip_empty_check: bool = False,
 ) -> tuple[bool, str, dict[str, int]]:
     """Mirror the SQLite tables to Supabase PostgreSQL.
 
@@ -155,7 +162,14 @@ def sync_database(
       with ``updated_at`` (or append-only logs) send only rows changed since last time.
       Without it (the "Sync now" button), everything is reconciled in full.
     """
-    cfg = get_effective_config(storage, settings)
+    if not _SCHEMA_RE.fullmatch(schema or ""):
+        return False, f"Invalid target schema: {schema!r}", {}
+
+    cfg = get_effective_config(storage, settings) if storage is not None else {
+        "enabled": settings.supabase_sync_enabled,
+        "db_url": settings.supabase_db_url,
+        "interval": max(15, settings.supabase_sync_interval),
+    }
     target_url = (override_url or cfg["db_url"]).strip()
 
     if not HAS_PSYCOPG2:
@@ -165,7 +179,8 @@ def sync_database(
     if not cfg["enabled"] and not override_url and not force:
         return False, "Supabase Cloud Sync is currently disabled in settings.", {}
 
-    if not _source_has_data(storage):
+    source_db = Path(db_path_override) if db_path_override is not None else Path(storage.db_path)
+    if not skip_empty_check and storage is not None and not _source_has_data(storage):
         logger.warning("Supabase sync aborted: the local employees or users table is empty.")
         return False, "Local database is empty (employees or users table has no records).", {}
 
@@ -179,9 +194,12 @@ def sync_database(
     try:
         pg_conn = get_pg_connection(target_url)
         pg_cur = pg_conn.cursor()
+        if schema != "public":
+            pg_cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}";')
+            pg_cur.execute(f'SET search_path TO "{schema}";')
 
         # Direct read connection to SQLite in WAL mode (readers never block the app)
-        with sqlite3.connect(storage.db_path, timeout=5) as s_conn:
+        with sqlite3.connect(source_db, timeout=5) as s_conn:
             s_conn.row_factory = sqlite3.Row
             s_cur = s_conn.cursor()
 
@@ -362,12 +380,57 @@ def get_sync_status(
     }
 
 
+def sync_all_saas(
+    master_db: Any,
+    settings: Settings,
+    *,
+    force: bool = False,
+    states: dict[str, dict[str, Any]] | None = None,
+) -> tuple[bool, str, dict[str, int]]:
+    """Mirror master.db and every tenant database into isolated Supabase schemas."""
+    targets: list[tuple[str, Path, bool]] = [
+        ("platform_master", Path(master_db.db_path), True),
+    ]
+    tenants = master_db.query("SELECT slug, db_path, status FROM tenants WHERE status != 'purged' ORDER BY id ASC")
+    for t in tenants:
+        slug = re.sub(r"[^a-z0-9_]", "_", str(t["slug"]).lower())
+        db_p = Path(t["db_path"])
+        if db_p.exists():
+            targets.append((f"tenant_{slug}", db_p, True))
+
+    all_stats: dict[str, int] = {}
+    errors: list[str] = []
+    for schema_name, db_path, skip_empty in targets:
+        st = states.setdefault(schema_name, {}) if states is not None else None
+        ok, msg, stats = sync_database(
+            None,
+            settings,
+            force=force,
+            state=st,
+            db_path_override=db_path,
+            schema=schema_name,
+            skip_empty_check=skip_empty,
+        )
+        if ok:
+            all_stats[schema_name] = sum(stats.values())
+        else:
+            errors.append(f"{schema_name}: {msg}")
+
+    if errors and not all_stats:
+        return False, "; ".join(errors), all_stats
+    summary = f"Synced {len(targets) - len(errors)}/{len(targets)} schemas ({sum(all_stats.values())} rows)"
+    if errors:
+        summary += f" with errors: {'; '.join(errors)}"
+    return (len(errors) == 0), summary, all_stats
+
+
 class SupabaseSyncWorker:
     """Background daemon thread that periodically replicates SQLite to Supabase."""
 
-    def __init__(self, storage: Storage, settings: Settings) -> None:
+    def __init__(self, storage: Storage | None, settings: Settings, *, master_db: Any = None) -> None:
         self.storage = storage
         self.settings = settings
+        self.master_db = master_db
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -376,8 +439,17 @@ class SupabaseSyncWorker:
         self._last_error: str | None = None
         self._last_stats: dict[str, int] = {}
 
+    def _effective_cfg(self) -> dict[str, Any]:
+        if self.storage is not None:
+            return get_effective_config(self.storage, self.settings)
+        return {
+            "enabled": bool(self.settings.supabase_sync_enabled and self.settings.supabase_db_url),
+            "db_url": self.settings.supabase_db_url,
+            "interval": max(15, self.settings.supabase_sync_interval),
+        }
+
     def start(self) -> None:
-        cfg = get_effective_config(self.storage, self.settings)
+        cfg = self._effective_cfg()
         if not cfg["enabled"] or not HAS_PSYCOPG2:
             logger.info("Supabase background sync is disabled or psycopg2 is missing.")
             return
@@ -393,7 +465,7 @@ class SupabaseSyncWorker:
 
     def trigger(self) -> None:
         """Wake up sync worker immediately (and start thread if enabled and stopped)."""
-        cfg = get_effective_config(self.storage, self.settings)
+        cfg = self._effective_cfg()
         if cfg["enabled"]:
             if not self._thread or not self._thread.is_alive():
                 self.start()
@@ -410,37 +482,50 @@ class SupabaseSyncWorker:
         time.sleep(2)
         probe: sqlite3.Connection | None = None
         state: dict[str, Any] = {}
+        saas_states: dict[str, dict[str, Any]] = {}
         failures = 0
         while not self._stop_event.is_set():
-            cfg = get_effective_config(self.storage, self.settings)
+            cfg = self._effective_cfg()
             if not cfg["enabled"] or not cfg["db_url"]:
                 # Idle poll every 15s to check if admin enabled it
                 self._wake_event.wait(timeout=15)
                 self._wake_event.clear()
                 continue
 
-            if probe is None:
-                try:
-                    probe = sqlite3.connect(self.storage.db_path, timeout=5, check_same_thread=False)
-                except sqlite3.Error:
-                    probe = None
-            curr_ver = get_data_version(self.storage, probe)
             wait = cfg["interval"]
-            if self._last_data_version is not None and curr_ver == self._last_data_version:
-                logger.debug("Database data_version unchanged (%d), skipping Supabase sync", curr_ver)
-            else:
-                ok, msg, stats = sync_database(self.storage, self.settings, state=state)
+            if self.master_db is not None:
+                ok, msg, stats = sync_all_saas(self.master_db, self.settings, states=saas_states)
                 if ok:
                     failures = 0
                     self._last_synced = time.time()
-                    self._last_data_version = curr_ver
                     self._last_error = None
                     self._last_stats = stats
                 else:
-                    # back off instead of retrying a full copy every interval
                     failures += 1
                     self._last_error = msg
                     wait = min(cfg["interval"] * (2 ** min(failures, 6)), 1800)
+            else:
+                if probe is None:
+                    try:
+                        probe = sqlite3.connect(self.storage.db_path, timeout=5, check_same_thread=False)
+                    except sqlite3.Error:
+                        probe = None
+                curr_ver = get_data_version(self.storage, probe)
+                if self._last_data_version is not None and curr_ver == self._last_data_version:
+                    logger.debug("Database data_version unchanged (%d), skipping Supabase sync", curr_ver)
+                else:
+                    ok, msg, stats = sync_database(self.storage, self.settings, state=state)
+                    if ok:
+                        failures = 0
+                        self._last_synced = time.time()
+                        self._last_data_version = curr_ver
+                        self._last_error = None
+                        self._last_stats = stats
+                    else:
+                        # back off instead of retrying a full copy every interval
+                        failures += 1
+                        self._last_error = msg
+                        wait = min(cfg["interval"] * (2 ** min(failures, 6)), 1800)
 
             self._wake_event.wait(timeout=wait)
             self._wake_event.clear()

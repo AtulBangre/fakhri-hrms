@@ -431,3 +431,47 @@ def test_document_external_link_support_and_validation(tmp_path: Path):
 
     rec_svc.delete_document(s, settings, doc["id"], actor="hr")
     assert rec_svc.list_documents(s, employee_id=emp_id) == []
+
+
+def test_supabase_saas_sync_schema_validation_and_targets(tmp_path: Path, monkeypatch):
+    """sync_database validates target schema names and sync_all_saas targets master + every non-purged tenant."""
+    from app.db import Storage
+    from app.platform.master_db import MasterStorage
+    from app.services import sync_supabase as supa
+
+    settings = Settings(
+        data_dir=tmp_path,
+        saas_mode=True,
+        secret_key="test-secret-key-0123456789",
+        supabase_sync_enabled=True,
+        supabase_db_url="postgresql://postgres:pw@localhost:5432/postgres",
+    )
+    ok_bad, msg_bad, _ = supa.sync_database(None, settings, db_path_override=tmp_path / "m.db", schema="bad;drop")
+    assert ok_bad is False and "Invalid target schema" in msg_bad
+
+    master = MasterStorage(tmp_path / "master.db")
+    plan_row = master.query_one("SELECT id FROM plans ORDER BY id LIMIT 1")
+    if not plan_row:
+        master.execute(
+            "INSERT INTO plans (slug, name, modules_json) VALUES ('starter', 'Starter', '[\"core\"]')"
+        )
+        plan_row = master.query_one("SELECT id FROM plans ORDER BY id LIMIT 1")
+    t_dir = tmp_path / "tenants" / "msb"
+    t_settings = Settings(data_dir=t_dir, saas_mode=False, secret_key="test-secret-key-0123456789")
+    Storage(t_settings)
+    master.execute(
+        "INSERT INTO tenants (slug, org_name, status, plan_id, db_path, uploads_dir, face_collection) "
+        "VALUES ('msb', 'MSB', 'active', ?, ?, ?, 'tenant_msb')",
+        (plan_row["id"], str(t_dir / "hrms.db"), str(t_dir / "uploads")),
+    )
+
+    seen_schemas: list[str] = []
+    def fake_sync(storage, s, **kwargs):
+        seen_schemas.append(kwargs.get("schema", "public"))
+        return True, "ok", {"employees": 1}
+
+    monkeypatch.setattr(supa, "sync_database", fake_sync)
+    ok, summary, stats = supa.sync_all_saas(master, settings)
+    assert ok is True
+    assert seen_schemas == ["platform_master", "tenant_msb"]
+    assert stats == {"platform_master": 1, "tenant_msb": 1}
