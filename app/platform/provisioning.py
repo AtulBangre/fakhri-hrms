@@ -626,6 +626,24 @@ def onboard_excel_into_tenant(
     return summary
 
 
+def pending_onboarding_file(base_settings: Settings, lead_id: int) -> Path:
+    return Path(base_settings.data_dir) / "pending_onboarding" / f"lead-{int(lead_id)}.xlsx"
+
+
+def remove_stale_onboarding_files(master: MasterStorage, base_settings: Settings) -> None:
+    """Uploaded staff lists hold personal data: drop them once their request can no longer be used."""
+    folder = Path(base_settings.data_dir) / "pending_onboarding"
+    for path in folder.glob("lead-*.xlsx"):
+        number = path.stem.removeprefix("lead-")
+        if not number.isdigit():
+            continue
+        if master.query_one(
+            "SELECT id FROM trial_leads WHERE id = ? AND (status = 'pending' "
+            "OR (status = 'unverified' AND created_at > datetime('now', '-7 days')))", (int(number),)
+        ) is None:
+            path.unlink(missing_ok=True)
+
+
 def approve_trial_lead(
     master: MasterStorage,
     base_settings: Settings,
@@ -650,7 +668,9 @@ def approve_trial_lead(
 
     target_slug = (slug_override or "").strip() or lead["requested_slug"]
     onboarding_payload = None
-    pending_xlsx = Path(base_settings.data_dir) / "pending_onboarding" / f"{lead['requested_slug']}.xlsx"
+    pending_xlsx = pending_onboarding_file(base_settings, lead_id)
+    if not pending_xlsx.is_file():  # requests made before files were named by request
+        pending_xlsx = pending_xlsx.with_name(f"{lead['requested_slug']}.xlsx")
     if pending_xlsx.is_file():
         from .onboarding_excel import parse_and_validate_onboarding_xlsx
 

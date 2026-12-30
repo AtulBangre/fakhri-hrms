@@ -26,8 +26,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
-from ..auth import hash_password, verify_password
+from ..auth import hash_password, revoke_token, verify_password
 from ..config import Settings
 from ..deps import get_client_ip
 from ..services.csvsafe import neutralize as csv_neutralize
@@ -103,6 +104,26 @@ def _get_base_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def _delete_face_collection(request: Request, master: MasterStorage, settings: Settings, tenant: dict[str, Any]) -> str:
+    """Delete an organisation's enrolled faces; returns what happened, for the audit log."""
+    from ..face import FaceServiceError
+
+    name = str(tenant["face_collection"] or "").strip()
+    if not name:
+        return "none stored"
+    shared = master.query_one("SELECT slug FROM tenants WHERE face_collection = ? AND id != ?", (name, tenant["id"]))
+    if shared is not None or name == settings.face_collection:
+        return "kept: another organisation uses the same collection"
+    face = getattr(request.app.state, "face", None)
+    if face is None:
+        return "face service is not configured"
+    try:
+        return "deleted" if face.delete_collection(name) else "none stored"
+    except FaceServiceError as exc:
+        logger.warning("face collection %s not deleted: %s", name, exc)
+        return "face service did not answer"
+
+
 _TOTP_EXEMPT_PREFIXES = ("/account", "/logout", "/login")
 
 
@@ -135,12 +156,19 @@ def _require_admin_or_redirect(request: Request) -> PlatformAdmin | RedirectResp
     return admin
 
 
+#: Signs the messages this process puts in its own redirects, so a link cannot invent one.
+_MESSAGE_KEY = secrets.token_bytes(32)
+
+
+def _message_sig(text: str) -> str:
+    return hmac.new(_MESSAGE_KEY, text.encode("utf-8"), hashlib.sha256).hexdigest()[:20]
+
+
 def _redir(url: str, *, ok: str | None = None, err: str | None = None, anchor: str = "") -> RedirectResponse:
     sep = "&" if "?" in url else "?"
-    if ok:
-        url = f"{url}{sep}ok={quote(ok)}"
-    elif err:
-        url = f"{url}{sep}err={quote(err)}"
+    text = ok or err
+    if text:
+        url = f"{url}{sep}{'ok' if ok else 'err'}={quote(text)}&sig={_message_sig(text)}"
     if anchor:
         url = f"{url}#{anchor}"
     return RedirectResponse(url, status_code=303)
@@ -183,9 +211,14 @@ def _flash_ctx(request: Request) -> dict[str, Any]:
     from ..shared_state import store
 
     tok = request.cookies.get(TEMP_SECRET_COOKIE, "")
+    ok, err = request.query_params.get("ok"), request.query_params.get("err")
+    if not hmac.compare_digest(request.query_params.get("sig", ""), _message_sig(ok or err or "")):
+        ok = err = None
+    if request.query_params.get("notice") == "paid":
+        ok = "Payment verified and invoice issued."
     return {
-        "ok_msg": request.query_params.get("ok"),
-        "err_msg": request.query_params.get("err"),
+        "ok_msg": ok,
+        "err_msg": err,
         "temp_secret": (store().pop(f"plat_temp:{tok}") or "") if tok else "",
     }
 
@@ -373,6 +406,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         admin = get_platform_session(request, _get_base_settings(request))
         if admin is not None:
             verify_platform_csrf(admin, csrf)
+            revoke_token(request.cookies.get(PLATFORM_COOKIE), admin.exp)
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(PLATFORM_COOKIE)
         return resp
@@ -592,7 +626,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         )
 
     @router.post("/tenants/onboarding-preview")
-    async def preview_onboarding_excel(
+    def preview_onboarding_excel(
         request: Request,
         csrf: str = Form(..., alias="_csrf"),
         plan_id: int = Form(0),
@@ -605,7 +639,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
 
         if not onboarding_excel.filename or not onboarding_excel.filename.lower().endswith(".xlsx"):
             return JSONResponse({"ok": False, "error": "Please upload a valid .xlsx Excel file."}, status_code=400)
-        xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
+        xlsx_bytes = onboarding_excel.file.read(MAX_XLSX_BYTES + 1)
         if len(xlsx_bytes) > MAX_XLSX_BYTES:
             return JSONResponse({"ok": False, "error": "Excel file exceeds 5 MB limit."}, status_code=400)
 
@@ -654,7 +688,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         )
 
     @router.post("/tenants")
-    async def create_tenant_submit(
+    def create_tenant_submit(
         request: Request,
         csrf: str = Form(..., alias="_csrf"),
         slug: str = Form(...),
@@ -684,7 +718,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
 
         logo_bytes: bytes | None = None
         if org_logo is not None and org_logo.filename:
-            logo_bytes = await org_logo.read(MAX_LOGO_BYTES + 1)
+            logo_bytes = org_logo.file.read(MAX_LOGO_BYTES + 1)
             if len(logo_bytes) > MAX_LOGO_BYTES:
                 return _redir("/tenants?new=1", err="Organization logo must be 2 MB or smaller.")
 
@@ -692,7 +726,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             return _redir("/tenants?new=1", err="Please upload the filled onboarding Excel (.xlsx) file.")
         if not onboarding_excel.filename.lower().endswith(".xlsx"):
             return _redir("/tenants?new=1", err="Onboarding file must be an .xlsx Excel file.")
-        xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
+        xlsx_bytes = onboarding_excel.file.read(MAX_XLSX_BYTES + 1)
         if len(xlsx_bytes) > MAX_XLSX_BYTES:
             return _redir("/tenants?new=1", err="Excel file exceeds 5 MB limit.")
         try:
@@ -762,7 +796,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         return resp
 
     @router.post("/tenants/{slug}/onboard-excel")
-    async def onboard_existing_tenant_excel(
+    def onboard_existing_tenant_excel(
         request: Request,
         slug: str,
         csrf: str = Form(..., alias="_csrf"),
@@ -777,7 +811,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
 
         logo_bytes: bytes | None = None
         if org_logo is not None and org_logo.filename:
-            logo_bytes = await org_logo.read(MAX_LOGO_BYTES + 1)
+            logo_bytes = org_logo.file.read(MAX_LOGO_BYTES + 1)
             if len(logo_bytes) > MAX_LOGO_BYTES:
                 return _redir(f"/tenants/{slug}", err="Organization logo must be 2 MB or smaller.")
 
@@ -789,7 +823,7 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         else:
             if not onboarding_excel.filename.lower().endswith(".xlsx"):
                 return _redir(f"/tenants/{slug}", err="Onboarding file must be an .xlsx Excel file.")
-            xlsx_bytes = await onboarding_excel.read(MAX_XLSX_BYTES + 1)
+            xlsx_bytes = onboarding_excel.file.read(MAX_XLSX_BYTES + 1)
             if len(xlsx_bytes) > MAX_XLSX_BYTES:
                 return _redir(f"/tenants/{slug}", err="Excel file exceeds 5 MB limit.")
             try:
@@ -1035,11 +1069,14 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             "UPDATE tenants SET status = 'suspended', archived_at = COALESCE(archived_at, datetime('now')) WHERE id = ?",
             (tenant["id"],),
         )
+        face_result = _delete_face_collection(request, master, settings, tenant)
         master.log_audit(admin.email, "PURGE_TENANT_DATA", target_tenant_slug=slug,
                          details={"removed": removed, "face_collection": tenant["face_collection"],
-                                  "note": "delete the face collection on the face service host"})
-        return _redir(f"/tenants/{slug}", ok="All data deleted. Remove the face collection "
-                                             f"'{tenant['face_collection']}' on the face service host; invoices are retained.")
+                                  "face_data": face_result})
+        if face_result in ("deleted", "none stored"):
+            return _redir(f"/tenants/{slug}", ok="All data deleted, face data included. Invoices are retained.")
+        return _redir(f"/tenants/{slug}", err=f"The database and files are deleted, but the face data is not ({face_result}). "
+                                              "Run the deletion again when the face service is available.")
 
     @router.post("/tenants/{slug}/settings")
     def update_tenant_metadata(
@@ -1357,10 +1394,8 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         if isinstance(admin, RedirectResponse):
             return admin
         from datetime import datetime, timezone
-        from .auth import decrypt_secret
 
         master = _get_master(request)
-        settings = _get_base_settings(request)
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         master.execute("DELETE FROM platform_live_otps WHERE expires_at <= ?", (now_iso,))
         rows = master.query(
@@ -1369,10 +1404,6 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         )
         otps = []
         for r in rows:
-            try:
-                code = decrypt_secret(settings, r["code_encrypted"])
-            except Exception:
-                code = "------"
             otps.append(
                 {
                     "id": r["id"],
@@ -1381,7 +1412,6 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
                     "username": r["username"],
                     "role": r["role"],
                     "target_email": r["target_email"],
-                    "code": code,
                     "created_at": r["created_at"],
                     "expires_at": r["expires_at"],
                 }
@@ -1544,9 +1574,12 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
 
     @router.post("/webhooks/razorpay")
     async def razorpay_webhook(request: Request):
+        # The body is read here; the database work runs in a worker thread.
+        return await run_in_threadpool(_handle_razorpay_webhook, request, await request.body())
+
+    def _handle_razorpay_webhook(request: Request, raw: bytes):
         master = _get_master(request)
         settings = _get_base_settings(request)
-        raw = await request.body()
         sig = request.headers.get("x-razorpay-signature", "")
         wh_secret = settings.razorpay_webhook_secret or settings.razorpay_key_secret
         if not verify_razorpay_signature(raw, sig, wh_secret):
@@ -1696,10 +1729,25 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
         return resp
 
     @router.post("/account/totp/disable")
-    def disable_admin_totp(request: Request, csrf: str = Form(..., alias="_csrf")):
+    def disable_admin_totp(
+        request: Request,
+        csrf: str = Form(..., alias="_csrf"),
+        current_password: str = Form(""),
+        totp_code: str = Form(""),
+    ):
+        """Needs the password and a current code: an open browser alone must not remove 2FA."""
         admin = _require_admin(request)
         verify_platform_csrf(admin, csrf)
         master = _get_master(request)
+        fail_key = f"totp-off:{admin.id}"
+        if is_platform_login_locked(fail_key):
+            return _redir("/account", err="Too many wrong attempts. Please wait 10 minutes.")
+        row = master.query_one("SELECT * FROM platform_admins WHERE id = ?", (admin.id,))
+        if (row is None or not row["totp_secret"]
+                or not verify_password(current_password, row["password_hash"], row["password_salt"])
+                or not verify_totp_code(row["totp_secret"], totp_code)):
+            record_platform_login_failure(fail_key)
+            return _redir("/account", err="Enter your current password and a current 6-digit code to turn off 2FA.")
         master.execute("UPDATE platform_admins SET totp_secret = NULL WHERE id = ?", (admin.id,))
         master.log_audit(admin.email, "DISABLE_PLATFORM_TOTP")
         return _redir("/account", ok="2FA TOTP disabled.")
@@ -1747,7 +1795,11 @@ def create_platform_app(base_settings: Settings, master_db: MasterStorage) -> Fa
             (pw_h, pw_s, admin.id),
         )
         master.log_audit(admin.email, "CHANGE_PLATFORM_PASSWORD")
-        return _redir("/account", ok="Platform Super Admin password updated.")
+        settings = _get_base_settings(request)
+        resp = _redir("/account", ok="Password updated. Every other session has been signed out.")
+        resp.set_cookie(PLATFORM_COOKIE, sign_platform_session(settings, {**row, "password_hash": pw_h}),
+                        httponly=True, samesite="lax", secure=settings.secure_cookies, max_age=12 * 3600)
+        return resp
 
     @router.get("/integrations", response_class=HTMLResponse)
     def integrations_page(request: Request):

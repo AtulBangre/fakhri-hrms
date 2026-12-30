@@ -43,7 +43,7 @@ def _fy(settings, fy: str | None) -> str:
     return tax.current_fy(settings)
 
 
-async def _read_upload(file: UploadFile | None) -> tuple[bytes, str] | None:
+def _read_upload(file: UploadFile | None) -> tuple[bytes, str] | None:
     if file is None or not file.filename:
         return None
     data = read_capped(file.file)
@@ -68,7 +68,7 @@ def register_page(
         """,
         (fy,),
     )
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -92,7 +92,7 @@ def register_page(
 
 
 @router.post("/tax/import")
-async def import_schedule(
+def import_schedule(
     request: Request,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
@@ -126,7 +126,7 @@ async def import_schedule(
             row["current"] = tax.get_profile(storage, row["employee_id"], fy).get("confirmed_tds")
         return render(request, "tax_import_preview.html", active="tax", user=user, fy=fy,
                       parsed=parsed, csv_text=text)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import check_employee_dept_scope
         parsed = tax.parse_tds_schedule(storage, text)
         for row in parsed["rows"]:
@@ -230,7 +230,7 @@ def confirm(
 
 
 @router.post("/tax/employee/{employee_id}/declarations")
-async def hr_add_declaration(
+def hr_add_declaration(
     request: Request,
     employee_id: int,
     user: SessionUser = Depends(require_hr),
@@ -249,7 +249,7 @@ async def hr_add_declaration(
     fy = _fy(settings, fy)
     back = f"/tax/employee/{employee_id}"
     try:
-        proof_data = await _read_upload(proof)
+        proof_data = _read_upload(proof)
         if proof_data is not None:
             from ..uploads import enforce_storage_quota
             enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(proof_data[0]))
@@ -333,7 +333,7 @@ def download_proof(
         return redirect(home, err="Declaration not found.")
     if not session.is_hr and int(session.employee_id or 0) != row["employee_id"]:
         return redirect(home, err="Declaration not found.")
-    if session.is_hr and session.role == "staff":
+    if session.is_hr and session.is_limited:
         from ..rbac import check_employee_dept_scope
         check_employee_dept_scope(storage, session, int(row["employee_id"]))
     if not row.get("proof_name"):
@@ -398,7 +398,7 @@ def my_tax_profile(
 
 
 @router.post("/me/tax/declarations")
-async def my_declaration(
+def my_declaration(
     request: Request,
     user: SessionUser = Depends(require_employee),
     storage=Depends(get_storage),
@@ -413,7 +413,7 @@ async def my_declaration(
     verify_form_csrf(user, csrf)
     fy = _fy(settings, fy)
     try:
-        proof_data = await _read_upload(proof)
+        proof_data = _read_upload(proof)
         if proof_data is not None:
             from ..uploads import enforce_storage_quota
             enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(proof_data[0]))

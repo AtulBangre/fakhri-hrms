@@ -40,8 +40,8 @@
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           {{ return_field(request) }}
           <div class="form-row cols-3">
-            <div class="field"><label>Last working day</label><input name="last_working_day" type="date" required value="{{ row.last_working_day }}"></div>
-            <div class="field"><label>Notice period (days)</label><input name="notice_days" type="number" min="0" value="{{ row.notice_days }}"></div>
+            <div class="field"><label>Last working day</label><input aria-label="Last working day" name="last_working_day" type="date" required value="{{ row.last_working_day }}"></div>
+            <div class="field"><label>Notice period (days)</label><input aria-label="Notice period (days)" name="notice_days" type="number" min="0" value="{{ row.notice_days }}"></div>
             <div class="field"><label>&nbsp;</label><label class="checkline"><input type="checkbox" name="notice_waived" value="1" {{ 'checked' if row.notice_waived }}> Waive notice shortfall</label></div>
           </div>
           <div class="form-actions">
@@ -100,11 +100,11 @@
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           {{ return_field(request) }}
           <div class="form-row cols-3">
-            <div class="field"><label>Other earnings (bonus, arrears)</label><input name="extra_earnings" type="number" min="0" step="1" value="{{ row.extra_earnings | round(0) | int }}"></div>
-            <div class="field"><label>Other deductions (advance, loan)</label><input name="extra_deductions" type="number" min="0" step="1" value="{{ row.extra_deductions | round(0) | int }}"></div>
+            <div class="field"><label>Other earnings (bonus, arrears)</label><input aria-label="Other earnings (bonus, arrears)" name="extra_earnings" type="number" min="0" step="1" value="{{ row.extra_earnings | round(0) | int }}"></div>
+            <div class="field"><label>Other deductions (advance, loan)</label><input aria-label="Other deductions (advance, loan)" name="extra_deductions" type="number" min="0" step="1" value="{{ row.extra_deductions | round(0) | int }}"></div>
             <div class="field"><label>&nbsp;</label><label class="checkline"><input type="checkbox" name="recover_assets" value="1" {{ 'checked' if row.recover_assets }}> Recover cost of unreturned assets</label></div>
           </div>
-          <div class="field"><label>Note on the statement</label><input name="note" type="text" value="{{ row.fnf_note or '' }}"></div>
+          <div class="field"><label>Note on the statement</label><input aria-label="Note on the statement" name="note" type="text" value="{{ row.fnf_note or '' }}"></div>
           <button class="btn" type="submit">Update statement</button>
         </form>
       </div>

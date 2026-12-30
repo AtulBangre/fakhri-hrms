@@ -31,6 +31,7 @@ firebase-service-account.json
 *.log
 .DS_Store
 deploy/active_upstream.caddy
+AUDIT_REPORT_*.md
 
 # Agent & launch video artifacts
 backups_prod_*/

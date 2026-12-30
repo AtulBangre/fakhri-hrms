@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Form, Request
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
-from ..forms import failed, keep_form, parse_amount
+from ..forms import Month, failed, keep_form, parse_amount
 from ..services import deductions as deductions_service
 from ..services import employees as employees_service
 from ..services import orgtime
@@ -47,7 +47,7 @@ def list_page(
     stats = deductions_service.stats_for_period(storage, parsed)
     all_employees = employees_service.list_employees(storage, limit=500, status="active")
     depts = employees_service.departments(storage)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -94,7 +94,7 @@ def add(
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     employee_id: int = Form(...),
-    period: str = Form(...),
+    period: Month = Form(...),
     category: str = Form(...),
     amount: str = Form(""),
     reason: str = Form(""),
@@ -138,7 +138,7 @@ def edit(
     category: str = Form(...),
     amount: float = Form(...),
     reason: str = Form(...),
-    period: str = Form(...),
+    period: Month = Form(...),
 ):
     verify_form_csrf(user, csrf)
     row = storage.query_one("SELECT employee_id FROM salary_deductions WHERE id = ?", (deduction_id,))
@@ -166,7 +166,7 @@ def waive(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
-    period: str = Form(...),
+    period: Month = Form(...),
     reason: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
@@ -193,7 +193,7 @@ def delete(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
-    period: str = Form(...),
+    period: Month = Form(...),
 ):
     verify_form_csrf(user, csrf)
     row = storage.query_one("SELECT employee_id FROM salary_deductions WHERE id = ?", (deduction_id,))
@@ -213,10 +213,10 @@ def sync_fines(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
-    period: str = Form(...),
+    period: Month = Form(...),
 ):
     verify_form_csrf(user, csrf)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import get_user_dept_scope
         if get_user_dept_scope(storage, user.id):
             from fastapi import HTTPException

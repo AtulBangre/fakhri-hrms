@@ -28,7 +28,7 @@ def loans_dashboard(
     loans = loans_service.list_loans(storage, status=status)
     summary = loans_service.loan_summary(storage)
     employees = storage.query("SELECT id, code, name, department, designation FROM employees WHERE status = 'active' ORDER BY name")
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:

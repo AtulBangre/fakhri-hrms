@@ -28,8 +28,8 @@
     {% if 'payroll' in _mods %}{{ navlink('/me/exit', 'me-exit', 'user-x', 'Resignation') }}{% endif %}
     <a href="#anon-feedback" data-open-dialog="anon-feedback-dialog">{{ icon('message') }}<span>Anonymous feedback</span></a>
   {% else %}
-    {% set _perms = user_permissions or ['*'] %}
-    {% set _all_p = (user.role in ('hr','admin')) or ('*' in _perms) %}
+    {% set _perms = user_permissions %}
+    {% set _all_p = ('*' in _perms) %}
     <div class="nav-section">Overview</div>
     {{ navlink('/dashboard', 'dashboard', 'dashboard', 'Dashboard') }}
     {% if 'attendance' in _mods %}
@@ -101,7 +101,7 @@
     {% endif %}
     {% if _all_p or ('settings.manage' in _perms) %}
     {{ navlink('/settings', 'settings', 'settings', 'Settings') }}
-    {{ navlink('/settings/otps', 'otps', 'shield', 'Live OTPs') }}
+    {{ navlink('/settings/otps', 'otps', 'shield', 'Pending login codes') }}
     {% if is_primary_tenant %}{{ navlink('/external-scores', 'external-scores', 'award', 'External Scores') }}{% endif %}
     {% if show_billing %}{{ navlink('/billing', 'billing', 'receipt', 'Plan & billing') }}{% endif %}
     {% endif %}
@@ -167,6 +167,7 @@
             <span class="cmd-trigger-text">Quick jump…</span>
             <kbd class="cmd-kbd">⌘K</kbd>
           </button>
+          {% if 'ai_cloud' in (enabled_modules or ['ai_cloud']) %}<button type="button" class="ask-hr-btn no-print" id="openAskHrBtn" aria-label="Ask HR assistant" title="Ask HR assistant" aria-haspopup="dialog" aria-expanded="false" aria-controls="askHrDrawer">{{ icon('sparkles') }}<span>Ask HR</span></button>{% endif %}
           <div class="bell-wrap">
             <button class="icon-btn" id="bellBtn" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="inboxPanel">{{ icon('bell') }}<em class="bell-badge hidden" id="bellBadge"></em></button>
             <div class="inbox-panel hidden" id="inboxPanel">
@@ -246,7 +247,7 @@
       {% endif %}
     {% else %}
       {% set _bmods = enabled_modules or ['core','attendance','biometric_kiosk','payroll','loans_expenses','performance_docs','omnichannel_apk','ai_cloud'] %}
-      {% set _bperms = user_permissions or ['*'] %}
+      {% set _bperms = user_permissions %}
       {% set _ball = (user.role in ('hr','admin')) or ('*' in _bperms) %}
       {# ui-ux.md 9.1: Board, Approvals, Attendance, People, More. Payroll lives under More on phones. #}
       {{ navlink('/dashboard', 'dashboard', 'dashboard', 'Board') }}
@@ -263,11 +264,6 @@
 </div>
 
 {% if user and (user.is_hr or user.is_employee) and ('ai_cloud' in (enabled_modules or ['ai_cloud'])) %}
-  <!-- Floating Ask HR Assistant Button -->
-  <button type="button" class="ask-hr-fab no-print" id="openAskHrBtn" aria-label="Ask HR Assistant" aria-haspopup="dialog" aria-expanded="false" aria-controls="askHrDrawer">
-    {{ icon('sparkles') }} <span>Ask HR</span>
-  </button>
-
   <!-- Ask HR Floating Drawer -->
   <div id="askHrDrawer" class="ask-hr-drawer no-print" role="dialog" aria-modal="true" aria-labelledby="askHrTitle">
     <div class="ask-hr-head">
@@ -454,7 +450,7 @@
   <dialog id="cmdPaletteDialog" class="cmd-dialog no-print" aria-label="Quick search">
     <div class="cmd-head">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input type="search" id="cmdPaletteInput" class="cmd-input" placeholder="{{ 'Search pages or employees (name, code, dept)…' if user.is_hr else 'Jump to any page…' }}" autocomplete="off" spellcheck="false">
+      <input aria-label="Search pages and people" type="search" id="cmdPaletteInput" class="cmd-input" placeholder="{{ 'Search pages or employees (name, code, dept)…' if user.is_hr else 'Jump to any page…' }}" autocomplete="off" spellcheck="false">
       <button type="button" class="cmd-close" id="cmdPaletteClose" aria-label="Close">Esc</button>
     </div>
     <div class="cmd-list" id="cmdPaletteList" role="listbox"></div>

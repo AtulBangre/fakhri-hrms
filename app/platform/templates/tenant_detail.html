@@ -259,7 +259,7 @@ async function startRazorpayCheckout() {
         const vres = await fetch('/tenants/{{ tenant.slug }}/razorpay-verify', { method: 'POST', body: vfd });
         const vdata = await vres.json().catch(() => ({}));
         if (vres.ok && vdata.ok) {
-          location.href = '/tenants/{{ tenant.slug }}?ok=Payment+verified.+Invoice+' + encodeURIComponent(vdata.invoice_number || '') + '+issued.#tab-billing';
+          location.href = '/tenants/{{ tenant.slug }}?notice=paid#tab-billing';
         } else {
           statusEl.textContent = vdata.detail || 'Signature verification failed.';
         }

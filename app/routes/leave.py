@@ -13,19 +13,30 @@ from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..config import Settings
 from .. import notify
 from ..deps import get_settings_dep, get_storage, leave_status, redirect, render, return_target
+from ..forms import MonthOrBlank, MonthOrNone
 from ..services import employees as employees_service
 from ..services import leave as leave_service
 from ..services import orgtime
+from ..rbac import (
+    check_employee_dept_scope,
+    deny_if_dept_scoped,
+    in_dept_scope,
+    user_dept_scope,
+    user_has_permission,
+)
 
 router = APIRouter(prefix="/leave", tags=["leave"])
 
 
 def _deny_if_dept_scoped(storage, user: SessionUser) -> None:
-    if user.role == "staff":
-        from fastapi import HTTPException
-        from ..rbac import user_dept_scope
-        if user_dept_scope(storage, user):
-            raise HTTPException(status_code=403, detail="Department-scoped staff cannot export company-wide leave balances.")
+    deny_if_dept_scoped(storage, user, "Company leave balances")
+
+
+def _check_leave_scope(storage, user: SessionUser, leave_id: int) -> None:
+    """403 when this request belongs to someone outside the user's departments."""
+    row = storage.query_one("SELECT employee_id FROM leave_requests WHERE id = ?", (leave_id,))
+    if row is not None:
+        check_employee_dept_scope(storage, user, int(row["employee_id"]))
 
 
 @router.get("/balances/export.xlsx")
@@ -76,7 +87,7 @@ def balances_template(
 
 
 @router.post("/balances/import")
-async def import_balances(
+def import_balances(
     request: Request,
     file: UploadFile = File(...),
     csrf: str = Form("", alias="_csrf"),
@@ -85,6 +96,7 @@ async def import_balances(
     settings=Depends(get_settings_dep),
 ):
     verify_form_csrf(user, csrf)
+    _deny_if_dept_scoped(storage, user)
     from ..uploads import read_capped
     raw = read_capped(file.file)
     filename = file.filename or "import.xlsx"
@@ -112,6 +124,7 @@ def employee_leave_history(
     emp = employees_service.get_employee(storage, employee_id)
     if not emp:
         return JSONResponse({"error": "Employee not found"}, status_code=404)
+    check_employee_dept_scope(storage, user, employee_id)
     bal = leave_service.balance(storage, settings, employee_id)
     history = leave_service.list_leave(storage, employee_id=employee_id, status="all", limit=200)
     return JSONResponse({
@@ -207,7 +220,7 @@ def list_page(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
     employee_id: int | None = None,
     leave_type: str = "all",
     status: str = "all",
@@ -215,19 +228,12 @@ def list_page(
     import_summary: dict | None = None,
 ):
     period = period or orgtime.period_of(orgtime.today(settings))
-    pending = _with_balance_after(storage, settings, leave_service.pending_requests(storage))
+    scope = user_dept_scope(storage, user) or None
+    pending = _with_balance_after(storage, settings, leave_service.pending_requests(storage, departments=scope))
     rows = leave_service.list_leave(
-        storage, period=period, employee_id=employee_id, leave_type=leave_type, status=status
+        storage, period=period, employee_id=employee_id, leave_type=leave_type, status=status, departments=scope
     )
-    people = employees_service.list_employees(storage, limit=500)
-    if user.role == "staff":
-        from ..rbac import filter_by_dept_scope, get_user_rbac
-
-        scope = get_user_rbac(storage, user.id)["dept_scope"]
-        if scope:
-            people = filter_by_dept_scope(people, scope)
-            allowed_ids = {int(p["id"]) for p in people}
-            rows = [r for r in rows if int(r.get("employee_id") or 0) in allowed_ids]
+    people = employees_service.list_employees(storage, limit=500, department=scope)
     balances = leave_service.balances_for_employees(storage, settings, people)
     balances.sort(key=lambda item: item["balance"])
 
@@ -254,9 +260,10 @@ def list_page(
         leave_labels=orgtime.LEAVE_LABELS,
         filters={"employee_id": employee_id or "", "leave_type": leave_type, "status": status},
         holidays=storage.query("SELECT * FROM holidays ORDER BY day"),
-        by_type=leave_service.summary_for_period(storage, period),
+        by_type=[row for row in leave_service.summary_for_period(storage, period)
+                 if in_dept_scope(storage, user, row.get("department"))],
         pending=pending,
-        pending_count=leave_service.count_pending(storage),
+        pending_count=leave_service.count_pending(storage, scope),
         active_tab=_leave_tab(tab, pending, leave_type, status, employee_id),
         pl_policy_mode=pl_policy_mode,
         cycle_label=cycle_label,
@@ -278,16 +285,7 @@ def grant_comp_off(
     """Credit comp-off for working a week-off or holiday."""
     verify_form_csrf(user, csrf)
     back = return_target(return_to, "/leave?tab=balances")
-    if user.role == "staff":
-        from ..rbac import user_dept_scope
-
-        scope = [d.strip().lower() for d in user_dept_scope(storage, user)]
-        if scope:
-            emp = storage.query_one("SELECT department FROM employees WHERE id = ?", (employee_id,)) or {}
-            if str(emp.get("department") or "").strip().lower() not in scope:
-                from fastapi import HTTPException
-
-                raise HTTPException(status_code=403, detail="This employee is outside your departments.")
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         total = leave_service.grant_comp_off(storage, employee_id=employee_id, days=days, reason=reason, actor=user.username)
     except employees_service.ValidationError as exc:
@@ -310,11 +308,12 @@ def apply(
     to_date: str = Form(""),
     half_day: str = Form(""),
     reason: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
     allow_negative: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     back = return_target(return_to, "/leave?tab=records")
+    check_employee_dept_scope(storage, user, employee_id)
     try:
         result = leave_service.apply_leave(
             storage,
@@ -352,10 +351,11 @@ def cancel(
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
     return_to: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
 ):
     verify_form_csrf(user, csrf)
     back = return_target(return_to, "/leave?tab=records")
+    _check_leave_scope(storage, user, leave_id)
     try:
         leave = leave_service.cancel_leave(storage, leave_id, actor=user.username)
     except employees_service.ValidationError as exc:
@@ -377,10 +377,11 @@ def convert_type(
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     return_to: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
 ):
     verify_form_csrf(user, csrf)
     back = return_target(return_to, "/leave?tab=records")
+    _check_leave_scope(storage, user, leave_id)
     try:
         leave = leave_service.convert_leave_type(
             storage,
@@ -410,11 +411,12 @@ def approve(
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
     return_to: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
     allow_negative: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     back = return_target(return_to, "/leave?tab=pending")
+    _check_leave_scope(storage, user, leave_id)
     try:
         result = leave_service.approve_leave(storage, leave_id=leave_id, actor=user.username,
                                              allow_negative=bool(allow_negative))
@@ -440,10 +442,11 @@ def reject(
     csrf: str = Form("", alias="_csrf"),
     return_to: str = Form(""),
     reason: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
 ):
     verify_form_csrf(user, csrf)
     back = return_target(return_to, "/leave?tab=pending")
+    _check_leave_scope(storage, user, leave_id)
     try:
         leave = leave_service.reject_leave(
             storage, leave_id=leave_id, actor=user.username, reason=reason or None
@@ -465,7 +468,7 @@ def bulk_decide(
     action: str = Form(""),
     leave_ids: list[int] = Form([]),
     reason: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
 ):
     verify_form_csrf(user, csrf)
     back = return_target(return_to, "/leave?tab=pending")
@@ -475,6 +478,8 @@ def bulk_decide(
         return redirect(back, err="Select at least one pending leave request.", period=period or None)
     done = 0
     skipped = 0
+    for lid in leave_ids:  # all or nothing: refuse before deciding any of them
+        _check_leave_scope(storage, user, lid)
     for lid in leave_ids:
         try:
             if action == "approve":
@@ -556,6 +561,10 @@ def download_leave_attachment(
     match = next((f for f in files if isinstance(f, dict) and f.get("stored_name") == stored_name), None)
     if match is None:
         return not_found
+    if session.is_hr:
+        if not user_has_permission(storage, session, "leave.manage"):
+            return not_found
+        check_employee_dept_scope(storage, session, int(row["employee_id"]))
     me = int(session.employee_id or 0)
     allowed = session.is_hr or (session.is_employee and me in (row["employee_id"], row["manager_id"] or -1))
     if not allowed:

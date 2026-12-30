@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from .. import auth
 from ..auth import (
@@ -107,9 +108,33 @@ def _is_centralized_login(request: Request, base_settings: Settings) -> bool:
     return bool(req_host and base and req_host == base)
 
 
-def _should_require_login_otp(
+#: Codes sent to one login per hour, and wrong codes accepted per 15 minutes. Counted per
+#: login, so asking for a new code never buys more guesses.
+OTP_SENDS_PER_HOUR = 6
+OTP_RESEND_SECONDS = 60
+OTP_GUESSES = 10
+OTP_GUESS_WINDOW = 900
+
+
+def _otp_key(kind: str, tenant_slug: str | None, user_id: int) -> str:
+    return f"otp_{kind}:{tenant_slug or 'local'}:{int(user_id)}"
+
+
+def _clear_otp_limits(tenant_slug: str | None, user_id: int) -> None:
+    from ..shared_state import store
+
+    for kind in ("send", "resend", "guess"):
+        store().clear(_otp_key(kind, tenant_slug, user_id))
+
+
+def login_otp_required(
     request: Request, base_settings: Settings, user: dict, *, centralized: bool = False
 ) -> bool:
+    """Whether this login must confirm a one-time code.
+
+    The single rule for every way in (web, mobile app, handoff, face): the user's own
+    mode, the server-wide switch and the platform owner's switch.
+    """
     if centralized:
         return True
     if getattr(base_settings, "require_login_otp", False):
@@ -195,8 +220,18 @@ def _issue_login_otp_challenge(
     from .. import notify
     from ..platform.auth import encrypt_secret
 
+    from ..shared_state import store
+
     master = getattr(request.app.state, "master_db", None)
     purge_expired_otps(storage, master)
+
+    if not store().allow(_otp_key("send", tenant_slug, user["id"]), limit=OTP_SENDS_PER_HOUR, window_seconds=3600):
+        return render(
+            request, "login.html", active="login", user=None,
+            error="Too many codes were requested for this login. Use the last code you received, or try again in an hour.",
+            username_value=str(user.get("username") or ""), next_url=next_url,
+            demo_hint=False, centralized=centralized, status_code=429,
+        )
 
     email_target, masked_target = _resolve_otp_email_target(storage, user)
     if email_target is None:
@@ -228,7 +263,6 @@ def _issue_login_otp_challenge(
 
     if master is not None:
         try:
-            p_enc = encrypt_secret(base_settings, code)
             master.execute(
                 "DELETE FROM platform_live_otps WHERE tenant_slug = ? AND user_id = ?",
                 (tenant_slug or "", int(user["id"])),
@@ -244,7 +278,7 @@ def _issue_login_otp_challenge(
                     str(user["username"]),
                     str(user.get("role") or "employee"),
                     email_target,
-                    p_enc,
+                    "",  # the platform sees that a code is pending, never the code itself
                     created_iso,
                     exp_iso,
                 ),
@@ -514,7 +548,7 @@ def login_submit(
                     pass
 
     # Login OTP gate (when global 2FA or per-user login_otp_mode is active)
-    if _should_require_login_otp(request, base_settings, user, centralized=False):
+    if login_otp_required(request, base_settings, user):
         tenant_obj = getattr(request.state, "tenant", None) or {}
         return _issue_login_otp_challenge(
             request,
@@ -659,6 +693,16 @@ def login_otp_resend(request: Request):
     user_row = storage.query_one("SELECT * FROM users WHERE id = ? AND active = 1", (int(pending["uid"]),))
     if user_row is None:
         return RedirectResponse("/login", status_code=303)
+    from ..shared_state import store
+
+    if not store().allow(_otp_key("resend", target_slug, user_row["id"]), limit=1, window_seconds=OTP_RESEND_SECONDS):
+        return render(
+            request, "login_otp.html", active="login", user=None,
+            masked_target=pending.get("target", "approver"),
+            workspace_name=pending.get("org_name") or "",
+            error="A new code was just sent. Please wait a minute before asking for another.",
+            status_code=429,
+        )
     resp = _issue_login_otp_challenge(
         request,
         storage=storage,
@@ -670,7 +714,8 @@ def login_otp_resend(request: Request):
         next_url=pending.get("next") or "",
         centralized=bool(pending.get("centralized")),
     )
-    resp.headers["location"] = "/login/otp?resent=1"
+    if isinstance(resp, RedirectResponse):
+        resp.headers["location"] = "/login/otp?resent=1"
     return resp
 
 
@@ -704,6 +749,18 @@ def login_otp_verify(request: Request, code: str = Form("")):
     purge_expired_otps(storage, master)
 
     uid = int(pending["uid"])
+    from ..shared_state import store
+
+    if not store().allow(_otp_key("guess", target_slug, uid), limit=OTP_GUESSES, window_seconds=OTP_GUESS_WINDOW):
+        storage.audit(actor="unknown", action="login_otp_locked", entity="user", entity_id=uid,
+                      ip=get_client_ip(request))
+        return render(
+            request, "login_otp.html", active="login", user=None,
+            masked_target=pending.get("target", "approver"),
+            workspace_name=pending.get("org_name") or "",
+            error="Too many wrong codes. Wait 15 minutes, then sign in again.",
+            status_code=429,
+        )
     row = storage.query_one(
         "SELECT * FROM otp_codes WHERE user_id = ? AND used_at IS NULL ORDER BY id DESC LIMIT 1",
         (uid,),
@@ -730,6 +787,7 @@ def login_otp_verify(request: Request, code: str = Form("")):
         )
 
     storage.execute("DELETE FROM otp_codes WHERE id = ?", (row["id"],))
+    _clear_otp_limits(target_slug, uid)
     if master is not None:
         try:
             master.execute("DELETE FROM platform_live_otps WHERE tenant_slug = ? AND user_id = ?", (target_slug, uid))
@@ -792,6 +850,7 @@ def support_login(request: Request, token: str = ""):
     admin_user = dict(admin_row)
     admin_user["tenant_slug"] = slug
     admin_user["support_mode"] = True
+    admin_user["support_admin"] = claims["admin"]
     session_token, _ = create_session_token(admin_user, settings, lifetime_seconds=900)
     storage.audit(
         actor=f"platform:{claims['admin']}",
@@ -857,7 +916,7 @@ def _mobile_handoff(request: Request, token: str):
     if user_row is None or int(user_row.get("session_version") or 0) != int(claims.get("sv") or 0):
         return RedirectResponse("/login", status_code=303)
     # Login OTP is never skipped unless the handoff token itself proves OTP was just verified.
-    if not claims.get("ov") and (user_row.get("login_otp_mode") or "off").strip().lower() in ("self", "approver"):
+    if not claims.get("ov") and login_otp_required(request, _base_settings(request), user_row):
         return RedirectResponse("/login", status_code=303)
     if user_row.get("must_change_password"):
         link_token = auth.issue_password_link(storage, user_row["id"])
@@ -910,6 +969,7 @@ def logout(request: Request, csrf: str = Form("", alias="_csrf")):
     if session:
         verify_form_csrf(session, csrf)
         storage.audit(actor=session.username, action="logout", entity="user", entity_id=session.id)
+        auth.revoke_token(request.cookies.get(settings.session_cookie), session.exp)
     response = RedirectResponse("/login", status_code=303)
     clear_session_cookie(response, settings)
     return _no_store(response)
@@ -941,8 +1001,10 @@ from ..entitlements import require_module
 
 
 @router.get("/api/auth/face-available", dependencies=[Depends(require_module("biometric_kiosk"))])
-def face_available(face: FaceService = Depends(get_face)):
+def face_available(face: FaceService = Depends(get_face), storage=Depends(get_storage)):
     """Check if the face recognition service is healthy and available for login."""
+    if storage.get_setting("face_login", "on") == "off":
+        return {"available": False, "detail": "turned off"}
     try:
         health = face.health()
         return {"available": bool(health.get("ok")), "detail": health.get("detail", "")}
@@ -951,12 +1013,43 @@ def face_available(face: FaceService = Depends(get_face)):
 
 
 @router.post("/api/auth/face-login", dependencies=[Depends(require_module("biometric_kiosk"))])
-async def face_login(
+async def face_login(request: Request):
+    """Sign in with an enrolled face. Reads the upload here; everything else runs in a worker thread."""
+    from ..shared_state import store
+
+    ip = get_client_ip(request)
+    # Before any work: this route needs no login and each call costs an inference.
+    if not await run_in_threadpool(
+        store().allow, f"face_login:{ip or 'unknown'}", limit=FACE_LOGIN_PER_MINUTE, window_seconds=60
+    ):
+        return JSONResponse(
+            {"ok": False, "detail": "Too many face scans. Please wait a minute or use your password."}, status_code=429
+        )
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > 12_500_000:
+        return JSONResponse({"ok": False, "detail": "Image payload too large."}, status_code=413)
+    is_json = "application/json" in request.headers.get("content-type", "")
+    try:
+        payload = await (request.json() if is_json else request.form())
+    except Exception:
+        return JSONResponse({"ok": False, "detail": "Invalid image payload."}, status_code=400)
+    return await run_in_threadpool(
+        _face_login, request, payload, is_json,
+        get_storage(request), get_settings_dep(request), get_face(request),
+    )
+
+
+#: Face sign-in attempts allowed per address per minute (an office can share one address).
+FACE_LOGIN_PER_MINUTE = 30
+
+
+def _face_login(
     request: Request,
-    response: Response,
-    storage: Storage = Depends(get_storage),
-    settings: Settings = Depends(get_settings_dep),
-    face: FaceService = Depends(get_face),
+    payload,
+    is_json: bool,
+    storage: Storage,
+    settings: Settings,
+    face: FaceService,
 ):
     """Sign in an employee via facial recognition using their enrolled HRMS face."""
     ip = get_client_ip(request)
@@ -974,11 +1067,9 @@ async def face_login(
     # Read image from JSON body or multipart form
     image_bytes = None
     next_url = ""
-    content_type = request.headers.get("content-type", "")
-
-    if "application/json" in content_type:
+    if is_json:
         try:
-            body = await request.json()
+            body = payload
             if isinstance(body, dict):
                 next_url = str(body.get("next") or "")
                 raw_image = body.get("image")
@@ -992,7 +1083,7 @@ async def face_login(
             return JSONResponse({"ok": False, "detail": "Invalid image payload."}, status_code=400)
     else:
         try:
-            form = await request.form()
+            form = payload
             next_url = str(form.get("next") or "")
             file_upload = form.get("image")
             if file_upload and hasattr(file_upload, "file"):
@@ -1004,6 +1095,11 @@ async def face_login(
         return JSONResponse(
             {"ok": False, "detail": "No image provided. Please allow camera access and look at the screen."},
             status_code=400,
+        )
+
+    if storage.get_setting("face_login", "on") == "off":
+        return JSONResponse(
+            {"ok": False, "detail": "Face sign-in is turned off here. Please use your password."}, status_code=403
         )
 
     # Face API inference
@@ -1040,6 +1136,11 @@ async def face_login(
         return JSONResponse(
             {"ok": False, "detail": "Liveness check failed. Please face the camera directly in person."},
             status_code=400,
+        )
+
+    if storage.get_setting("face_login", "on") == "live_only" and identification.is_live is not True:
+        return JSONResponse(
+            {"ok": False, "detail": "We could not confirm a live person. Please sign in with your password."}, status_code=403
         )
 
     # Retry decision (e.g. blurry, poor lighting, etc.)
@@ -1094,9 +1195,32 @@ async def face_login(
             status_code=403,
         )
 
-    # Successful login: clear failures & issue session cookie (biometric face match bypasses email OTP)
     auth.clear_login_failures(storage, failure_key)
     auth.clear_login_failures(storage, user["username"])
+
+    # A face replaces the password, never the steps after it.
+    if user.get("must_change_password"):
+        link_token = auth.issue_password_link(storage, user["id"])
+        return JSONResponse({"ok": True, "redirect": f"/set-password?token={link_token}",
+                             "name": employee.get("name") or user.get("display_name")})
+    base_settings = _base_settings(request)
+    if login_otp_required(request, base_settings, user):
+        tenant_obj = getattr(request.state, "tenant", None) or {}
+        challenge = _issue_login_otp_challenge(
+            request, storage=storage, t_settings=settings, base_settings=base_settings, user=user,
+            tenant_slug=getattr(request.state, "tenant_slug", None) or "",
+            org_name=tenant_obj.get("org_name") or settings.org_name, next_url=next_url, centralized=False,
+        )
+        if not isinstance(challenge, RedirectResponse):
+            return JSONResponse(
+                {"ok": False, "detail": "A code could not be sent for this login. Please sign in with your password."},
+                status_code=challenge.status_code,
+            )
+        step = JSONResponse({"ok": True, "redirect": "/login/otp",
+                             "name": employee.get("name") or user.get("display_name")})
+        step.raw_headers.extend((k, v) for k, v in challenge.raw_headers if k.lower() == b"set-cookie")
+        return step
+
     lifetime = auth.session_lifetime_seconds(settings, user.get("role"))
     user["tenant_slug"] = getattr(request.state, "tenant_slug", None)
     token, session = create_session_token(user, settings, lifetime_seconds=lifetime)

@@ -114,7 +114,9 @@ services:
     build:
       context: .
     ports:
-      - "${HOST_PORT:-8100}:8100"
+      # loopback only: visitors must come through Caddy (HTTPS and real client addresses).
+      # On a private office network without Caddy, set HOST_PORT=0.0.0.0:8100 in .env.
+      - "${HOST_PORT:-127.0.0.1:8100}:8100"
 
   api-blue:
     <<: *api-base

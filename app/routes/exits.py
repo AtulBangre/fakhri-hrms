@@ -48,7 +48,7 @@ def exits_page(
     today = orgtime.today(settings)
     rows = exits.list_exits(storage, status=status)
     employees = employees_service.list_employees(storage, status="active", limit=2000)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:

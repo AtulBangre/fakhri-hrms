@@ -12,11 +12,15 @@ import sqlite3
 import threading
 import weakref
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from .config import SETTING_DEFS, Settings
+
+#: Email of the platform support person acting in the current request, if any (set per request in main.py).
+SUPPORT_ACTOR: ContextVar[str | None] = ContextVar("support_actor", default=None)
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -1546,6 +1550,10 @@ class Storage:
     # ------------------------------------------------------------- audit
     def audit(self, *, actor: str | None, action: str, entity: str | None = None,
               entity_id: Any = None, detail: str | None = None, ip: str | None = None) -> None:
+        support = SUPPORT_ACTOR.get()
+        if support and not (actor or "").startswith("platform:"):
+            # A support visit uses a customer login; the log must name the person who acted.
+            actor = f"platform:{support} (as {actor or 'unknown'})"
         self.execute(
             "INSERT INTO audit_log (at, actor, action, entity, entity_id, detail, ip) VALUES (?,?,?,?,?,?,?)",
             (utcnow_iso(), actor, action, entity, None if entity_id is None else str(entity_id), detail, ip),

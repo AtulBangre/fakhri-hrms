@@ -66,7 +66,7 @@
         </form>
         <form method="post" action="/external-scores/sync" class="d-flex gap-sm items-center wrap">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <input type="month" name="period" value="{{ period }}">
+          <input aria-label="Month" type="month" name="period" value="{{ period }}">
           <button type="submit" class="btn btn-primary btn-sm">Sync Scores Now</button>
         </form>
       </div>
@@ -123,7 +123,7 @@
     </div>
     <span class="spacer"></span>
     <div class="field">
-      <input id="extScoreSearch" type="search" placeholder="Search employee, email or mode…">
+      <input aria-label="Search employee, email or mode" id="extScoreSearch" type="search" placeholder="Search employee, email or mode…">
     </div>
   </div>
 

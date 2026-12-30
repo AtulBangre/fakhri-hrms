@@ -13,6 +13,7 @@ from ..pdf import payslip_branding, payslip_document, render_document_pdf
 from ..services import employees as employees_service
 from ..services import letters as letters_service
 from ..services import orgtime
+from ..rbac import check_employee_dept_scope, deny_if_dept_scoped, scope_departments
 
 router = APIRouter(prefix="/letters", tags=["letters"])
 
@@ -43,8 +44,11 @@ def letters_index(
     storage._seed_letter_templates()
     emp_id = _safe_int(employee_id)
     templates = letters_service.list_templates(storage)
-    history = letters_service.list_generated_letters(storage, employee_id=emp_id, limit=100)
-    employees = employees_service.list_employees(storage, status="all", limit=500)
+    if emp_id:
+        check_employee_dept_scope(storage, user, emp_id)
+    scope = scope_departments(storage, user)
+    history = letters_service.list_generated_letters(storage, employee_id=emp_id, limit=100, departments=scope)
+    employees = employees_service.list_employees(storage, status="all", limit=500, department=scope_departments(storage, user))
     return render(
         request,
         "letters.html",
@@ -81,8 +85,10 @@ def generate_page(
         return redirect("/letters", err=f"Template '{slug}' not found.")
     
     emp_id = _safe_int(employee_id)
+    if emp_id:
+        check_employee_dept_scope(storage, user, emp_id)
     cand_gross = _safe_float(candidate_gross)
-    employees = employees_service.list_employees(storage, status="all", limit=500)
+    employees = employees_service.list_employees(storage, status="all", limit=500, department=scope_departments(storage, user))
     templates = letters_service.list_templates(storage)
     
     # If target_type not explicitly given: Offer defaults to candidate mode, others default to employee mode
@@ -173,6 +179,8 @@ def download_letter(
     letter_date = orgtime.today(settings).strftime("%d %b %Y")
     cur_year = orgtime.today(settings).year
     emp_id = _safe_int(employee_id)
+    if emp_id:
+        check_employee_dept_scope(storage, user, emp_id)
     cand_gross = _safe_float(candidate_gross)
 
     if target_type == "candidate":
@@ -181,7 +189,7 @@ def download_letter(
             return redirect(f"/letters/generate?slug={slug}&target_type=candidate", err="Candidate Name is required to generate letter.")
         
         cand_slug_name = "".join(c for c in cand_name_clean if c.isalnum() or c in (" ", "_", "-")).strip().replace(" ", "_")[:25]
-        ref_no = f"FITS/HR/{slug.upper()}/{cur_year}/CAND-{cand_slug_name.upper()[:10]}"
+        ref_no = f"{employees_service.letter_ref_prefix(storage)}/{slug.upper()}/{cur_year}/CAND-{cand_slug_name.upper()[:10]}"
         filename = f"Candidate_{cand_slug_name}_{slug}_{orgtime.today(settings).isoformat()}.pdf"
 
         cand_data = {
@@ -232,7 +240,7 @@ def download_letter(
         if not emp_id:
             return redirect(f"/letters/generate?slug={slug}&target_type=employee", err="Choose an employee to generate the letter for.")
         emp = employees_service.require_employee(storage, emp_id)
-        ref_no = f"FITS/HR/{slug.upper()}/{cur_year}/{emp['code']}"
+        ref_no = f"{employees_service.letter_ref_prefix(storage)}/{slug.upper()}/{cur_year}/{emp['code']}"
         filename = f"{emp['code']}_{slug}_{orgtime.today(settings).isoformat()}.pdf"
 
         pdf_bytes = letters_service.render_letter_pdf(
@@ -270,12 +278,6 @@ def download_letter(
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
 
 @router.get("/{letter_id}/pdf")
 def download_letter_by_id(
@@ -287,6 +289,10 @@ def download_letter_by_id(
     letter = letters_service.get_generated_letter(storage, letter_id)
     if not letter:
         return redirect("/letters", err="Generated letter not found.")
+    if letter.get("employee_id"):
+        check_employee_dept_scope(storage, user, int(letter["employee_id"]))
+    elif letter.get("created_by") != user.username:  # a candidate belongs to no department yet
+        deny_if_dept_scoped(storage, user, "This candidate letter")
     
     org_name = storage.get_setting("org_name", settings.org_name) or "Fakhri IT Services"
     pdf_bytes = letters_service.stored_letter_pdf(storage, letter, org_name)
@@ -324,6 +330,7 @@ def templates_page(
         request,
         "letters_templates.html",
         active="letters",
+        letter_ref_prefix=employees_service.letter_ref_prefix(storage),
         user=user,
         templates=templates,
         selected_slug=selected_slug,
@@ -411,7 +418,7 @@ def create_template_action(
         entity_id=0,
         detail=f"Template '{slug}' ({title}) created by {user.username}",
     )
-    return redirect(f"/letters/templates?slug={slug}&tab=letters", msg=f"Template '{title}' created.")
+    return redirect(f"/letters/templates?slug={slug}&tab=letters", ok=f"Template '{title}' created.")
 
 
 @router.post("/templates/{slug}")
@@ -434,7 +441,7 @@ def update_template_action(
         entity_id=0,
         detail=f"Template '{slug}' updated by {user.username}",
     )
-    return redirect(f"/letters/templates?slug={slug}&tab=letters", msg=f"Template '{title}' saved.")
+    return redirect(f"/letters/templates?slug={slug}&tab=letters", ok=f"Template '{title}' saved.")
 
 
 @router.post("/templates/{slug}/delete")
@@ -456,7 +463,7 @@ def delete_template_action(
         entity_id=0,
         detail=f"Template '{slug}' deleted by {user.username}",
     )
-    return redirect("/letters/templates?tab=letters", msg=f"Template '{slug}' deleted.")
+    return redirect("/letters/templates?tab=letters", ok=f"Template '{slug}' deleted.")
 
 
 @router.post("/templates/payslip/update")
@@ -501,4 +508,4 @@ def update_payslip_template_action(
         entity_id=0,
         detail=f"Payslip format & colour ({payslip_brand_color}) updated by {user.username}",
     )
-    return redirect("/letters/templates?tab=payslip", msg="Payslip template and format saved.")
+    return redirect("/letters/templates?tab=payslip", ok="Payslip template and format saved.")

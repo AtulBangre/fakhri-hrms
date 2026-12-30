@@ -40,7 +40,7 @@
     <div class="card me-wallet-pass mb-3">
       <div class="me-wallet-head">
         <span class="me-wallet-tag">{{ 'Final' if slip.run_status != 'draft' else 'Draft' }}</span>
-        <span class="me-wallet-period">{{ slip.period }}</span>
+        <span class="me-wallet-period">{{ slip.period | month_name }}</span>
       </div>
       <div class="me-wallet-amount" data-salary-mask data-real="{{ slip.net_pay | money }}">₹••••••</div>
       <div class="me-wallet-sub">
@@ -55,7 +55,7 @@
       </div>
     </div>
   {% else %}
-    <div class="empty-state">No payslips yet — your first one appears as soon as HR runs payroll.</div>
+    <div class="empty-state">{% if preparing %}Your {{ preparing | month_name }} payslip is being prepared. It appears here when HR finalises it.{% else %}No payslips yet. Your first one appears here after HR finalises a month.{% endif %}</div>
   {% endfor %}
 </div>
 
@@ -69,7 +69,7 @@
       <tbody>
       {% for slip in slips %}
         <tr>
-          <td data-label="Month"><strong>{{ slip.period }}</strong></td>
+          <td data-label="Month"><strong>{{ slip.period | month_name }}</strong></td>
           <td data-label="Gross" class="num"><span data-salary-mask data-real="{{ slip.monthly_gross | money }}">₹••••••</span></td>
           <td data-label="Present days" class="num">{{ slip.present_days | number }}</td>
           <td data-label="LOP" class="num">
@@ -89,7 +89,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="9" class="empty-state">No payslips yet — your first one appears as soon as HR runs payroll for the month.
+        <tr><td colspan="9" class="empty-state">{% if preparing %}Your {{ preparing | month_name }} payslip is being prepared. It appears here when HR finalises it.{% else %}No payslips yet. Your first one appears here after HR finalises a month.{% endif %}
         </td></tr>
       {% endfor %}
       </tbody>

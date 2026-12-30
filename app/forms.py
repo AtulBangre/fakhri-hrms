@@ -21,9 +21,12 @@ When a form is refused, the route re-renders the page the form lives on with sta
 from __future__ import annotations
 
 import json
-from typing import Any
+from datetime import date
+from typing import Annotated, Any
 
+from fastapi import Request
 from markupsafe import Markup, escape
+from pydantic import BeforeValidator
 
 #: Never echoed back into a page.
 _SECRET_NAMES = ("_csrf", "return_to", "password", "new_password", "current_password", "confirm_password",
@@ -136,3 +139,52 @@ def form_errors(request: Any, form_id: str) -> Markup:
         f'{"<ul>" + items + "</ul>" if items else ""}'
         "</div>"
     )
+
+
+async def form_body(request: Request):
+    """The submitted form, read on the event loop.
+
+    Use as ``form=Depends(form_body)`` in a plain ``def`` route: the route itself then runs in a
+    worker thread, so its database, file and network calls never block other requests.
+    """
+    return await request.form()
+
+
+async def json_body(request: Request):
+    """The JSON body, or ``None`` when it is not valid JSON (see :func:`form_body`)."""
+    try:
+        return await request.json()
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------- month and day fields
+def _month(value: Any) -> Any:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    from .services import orgtime
+
+    parsed = orgtime.parse_period(text[:7] if len(text) == 10 else text)  # a full date means its month
+    if parsed is None:
+        raise ValueError(f"'{text[:20]}' is not a month. Use a form like 2026-12.")
+    return parsed
+
+
+def _day(value: Any) -> Any:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10]).isoformat()
+    except ValueError:
+        raise ValueError(f"'{text[:20]}' is not a date. Use a form like 2026-12-31.") from None
+
+
+#: Use these as the type of a ``period`` or ``day`` parameter. A wrong value gets a plain message, never a 500.
+MonthOrNone = Annotated[str | None, BeforeValidator(_month)]
+MonthOrBlank = Annotated[str, BeforeValidator(lambda value: _month(value) or "")]
+Month = Annotated[str, BeforeValidator(_month)]
+DayOrNone = Annotated[str | None, BeforeValidator(_day)]
+DayOrBlank = Annotated[str, BeforeValidator(lambda value: _day(value) or "")]
+Day = Annotated[str, BeforeValidator(_day)]

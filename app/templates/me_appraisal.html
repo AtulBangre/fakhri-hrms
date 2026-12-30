@@ -45,7 +45,7 @@
                   {% endfor %}</span>
                 {% else %}<strong>{{ goal.self_score if goal.self_score is not none else '—' }}</strong>{% endif %}
               </td>
-              <td data-label="My note">{% if editable %}<input type="text" name="note_{{ goal.id }}" value="{{ goal.self_note or '' }}" placeholder="What you achieved">{% else %}<span class="small">{{ goal.self_note or '—' }}</span>{% endif %}</td>
+              <td data-label="My note">{% if editable %}<input aria-label="What you achieved" type="text" name="note_{{ goal.id }}" value="{{ goal.self_note or '' }}" placeholder="What you achieved">{% else %}<span class="small">{{ goal.self_note or '—' }}</span>{% endif %}</td>
               {% if item.status == 'completed' %}<td data-label="HR score"><strong>{{ goal.manager_score if goal.manager_score is not none else '—' }}</strong>{% if goal.manager_note %}<span class="sub">{{ goal.manager_note }}</span>{% endif %}</td>{% endif %}
             </tr>
           {% endfor %}
@@ -54,7 +54,7 @@
       </div>
       <div class="card-body bt">
         <div class="field"><label>Summary of your year</label>
-          <textarea name="comment" rows="3" {{ 'readonly' if not editable }} placeholder="Key achievements, challenges, what you want to learn next">{{ item.self_comment or '' }}</textarea></div>
+          <textarea aria-label="Summary of your year" name="comment" rows="3" {{ 'readonly' if not editable }} placeholder="Key achievements, challenges, what you want to learn next">{{ item.self_comment or '' }}</textarea></div>
         {% if editable %}
           <div class="form-actions">
             <button class="btn" type="submit" name="submit" value="0">Save draft</button>

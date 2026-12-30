@@ -7,7 +7,7 @@
 <div class="page-head">
   <div class="titles">
     <h1>Employees</h1>
-    <div class="sub">{{ stats.active }} active · {{ stats.remote_work or 0 }} WFH · {{ stats.face_enrolled }} with face enrolled · monthly payroll {{ stats.monthly_payroll | money }}</div>
+    <div class="sub">{{ stats.active }} active · {{ stats.remote_work or 0 }} WFH · {{ stats.face_enrolled }} with face enrolled{% if show_salary %} · monthly payroll {{ stats.monthly_payroll | money }}{% endif %}</div>
   </div>
   <div class="page-actions">
     <button class="btn" id="openVerifyPayslipBtn" type="button">{{ icon('shield') }} Verify payslip</button>
@@ -42,7 +42,7 @@
   <div class="stat"><div class="label">Active</div><div class="value">{{ stats.active }}</div><div class="foot">{{ stats.total }} total records</div></div>
   <div class="stat ok"><div class="label">Face enrolled</div><div class="value">{{ stats.face_enrolled }}</div><div class="foot">can use the gate scanner</div></div>
   <div class="stat warn"><div class="label">Missing face</div><div class="value">{{ stats.missing_face }}</div><div class="foot">needs enrolment</div></div>
-  <div class="stat"><div class="label">Monthly gross</div><div class="value">{{ stats.monthly_payroll | money }}</div><div class="foot">active employees</div></div>
+  {% if show_salary %}<div class="stat"><div class="label">Monthly gross</div><div class="value">{{ stats.monthly_payroll | money }}</div><div class="foot">active employees</div></div>{% endif %}
 </div>
 
 <div class="card flush">
@@ -104,14 +104,14 @@
   </div>
 
   <div class="table-wrap">
-    <table class="data m-table" data-server-sort>
+    <table class="data stack" data-server-sort>
       <thead>
         <tr>
-          {{ sort_th('Employee', 'name', '/employees', filters, filters.sort, filters.dir, 'm-fill') }}
+          {{ sort_th('Employee', 'name', '/employees', filters, filters.sort, filters.dir) }}
           {{ sort_th('Dept', 'department', '/employees', filters, filters.sort, filters.dir, 'm-hide-xs') }}
           {{ sort_th('Shift', 'shift', '/employees', filters, filters.sort, filters.dir, 'm-hide-xs') }}
           {{ sort_th('Joined', 'joined', '/employees', filters, filters.sort, filters.dir, 'm-hide') }}
-          {{ sort_th('Gross', 'gross', '/employees', filters, filters.sort, filters.dir, 'num') }}
+          {% if show_salary %}{{ sort_th('Gross', 'gross', '/employees', filters, filters.sort, filters.dir, 'num') }}{% endif %}
           <th>Profile</th>
           {{ sort_th('Face', 'face', '/employees', filters, filters.sort, filters.dir) }}
           {{ sort_th('Status', 'status', '/employees', filters, filters.sort, filters.dir, 'm-hide') }}
@@ -121,7 +121,7 @@
       <tbody>
       {% for person in employees %}
         <tr>
-          <td data-label="Employee" class="m-fill">
+          <td data-label="Employee">
             <div class="person">
               {% if person.photo_filename %}
                 <img src="/employees/{{ person.id }}/avatar" alt="{{ person.name }}">
@@ -142,7 +142,7 @@
             <div class="muted t-cap mt-2xs">{{ person.shift_start }} – {{ person.shift_end }}</div>
           </td>
           <td data-label="Joined" class="m-hide">{{ person.joined_on | nice_date }}</td>
-          <td data-label="Monthly gross" class="num">{{ person.monthly_gross | money }}</td>
+          {% if show_salary %}<td data-label="Monthly gross" class="num">{{ person.monthly_gross | money }}</td>{% endif %}
           <td data-label="Profile">
             {% set pc = person.completeness %}
             {% if pc.is_complete %}
@@ -217,7 +217,7 @@
         <div class="field mb-3" id="fileSelectField">
           <label class="w-600 t-cap mb-sm d-block">2. Choose completed CSV file</label>
           <div class="r-sm py-2xl px-lg center pointer bg-paper dropzone" id="dropZone">
-            <input type="file" id="csvFileInput" name="file" accept=".csv,text/csv" required style="display: none">
+            <input aria-label="Employee file (CSV or Excel)" type="file" id="csvFileInput" name="file" accept=".csv,text/csv" required style="display: none">
             <div id="dropPrompt">
               <svg class="d-block mx-auto mb-sm" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
               <div class="t-cap w-600 ink">Click to browse or drop CSV here</div>
@@ -473,10 +473,10 @@
     <button type="button" class="btn btn-sm" id="closeVerifyPayslipBtn">Close</button>
   </div>
   <p class="muted t-cap mt-0">
-    Enter a Payslip No. (e.g. <code>508</code> or <code>FIS-2026-0508</code>) to verify its authenticity and view details.
+    Enter the number printed on the payslip, for example 508.
   </p>
   <form class="d-flex col gap-md" method="get" action="/verify-payslip">
-    <input type="text" name="number" placeholder="Enter Payslip No…" required autofocus>
+    <input aria-label="Payslip number" type="text" name="number" placeholder="Enter Payslip No…" required autofocus>
     <div class="d-flex justify-between items-center gap-sm">
       <a class="btn btn-sm" href="/payslips">Browse all payslips</a>
       <button type="submit" class="btn btn-primary">Verify payslip</button>

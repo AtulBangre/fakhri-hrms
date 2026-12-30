@@ -204,7 +204,14 @@ def test_all_payslips_hub_and_verification(hr_client: TestClient, storage, staff
     # Finalize and verify publicly (anonymous client)
     payroll.set_run_status(storage, "2026-10", "finalized", actor="hr")
     anon = TestClient(hr_client.app)
-    ver_valid = anon.get(f"/verify-payslip?number={slip_no}")
+    # The number alone (they run 1, 2, 3…) tells a stranger nothing
+    number_only = anon.get(f"/verify-payslip?number={slip_no}")
+    assert number_only.status_code == 200
+    assert slips[0]["name"] not in number_only.text and "Not verified" in number_only.text
+    wrong_code = anon.get(f"/verify-payslip?number={slip_no}&code=AAAAA-AAAAA")
+    assert slips[0]["name"] not in wrong_code.text
+    code = tpl_svc.verification_code(hr_client.app.state.settings, slips[0])
+    ver_valid = anon.get(f"/verify-payslip?number={slip_no}&code={code}")
     assert ver_valid.status_code == 200
     assert "Valid" in ver_valid.text and "finalised" in ver_valid.text
     assert slips[0]["name"] in ver_valid.text
@@ -214,7 +221,7 @@ def test_all_payslips_hub_and_verification(hr_client: TestClient, storage, staff
     # Unknown payslip number
     ver_bad = anon.get("/verify-payslip?number=DOES-NOT-EXIST-999")
     assert ver_bad.status_code == 200
-    assert "Not Found" in ver_bad.text
+    assert "Not verified" in ver_bad.text
 
     # Employees page has Verify Payslip quick search button & modal
     emp_page = hr_client.get("/employees").text

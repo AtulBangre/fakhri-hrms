@@ -312,7 +312,7 @@ def profile_requests(
         WHERE r.status != 'pending' ORDER BY r.decided_at DESC, r.id DESC LIMIT 25
         """
     )
-    if user.role == "staff":
+    if user.is_limited:
         scope = get_user_dept_scope(storage, user.id)
         if scope:
             pending = filter_by_dept_scope(pending, scope)

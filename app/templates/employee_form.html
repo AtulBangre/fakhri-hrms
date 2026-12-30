@@ -202,9 +202,9 @@
         </div>
       </div>
 
-      <div class="card mb-3">
-        <div class="card-head"><h2>Personal &amp; bank details</h2><span class="spacer"></span>
-          <span class="small muted">optional — can be added later from the profile</span></div>
+      <details class="card mb-3" {{ 'open' if employee or f }}>
+        <summary class="card-head"><h2>Personal &amp; bank details</h2><span class="spacer"></span>
+          <span class="small muted">optional, can be added later from the profile</span> {{ icon('chevron-down') }}</summary>
         <div class="card-body">
           <div class="form-row cols-2">
             <div class="field"><label for="date_of_birth">Date of birth</label>
@@ -230,7 +230,7 @@
               <div class="hint">Only the last 4 digits are stored{% if masked_aadhaar %} (on file: {{ masked_aadhaar }}){% endif %}.</div></div>
           </div>
           <div class="bg-info-soft bordered bc-info-soft py-md px-lg r-lg mb-lg c-info t-cap" id="unpaid_trainee_notice" style="display: none">
-            ℹ️ <strong>Unpaid Trainee:</strong> Stipend is ₹0. Bank details, EPFO, and ESIC are bypassed and not required.
+            <strong>Unpaid trainee:</strong> Stipend is ₹0. Bank details, EPFO, and ESIC are bypassed and not required.
           </div>
           <div id="bank_details_section">
             <div class="form-row cols-2">
@@ -256,11 +256,11 @@
             </div>
           </div>
         </div>
-      </div>
+      </details>
 
-      <div class="card mb-3">
-        <div class="card-head"><h2>Custom leave quotas (optional)</h2><span class="spacer"></span>
-          <span class="small muted">leave blank to follow company defaults</span></div>
+      <details class="card mb-3" {{ 'open' if employee or f }}>
+        <summary class="card-head"><h2>Custom leave quotas (optional)</h2><span class="spacer"></span>
+          <span class="small muted">leave blank to follow company defaults</span> {{ icon('chevron-down') }}</summary>
         <div class="card-body">
           <div class="alert alert-info mb-2 t-cap py-sm px-md">
             <strong>Company defaults apply automatically.</strong> Leave these fields empty unless this specific employee has a special quota agreement.
@@ -298,7 +298,7 @@
             </div>
           </div>
         </div>
-      </div>
+      </details>
 
       {% if not employee %}
         <div class="card mb-3">
@@ -339,6 +339,7 @@
         </div>
       {% endif %}
 
+      {% if show_salary %}
       <div class="card mb-3">
         <div class="card-head">
           <h2>Salary structure</h2>
@@ -469,6 +470,11 @@
           {% endif %}
         </div>
       </div>
+      {% else %}
+      <div class="card mb-3"><div class="card-body small muted">
+        Salary is added by someone with the salary permission, after the employee is saved.
+      </div></div>
+      {% endif %}
 
       <div class="card sticky-save">
         <div class="card-body">
@@ -483,7 +489,7 @@
       <div class="card">
         <div class="card-head"><h3>How this works</h3></div>
         <div class="card-body small muted">
-          <p><strong>1. Save the employee.</strong> A code like <span class="mono">FITS004</span> is assigned and a
+          <p><strong>1. Save the employee.</strong> A code such as <span class="mono">{{ suggested_code or 'EMP004' }}</span> is assigned and a
             salary revision is recorded.</p>
           <p><strong>2. Capture their face.</strong> On the employee page, start the camera and take one clear,
             well-lit photo — front facing, no cap or mask. This is stored in the Face API as a 128-number

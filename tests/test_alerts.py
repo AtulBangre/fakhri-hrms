@@ -322,10 +322,10 @@ def test_housekeeping_retention_policy(storage, settings):
         ((today - timedelta(days=10)).isoformat(), "whatsapp", "123", "Recent", "Recent WA", "sent"),
     )
 
-    # 2. Audit logs: 1 old (>120d), 1 recent (<120d)
+    # 2. Audit logs: 1 past the 8 years they are kept, 1 recent
     storage.execute(
         "INSERT INTO audit_log (at, action, entity) VALUES (?,?,?)",
-        ((today - timedelta(days=130)).isoformat(), "old_action", "system"),
+        ((today - timedelta(days=9 * 366)).isoformat(), "old_action", "system"),
     )
     storage.execute(
         "INSERT INTO audit_log (at, action, entity) VALUES (?,?,?)",
@@ -362,6 +362,7 @@ def test_housekeeping_retention_policy(storage, settings):
     assert all("Old" not in (n.get("subject") or "") for n in remaining_notifs)
     assert any("Recent" in (n.get("subject") or "") for n in remaining_notifs)
 
+    # pay and access history is kept for years, so only the 9-year-old entry goes
     remaining_audits = storage.query("SELECT * FROM audit_log")
     assert all(a["action"] != "old_action" for a in remaining_audits)
     assert any(a["action"] == "recent_action" for a in remaining_audits)

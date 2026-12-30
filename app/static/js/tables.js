@@ -199,7 +199,11 @@
 
     var bar = document.createElement("div");
     bar.className = "table-tools no-print";
-    if (!isRegister && !serverSide && !table.hasAttribute("data-no-search") && count >= MIN_ROWS_FOR_SEARCH) searchBox(table, bar);
+    // A page that already searches the full list must not offer a second box for the visible rows only.
+    var card = table.closest(".card");
+    var hasSearch = !!document.querySelector('main form[method="get"] input[type="search"]') ||
+      !!(card && card.querySelector('input[type="search"]'));
+    if (!isRegister && !serverSide && !hasSearch && !table.hasAttribute("data-no-search") && count >= MIN_ROWS_FOR_SEARCH) searchBox(table, bar);
     if (!bar.children.length) bar.classList.add("phone-only");
     mobileSortMenu(table, bar, serverSide);
     if (bar.children.length) {

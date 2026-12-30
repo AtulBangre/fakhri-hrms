@@ -629,6 +629,17 @@ table.data tr.detail-row:hover { background: var(--subtle); }
   background: rgba(52, 199, 89, 0.12); color: #15803d; border-color: rgba(52, 199, 89, 0.3);
 }
 
+.me-face-cta {
+  display: flex; align-items: center; gap: .75rem; padding: .75rem .9rem; color: var(--ink); text-decoration: none;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.me-face-cta:hover { background: var(--hover); text-decoration: none; }
+.me-face-cta .ico { display: grid; place-items: center; flex: none; width: 36px; height: 36px; }
+.me-face-cta .ico svg.i { width: 18px; height: 18px; }
+.me-face-cta .grow { flex: 1; min-width: 0; font-size: .84rem; }
+.me-face-cta .grow strong { font-weight: 500; }
+.me-face-cta .grow span { color: var(--muted); }
+.me-face-cta > svg.i { flex: none; color: var(--faint); }
 .me-face-cta-remote {
   border-color: var(--primary) !important;
   background: linear-gradient(135deg, rgba(135,8,8,0.06), rgba(135,8,8,0.02)) !important;
@@ -847,11 +858,11 @@ table.data tr.detail-row:hover { background: var(--subtle); }
 }
 .standing-highlight.gap-lead {
   font-weight: 500;
-  color: #d97706;
+  color: var(--warning);
 }
 .standing-highlight.top3-lead {
   font-weight: 500;
-  color: #16a34a;
+  color: var(--success);
 }
 .me-score-action {
   display: flex;
@@ -1174,6 +1185,7 @@ table.data tr.detail-row:hover { background: var(--subtle); }
 .th-sort {
   all: unset; display: inline-flex; align-items: center; gap: .25rem; cursor: pointer;
   font: inherit; text-transform: inherit; color: inherit;
+  min-height: 24px; /* easier to hit; the text size stays the same */
 }
 .th-sort:hover { color: var(--ink); text-decoration: none; }
 .th-sort:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -1214,7 +1226,7 @@ th[aria-sort] { color: var(--ink); }
 .mark-l   { color: var(--mark-l);   background: var(--mark-l-tint);   border-color: var(--mark-l-rule); }
 .mark-u   { color: var(--mark-u);   background: var(--mark-u-tint);   border-color: var(--mark-u-rule); }
 .mark-off { color: var(--mark-off); background: var(--mark-off-tint); border-color: var(--mark-off-rule); }
-.mark-none { color: var(--faint); }
+.mark-none { color: var(--muted); }
 table.register td.cell.mark-p, table.register td.cell.mark-a, table.register td.cell.mark-h,
 table.register td.cell.mark-l, table.register td.cell.mark-u { font-weight: 500; }
 table.register td.cell.mark-off { font-weight: 400; }
@@ -1256,7 +1268,7 @@ table.register .sticky-col {
 }
 table.register thead .sticky-col { z-index: 4; background: var(--subtle); }
 table.register td.cell { font-weight: 500; cursor: help; }
-table.register td.cell.pending { color: var(--faint); }
+table.register td.cell.pending { color: var(--muted); }
 table.register td.cell.ne { color: var(--faint); background: repeating-linear-gradient(135deg, var(--subtle) 0 4px, var(--ground) 4px 8px); }
 table.register td.cell.has-fine { position: relative; }
 table.register td.cell.has-fine::after {
@@ -1769,7 +1781,7 @@ table.register tfoot td { font-weight: 500; background: var(--subtle); }
 .auth-body .btn { height: 36px; }
 
 /* --------------------------------------------------------------------- misc */
-.empty-state { text-align: center; padding: 1.6rem 1rem; color: var(--muted); font-size: .82rem; }
+.empty-state { text-align: center; padding: 1.6rem 1rem; color: var(--ink-soft); font-size: .82rem; }
 .empty-state .ico { display: none; }
 .empty-state h3 { margin-top: .2rem; }
 td.empty-state { padding: 1.4rem 1rem !important; }
@@ -1893,26 +1905,18 @@ table.register td.interactive-cell:hover {
 .quota-bar-track { height: 7px; background: #ecebea; border-radius: 999px; overflow: hidden; }
 .quota-bar-fill { height: 100%; border-radius: 999px; transition: width .3s ease; }
 
-/* Ask HR Floating Drawer (iOS Dynamic Island Style) */
-.ask-hr-fab {
-  position: fixed; bottom: 20px; right: 20px; z-index: 90;
-  background: var(--primary); color: #fff; border: 0.5px solid rgba(255, 255, 255, 0.25);
-  border-radius: var(--radius-pill); padding: 9px 16px; font-size: .84rem; font-weight: 500;
-  display: flex; align-items: center; gap: 7px; cursor: pointer;
-  box-shadow: var(--shadow-dialog);
-  transition: transform .18s var(--ease), box-shadow .18s ease, background .15s ease;
+/* Ask HR sits in the top bar, so it never covers page buttons or totals. */
+.ask-hr-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 .7rem; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--ink);
+  font: inherit; font-size: .8rem; font-weight: 500;
 }
-.ask-hr-fab:hover { transform: translateY(-2px); box-shadow: var(--shadow-dialog); }
-.ask-hr-fab:active { transform: scale(0.92); }
-/* Phones and tablets have bottom tabs: sit above them, and keep content clear. */
+.ask-hr-btn:hover { background: var(--hover); }
+.ask-hr-btn svg.i { color: var(--primary); width: 16px; height: 16px; }
 @media (max-width: 1023px) {
-  .ask-hr-fab {
-    height: 42px; padding: 0 14px; border-radius: var(--radius-pill); right: 14px;
-    bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 12px);
-    box-shadow: var(--shadow-dialog);
-  }
-  .ask-hr-fab span { display: inline-block; font-size: .78rem; font-weight: 500; }
-  .content { padding-bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 4.5rem); }
+  .ask-hr-btn { width: 40px; height: 40px; padding: 0; justify-content: center; border-color: transparent; background: none; }
+  .ask-hr-btn span { display: none; }
+  .content { padding-bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 1.5rem); }
 }
 
 /* iOS Draft Autosave Toast */
@@ -2032,8 +2036,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible, .chip:focus-visibl
   outline: 2px solid var(--primary); outline-offset: 2px;
 }
 .nav-section { color: var(--muted); }
-.ask-hr-fab { transition: transform .18s ease, opacity .18s ease, background .15s ease; }
-.ask-hr-fab.is-away { transform: translateY(90px); opacity: 0; pointer-events: none; }
 body.drawer-open, body:has(.modal-overlay.open), body:has(.ask-hr-drawer.open) { overflow: hidden; }
 input[type=file]::file-selector-button {
   margin-right: .6rem; padding: .3rem .7rem; border: 1px solid var(--border-strong); border-radius: var(--radius);
@@ -2535,7 +2537,7 @@ td[data-label="Source"] .chip { white-space: normal; height: auto; padding-block
   .doc-wrap { overflow: visible; padding: 0; }
   .doc { width: 210mm; min-height: 0; margin: 0; border: 0; box-shadow: none; }
   body.printing-doc .content > :not(.doc-wrap) { display: none !important; }
-  body.printing-doc .ask-hr-fab, body.printing-doc .ask-hr-drawer { display: none !important; }
+  body.printing-doc .ask-hr-drawer { display: none !important; }
 }
 
 /* ---------------------------------------------------------- Command Palette */
@@ -3154,3 +3156,43 @@ details.menu[open] > summary svg.i { transform: rotate(180deg); }
 .accent-top-warn.accent-top-warn { border-top: 3px solid var(--warning); }
 .icon-hero.icon-hero { font-size: 40px; line-height: 1; color: var(--muted); }
 .offscreen.offscreen { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
+
+/* ------------------------------------------------- audit fixes, December 2026 */
+#enrolPlaceholder { color: #e7e5e4; } /* on the dark camera box */
+/* Links that stand alone (names, "back", sort headers) get a taller hit area, not bigger text. */
+table.data td > a:only-child, .person .who > a, .setup-list a, .back-link, .card-head > a { display: inline-block; min-height: 24px; line-height: 24px; }
+.filter-row .lbl { display: block; margin-bottom: .22rem; font-size: .76rem; font-weight: 400; color: var(--ink-soft); }
+a.ios-segmented-btn .chip { margin-left: .3rem; }
+/* Payroll: the row buttons stay in view while the figures scroll under them. */
+@media (min-width: 721px) {
+  table.keep-actions td.actions-cell, table.keep-actions thead th:last-child {
+    position: sticky; right: 0; z-index: 2; background: var(--card); box-shadow: -1px 0 0 var(--border);
+  }
+  table.keep-actions tr.row-hold td.actions-cell { background: var(--warning-soft); }
+}
+.menu-list.menu-left { left: 0; right: auto; }
+.menu-list form { margin: 0; }
+.menu-list form > button { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .5rem .65rem; border: 0; background: none;
+  border-radius: var(--radius-sm); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.menu-list form > button:hover { background: var(--surface); }
+.menu-list form > button.is-danger { color: var(--danger); }
+.menu-sep { height: 1px; margin: 4px 0; background: var(--border); }
+/* Phones: dates and long choices need the full width. The .cols-2.cols-2 utility above would keep two columns. */
+@media (max-width: 639px) { .form-row.cols-2.cols-2, .form-row.cols-3.cols-3, .form-row.cols-4.cols-4 { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .form-row.m-cols-2.m-cols-2 { grid-template-columns: 1fr; } }
+/* Sidebar groups fold away. */
+button.nav-section { width: calc(100% - 1.1rem); min-height: 24px; padding: 0; display: flex; align-items: center; justify-content: space-between; border: 0; background: none; cursor: pointer; text-align: left; font-family: inherit; }
+button.nav-section::after { content: ""; width: 6px; height: 6px; margin-right: 4px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .12s ease; }
+button.nav-section[aria-expanded="false"]::after { transform: rotate(-45deg); }
+details.card > summary.card-head { cursor: pointer; list-style: none; }
+details.card > summary.card-head::-webkit-details-marker { display: none; }
+details.card > summary.card-head svg.i { transition: transform .12s ease; }
+details.card[open] > summary.card-head svg.i { transform: rotate(180deg); }
+details.card:not([open]) > summary.card-head { border-bottom: 0; }
+.rule-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2fr) auto; gap: .4rem; margin-bottom: .4rem; }
+@media (max-width: 640px) { .rule-row { grid-template-columns: 1fr 1fr; } }
+
+/* Names that open a record: a 24px target without moving the text (audit U10). */
+table.data td > a:not(.btn):not(.chip),
+table.data td strong > a:not(.btn),
+table.data td > div > a:not(.btn):not(.chip) { display: inline-block; padding-block: .35rem; margin-block: -.35rem; }

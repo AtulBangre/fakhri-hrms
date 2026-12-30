@@ -27,7 +27,7 @@ confirmed in October is still fully recovered by March.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import re
 from typing import Any
@@ -630,6 +630,46 @@ def intern_payslip_allowed(storage: Storage, employment_type: str | None) -> boo
     return intern_payslip_mode(storage) != "off"
 
 
+def fnf_paid_months(storage: Storage) -> dict[int, set[str]]:
+    """Months whose salary was already paid in a settled full & final statement, per employee."""
+    paid: dict[int, set[str]] = {}
+    for row in storage.query(
+        "SELECT employee_id, fnf_snapshot FROM employee_exits WHERE status = 'settled' AND fnf_snapshot IS NOT NULL"
+    ):
+        try:
+            snapshot = json.loads(row["fnf_snapshot"])
+        except (TypeError, ValueError):
+            continue
+        months = paid.setdefault(row["employee_id"], set())
+        if snapshot.get("salary_months") is not None:
+            months.update(snapshot["salary_months"])
+            continue
+        # statements settled before salary_months existed: read the "Salary March 2026" lines
+        for line in snapshot.get("earnings") or []:
+            label = str(line.get("label") or "")
+            if label.startswith("Salary "):
+                try:
+                    months.add(datetime.strptime(label[7:], "%B %Y").strftime("%Y-%m"))
+                except ValueError:
+                    continue
+    return paid
+
+
+def _require_not_paid_in_fnf(storage: Storage, slips: list[dict[str, Any]]) -> None:
+    """Refuse to release a payslip for a month the full & final statement already paid."""
+    paid = fnf_paid_months(storage)
+    clash = [slip["employee_id"] for slip in slips if slip["period"] in paid.get(slip["employee_id"], ())]
+    if not clash:
+        return
+    marks = ",".join("?" for _ in clash)
+    names = ", ".join(row["name"] for row in storage.query(
+        f"SELECT name FROM employees WHERE id IN ({marks}) ORDER BY name", clash))
+    raise employees_service.ValidationError(
+        f"{names}: this month's salary was already paid in the full & final settlement. "
+        "Recalculate the payroll to remove the duplicate payslip."
+    )
+
+
 def generate_run(
     storage: Storage,
     settings: Settings,
@@ -669,7 +709,10 @@ def generate_run(
             (month_start,),
         )
     }
-    staff = [person for person in staff if person["id"] not in settled]
+    # ... nor for a month (usually the leaving month) that the F&F statement itself paid.
+    in_fnf = fnf_paid_months(storage)
+    staff = [person for person in staff
+             if person["id"] not in settled and period not in in_fnf.get(person["id"], ())]
 
     existing_run = get_run(storage, period)
     if existing_run:
@@ -934,12 +977,13 @@ def update_slip(
                         + float(slip.get("late_fine") or 0) + float(slip.get("retention_amount") or 0))
     reimbursement = float(slip.get("reimbursement") or 0)
     arrears = float(slip.get("arrears") or 0)
-    shortfall = total_deductions - (slip["earned_gross"] + bonus + arrears + reimbursement)
+    overtime = float(slip.get("overtime_pay") or 0)
+    shortfall = total_deductions - (slip["earned_gross"] + overtime + bonus + arrears + reimbursement)
     if shortfall > 0.005:
         raise employees_service.ValidationError(
             f"Deductions exceed earnings by ₹{numfmt.group(shortfall, 2)} — reduce the advance recovery or other deduction."
         )
-    settled = _settle(slip["earned_gross"], bonus, reimbursement, total_deductions, arrears)
+    settled = _settle(slip["earned_gross"], overtime + bonus, reimbursement, total_deductions, arrears)
 
     # An amount equal to what the system would put there (ledger total / loan EMI) is not
     # an override; anything else is HR's figure and survives a recalculation.
@@ -1064,6 +1108,9 @@ def set_run_status(storage: Storage, period: str, status: str, *, actor: str | N
     if status == "finalized" and run["status"] == "finalized":
         return run  # already final: nothing to do (and nothing is booked twice)
     _require_closable(storage, storage.settings, period)
+    if status == "finalized":
+        _require_not_paid_in_fnf(storage, storage.query(
+            "SELECT employee_id, period FROM payslips WHERE run_id = ? AND status != 'on_hold'", (run["id"],)))
 
     column = "finalized_at" if status == "finalized" else "paid_at"
     now_ts = utcnow_iso()
@@ -1174,6 +1221,8 @@ def set_slip_status(
         raise employees_service.ValidationError("Mark the whole run paid instead of a single payslip.")
     if status == "draft" and run_final:
         status = "finalized"  # "release" inside a finalised run means: release to the employee
+    if status == "finalized":
+        _require_not_paid_in_fnf(storage, [slip])
 
     now = utcnow_iso()
     finalized_at = now if status == "finalized" else (slip.get("finalized_at") if status == "paid" else None)

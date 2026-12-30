@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import __version__, numfmt
 from .auth import SessionUser, current_user, get_session
-from .config import BRAND, Settings
+from .config import BRAND, SETTING_OPTION_LABELS, Settings
 from .db import Storage
 from .face import FaceService
 from .icons import icon
@@ -212,8 +213,40 @@ def status_label(status: str | None) -> str:
     return STATUS_LABELS.get(key, key.replace("_", " ").capitalize())
 
 
+#: Messages a link may ask for. Free text in the address could make the app "say" anything.
+URL_NOTICES = {
+    "paid": "Thank you. Your payment is received and the invoice is listed below.",
+    "kiosk-only": "This login can only mark attendance.",
+}
+
+
+def month_name(period: str | None) -> str:
+    """``2026-12`` → ``Dec 2026`` (kept on one line)."""
+    try:
+        return datetime.strptime(str(period or "")[:7], "%Y-%m").strftime("%b\u00a0%Y")
+    except ValueError:
+        return str(period or "")
+
+
+def option_label(key: str, option: str) -> str:
+    """Readable text for one choice of a settings list."""
+    return SETTING_OPTION_LABELS.get((key, option)) or SETTING_OPTION_LABELS.get(("", option)) or \
+        option.replace("_", " ").capitalize()
+
+
+def setting_hint(key: str, kind: str, text: str) -> str:
+    """The help text with the stored words (``lop_count_only``) replaced by what the list shows."""
+    if kind.startswith("select:"):
+        for option in kind[7:].split("|"):
+            text = re.sub(rf"(^|· |\. ){re.escape(option)} = ", lambda m: f"{m[1]}{option_label(key, option)}: ", text)
+    return text
+
+
+templates.env.globals["option_label"] = option_label
+templates.env.globals["setting_hint"] = setting_hint
 templates.env.filters.update(
     {
+        "month_name": month_name,
         "leave_status": leave_status,
         "status_label": status_label,
         "money": money,
@@ -326,20 +359,25 @@ def return_target(return_to: str | None, default: str) -> str:
     return safe_return(return_to, default)
 
 
-def _pending_counts(storage: Storage) -> dict[str, int]:
-    """Work waiting for HR, shown as badges in the sidebar (one query)."""
+def _pending_counts(storage: Storage, departments: list[str] | None = None) -> dict[str, int]:
+    """Work waiting for HR, shown as badges in the sidebar (one query), within ``departments`` if given."""
+    from .services.employees import department_clause
+
+    dept_sql, dept_params = department_clause(departments, "department")
+    mine = f" AND employee_id IN (SELECT id FROM employees WHERE {dept_sql})" if dept_sql else ""
     row = storage.query_one(
-        """
+        f"""
         SELECT
-          (SELECT COUNT(*) FROM leave_requests WHERE status IN ('pending', 'pending_manager')) AS leave,
-          (SELECT COUNT(*) FROM attendance_regularizations WHERE status = 'pending') AS regularizations,
-          (SELECT COUNT(*) FROM profile_change_requests WHERE status = 'pending') AS profile,
-          (SELECT COUNT(*) FROM expense_claims WHERE status = 'pending') AS expenses,
-          (SELECT COUNT(*) FROM documents WHERE verified = 0) AS documents,
-          (SELECT COUNT(*) FROM employee_exits WHERE status = 'requested') AS exits,
+          (SELECT COUNT(*) FROM leave_requests WHERE status IN ('pending', 'pending_manager'){mine}) AS leave,
+          (SELECT COUNT(*) FROM attendance_regularizations WHERE status = 'pending'{mine}) AS regularizations,
+          (SELECT COUNT(*) FROM profile_change_requests WHERE status = 'pending'{mine}) AS profile,
+          (SELECT COUNT(*) FROM expense_claims WHERE status = 'pending'{mine}) AS expenses,
+          (SELECT COUNT(*) FROM documents WHERE verified = 0{mine}) AS documents,
+          (SELECT COUNT(*) FROM employee_exits WHERE status = 'requested'{mine}) AS exits,
           (SELECT COUNT(*) FROM appraisals a JOIN appraisal_cycles c ON c.id = a.cycle_id
-             WHERE c.status = 'open' AND a.status = 'manager_review') AS appraisals
-        """
+             WHERE c.status = 'open' AND a.status = 'manager_review'{mine}) AS appraisals
+        """,
+        dept_params * 7,
     )
     return {key: int(value or 0) for key, value in (row or {}).items()}
 
@@ -380,7 +418,7 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
             is_intern = (emp.get("employment_type") or "").strip().lower() in ("intern", "trainee")
 
     from .entitlements import ALL_MODULES, effective_modules
-    from .rbac import get_user_rbac
+    from .rbac import get_user_rbac, holds
 
     tenant = getattr(request.state, "tenant", None)
     enabled_modules = (
@@ -437,17 +475,18 @@ def page_context(request: Request, *, active: str, user: SessionUser | None, **e
         "show_my_payslips": show_my_payslips,
         "my_payslip_label": my_payslip_label,
         "user_permissions": user_rbac["permissions"],
+        "can": lambda key: holds(user_rbac["permissions"], key),
         "user_dept_scope": user_rbac["dept_scope"],
         "support_mode": bool(getattr(user, "support_mode", False)),
         "tenant_expiry_banner": tenant_expiry_banner,
         "show_billing": show_billing,
-        "ok_message": flash.get("ok") or request.query_params.get("ok"),
-        "err_message": flash.get("err") or request.query_params.get("err"),
+        "ok_message": flash.get("ok") or URL_NOTICES.get(request.query_params.get("notice", "")),
+        "err_message": flash.get("err"),
         "undo_url": flash.get("undo") if flash.get("ok") else None,
         "today": orgtime.today(settings),
         "csrf_token": user.csrf if user else "",
         "nav_items": [],
-        "nav_pending": _pending_counts(storage) if user and user.is_hr else {},
+        "nav_pending": _pending_counts(storage, user_rbac["dept_scope"]) if user and user.is_hr else {},
         "self_punch": _self_punch(storage, user),
         "remote_work_enabled": remote_work_enabled,
         "needs_face_enrolment": needs_face_enrolment,

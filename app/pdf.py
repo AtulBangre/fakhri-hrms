@@ -18,6 +18,7 @@ from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fpdf import FPDF
@@ -474,7 +475,10 @@ def payslip_document(
     elif (run_status or slip_status) == "draft":
         status = "Draft – not final"
 
+    from .services.payslip_templates import verification_code
+
     slip_no = slip.get("payslip_number") or slip.get("id") or ""
+    verify_code = verification_code(settings, slip) if settings is not None else ""
     meta = [
         f"{'Statement' if is_stipend else 'Payslip'} no. {slip_no}",
         f"Dated {doc_date(slip.get('updated_at') or slip.get('created_at'))}",
@@ -523,7 +527,9 @@ def payslip_document(
         "attendance_calendar": att_cal,
         "show_verification_code": bool(look.get("show_verification_code", True)),
         "verification_number": str(slip_no) if look.get("show_verification_code", True) else "",
-        "verify_url": f"{getattr(settings, 'public_base_url', '').rstrip('/')}/verify-payslip?number={slip_no}" if slip_no else "",
+        "verification_code": verify_code,
+        "verify_url": (f"{getattr(settings, 'public_base_url', '').rstrip('/')}/verify-payslip"
+                       f"?number={quote(str(slip_no))}&code={verify_code}") if slip_no else "",
         "net_label": f"Net pay for {period_label}",
         "net_amount_text": numfmt.inr(net, paise="always"),
         "net_words": numfmt.in_words(net),
@@ -869,7 +875,7 @@ def render_document_pdf(doc: dict[str, Any]) -> bytes:
         pdf.multi_cell(
             0,
             4.2,
-            _text(f"Verification: Payslip no. {doc['verification_number']} — Verify at {verify_url}"),
+            _text(f"Verification: Payslip no. {doc['verification_number']}, code {doc.get('verification_code') or '-'}. Verify at {verify_url}"),
             new_x="LEFT",
             new_y="NEXT",
         )

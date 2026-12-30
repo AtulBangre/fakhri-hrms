@@ -505,22 +505,92 @@
     });
   }
 
-  /* Ask HR steps aside while reading or typing, so it never covers a button. */
-  function initFloatingButton() {
-    var fab = $("#openAskHrBtn");
-    if (!fab) return;
-    var last = window.scrollY;
-    window.addEventListener("scroll", function () {
-      var now = window.scrollY;
-      if (Math.abs(now - last) < 8) return;
-      fab.classList.toggle("is-away", now > last && now > 60);
-      last = now;
-    }, { passive: true });
-    document.addEventListener("focusin", function (event) {
-      if (event.target.matches("main input, main select, main textarea")) fab.classList.add("is-away");
+  /* Late rules per department: rows to fill in, saved in the hidden text field. */
+  function initLateRules() {
+    document.querySelectorAll("input[data-late-rules]").forEach(function (store) {
+      var rules, departments;
+      try {
+        rules = JSON.parse(store.value || "{}");
+        departments = JSON.parse(store.getAttribute("data-departments") || "[]");
+      } catch (e) { return; }  // leave the text box, so nothing is lost
+      var MODES = [["", "Company rule"], ["none", "Record only"], ["lop_count_only", "Half-day pay cut after several late marks"],
+        ["tiered_fine_only", "Fine by minutes late"], ["hybrid_both", "Fine and pay cut"]];
+      var box = document.createElement("div");
+      var add = document.createElement("button");
+      add.type = "button"; add.className = "btn btn-sm"; add.textContent = "Add a department rule";
+      function save() {
+        var out = {};
+        box.querySelectorAll(".rule-row").forEach(function (row) {
+          var name = row.children[0].value;
+          if (!name) return;
+          var rule = Object.assign({}, rules[name] || {});
+          if (row.children[1].value === "") delete rule.grace_minutes; else rule.grace_minutes = Number(row.children[1].value);
+          if (row.children[2].value) rule.policy_mode = row.children[2].value; else delete rule.policy_mode;
+          out[name] = rule;
+        });
+        store.value = JSON.stringify(out);
+        store.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      function choice(options, value, label) {
+        var el = document.createElement("select");
+        el.setAttribute("aria-label", label);
+        options.forEach(function (item) { el.add(new Option(item[1], item[0], false, item[0] === value)); });
+        return el;
+      }
+      function addRow(name, rule) {
+        var row = document.createElement("div"); row.className = "rule-row";
+        var names = departments.indexOf(name) === -1 && name ? departments.concat([name]) : departments;
+        row.appendChild(choice([["", "Department…"]].concat(names.map(function (d) { return [d, d]; })), name, "Department"));
+        var grace = document.createElement("input");
+        grace.type = "number"; grace.min = "0"; grace.max = "720"; grace.placeholder = "Grace (min)";
+        grace.setAttribute("aria-label", "Grace minutes");
+        grace.value = rule.grace_minutes === undefined ? "" : rule.grace_minutes;
+        row.appendChild(grace);
+        row.appendChild(choice(MODES, rule.policy_mode || "", "Late rule"));
+        var remove = document.createElement("button");
+        remove.type = "button"; remove.className = "btn btn-ghost"; remove.textContent = "Remove";
+        remove.addEventListener("click", function () { row.remove(); save(); });
+        row.appendChild(remove);
+        row.addEventListener("change", function (event) { event.stopPropagation(); save(); });
+        box.appendChild(row);
+      }
+      Object.keys(rules).forEach(function (name) { addRow(name, rules[name] || {}); });
+      add.addEventListener("click", function () { addRow("", {}); });
+      store.type = "hidden";
+      store.after(box, add);
     });
-    document.addEventListener("focusout", function (event) {
-      if (event.target.matches("main input, main select, main textarea")) fab.classList.remove("is-away");
+  }
+
+  /* Sidebar groups fold; the choice is kept on this device. The current page's group stays open. */
+  function initNavGroups() {
+    var KEY = "hrms_nav_closed";
+    var closed = [];
+    try { closed = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { /* private mode */ }
+    document.querySelectorAll("nav.nav").forEach(function (nav) {
+      if (nav.querySelectorAll("a").length < 13) return;
+      nav.querySelectorAll("div.nav-section").forEach(function (title) {
+        var name = title.textContent.trim();
+        var links = [];
+        for (var el = title.nextElementSibling; el && !el.classList.contains("nav-section"); el = el.nextElementSibling) links.push(el);
+        if (!links.length) return;
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = title.className;
+        button.textContent = name;
+        title.replaceWith(button);
+        function show(open) {
+          button.setAttribute("aria-expanded", open ? "true" : "false");
+          links.forEach(function (link) { link.hidden = !open; });
+        }
+        show(closed.indexOf(name) === -1 || links.some(function (link) { return link.classList.contains("active"); }));
+        button.addEventListener("click", function () {
+          var open = button.getAttribute("aria-expanded") !== "true";
+          show(open);
+          closed = closed.filter(function (item) { return item !== name; });
+          if (!open) closed.push(name);
+          try { localStorage.setItem(KEY, JSON.stringify(closed)); } catch (e) { /* private mode */ }
+        });
+      });
     });
   }
 
@@ -1445,7 +1515,8 @@
     initUnsavedGuard();
     initAutoFilters();
     initOfflineNotice();
-    initFloatingButton();
+    initNavGroups();
+    initLateRules();
     initPasswordHelpers();
   });
 

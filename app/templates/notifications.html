@@ -14,8 +14,8 @@
 
 <div class="grid grid-4 mb-3">
   <div class="stat {{ 'warn' if stats.pending else 'ok' }}"><div class="label">Waiting</div><div class="value">{{ stats.pending }}</div>
-    <div class="foot">background sender picks these up</div></div>
-  <div class="stat ok"><div class="label">Sent</div><div class="value">{{ stats.sent }}</div><div class="foot">delivered to the driver</div></div>
+    <div class="foot">usually sent within a minute</div></div>
+  <div class="stat ok"><div class="label">Sent</div><div class="value">{{ stats.sent }}</div><div class="foot">handed to the mail or WhatsApp service</div></div>
   <div class="stat {{ 'danger' if stats.failed else '' }}"><div class="label">Failed</div><div class="value">{{ stats.failed }}</div>
     <div class="foot">after 3 attempts</div></div>
   <div class="stat"><div class="label">Drivers</div>

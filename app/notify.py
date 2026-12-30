@@ -454,8 +454,8 @@ def push_employee(storage: Storage, settings: Settings, employee_id: int, title:
 
 def push_hr(storage: Storage, settings: Settings, title: str, body: str, url: str = "/dashboard",
             *, category: str = "system") -> int:
-    """Notify every active HR login."""
-    rows = storage.query("SELECT id FROM users WHERE role = 'hr' AND active = 1")
+    """Notify every active HR or admin login."""
+    rows = storage.query("SELECT id FROM users WHERE role IN ('hr', 'admin') AND active = 1")
     return sum(1 for row in rows if push_user(storage, settings, row["id"], title, body, url, category=category))
 
 
@@ -1430,12 +1430,20 @@ def outbox_stats(storage: Storage) -> dict[str, int]:
     return stats
 
 
+#: Messages that carry a sign-in code, reset link or password. Their text is never shown in a list.
+SECRET_CATEGORIES = frozenset({"otp", "login_otp", "password_reset", "welcome"})
+
+
+def hide_secrets(row: dict[str, Any]) -> dict[str, Any]:
+    if str(row.get("category") or "") in SECRET_CATEGORIES:
+        row = {**row, "subject": "Sign-in message (text hidden)", "body": "", "meta": None}
+    return row
+
+
 def recent(storage: Storage, *, limit: int = 50, status: str | None = None) -> list[dict[str, Any]]:
-    if status and status != "all":
-        return storage.query(
-            "SELECT * FROM notifications WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit)
-        )
-    return storage.query("SELECT * FROM notifications ORDER BY id DESC LIMIT ?", (limit,))
+    where, params = ("WHERE status = ? ", (status,)) if status and status != "all" else ("", ())
+    rows = storage.query(f"SELECT * FROM notifications {where}ORDER BY id DESC LIMIT ?", (*params, limit))
+    return [hide_secrets(row) for row in rows]
 
 
 def retry_failed(storage: Storage) -> int:

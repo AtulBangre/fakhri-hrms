@@ -9,6 +9,9 @@ same two families the site loads.
 
 from __future__ import annotations
 
+import json
+import math
+import re
 import os
 import secrets
 from dataclasses import dataclass, field
@@ -18,7 +21,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+# Tests set HRMS_SKIP_DOTENV so a developer's real .env (live SMTP, WhatsApp, cloud
+# database) can never leak into a test run.
+if os.environ.get("HRMS_SKIP_DOTENV", "").strip().lower() not in ("1", "true", "yes"):
+    load_dotenv(BASE_DIR / ".env")
 
 
 # --------------------------------------------------------------------- brand
@@ -84,6 +90,10 @@ class Settings:
     #: Key the HRMS sends to the Face API. Falls back to FACEAPI_SERVICE_KEY (the Face API's
     #: own service key) so one value in .env serves both containers.
     faceapi_key: str = field(default_factory=lambda: _env("HRMS_FACEAPI_KEY", "") or _env("FACEAPI_SERVICE_KEY", ""))
+    #: Daily encrypted backup of every workspace at this UTC hour (0-23). Empty = off.
+    daily_backup_hour: str = field(default_factory=lambda: _env("HRMS_DAILY_BACKUP_HOUR", ""))
+    #: Second place for each backup, on another disk or machine (a mounted folder).
+    backup_copy_dir: str = field(default_factory=lambda: _env("HRMS_BACKUP_COPY_DIR", ""))
     face_collection: str = field(default_factory=lambda: _env("HRMS_FACE_COLLECTION", "employees"))
     face_timeout: float = field(default_factory=lambda: float(_env("HRMS_FACE_TIMEOUT", "20")))
     #: Gate scans: a hung or overloaded Face API must never freeze the whole app.
@@ -307,6 +317,77 @@ def get_settings(refresh: bool = False) -> Settings:
 
 #: Editable, admin-facing settings stored in the ``app_settings`` table.
 #: (key, default value, human label, input type, help text)
+#: Highest value accepted for a numeric setting. Every number must also be finite and not negative.
+SETTING_MAX: dict[str, float] = {
+    "late_grace_minutes": 720, "half_day_min_minutes": 1440, "standard_work_minutes": 1440,
+    "pl_lop_threshold_days": 31, "payroll_finalise_from_day": 31, "pl_accrual_per_month": 31,
+    "pl_annual_quota": 366, "sl_annual_quota": 366, "cl_annual_quota": 366, "leave_max_carry_forward": 366,
+    "overtime_rate_multiplier": 10, "overtime_max_hours_per_day": 24, "overtime_max_hours_per_month": 744,
+    "flexi_window_minutes": 720, "late_slab_1_minutes": 1440, "late_slab_2_minutes": 1440,
+    "late_slab_1_penalty": 100000, "late_slab_2_penalty": 100000, "auto_half_day_late_minutes": 1440,
+    "late_marks_per_half_lop": 31, "checkout_only_window_minutes": 1440, "notice_period_days": 365,
+    "geofence_radius_meters": 100000, "field_max_accuracy_m": 100000, "supabase_sync_interval": 86400,
+}
+
+
+def setting_problem(key: str, value: str) -> str | None:
+    """Why ``value`` cannot be saved for ``key`` in :data:`SETTING_DEFS` (``None`` = fine)."""
+    definition = next((d for d in SETTING_DEFS if d[0] == key), None)
+    if definition is None:
+        return f"Unknown setting '{key}'."
+    _key, _default, label, kind, _help = definition
+    value = value.strip()
+    if kind.startswith("select:"):
+        return None if value in kind[7:].split("|") else f"{label}: choose one of the listed options."
+    if kind == "time":
+        return None if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value) else f"{label} must be a time such as 09:30."
+    if kind == "number" and value:
+        try:
+            number = float(value)
+        except ValueError:
+            return f"{label} must be a number."
+        top = SETTING_MAX.get(key, 1_000_000)
+        if not (math.isfinite(number) and 0 <= number <= top):
+            return f"{label} must be between 0 and {top:g}."
+    if key in ("employee_code_prefix", "letter_ref_prefix") and not re.fullmatch(r"[A-Za-z0-9/_-]{0,20}", value):
+        return f"{label}: use up to 20 letters, numbers, / _ or -."
+    if key == "department_late_overrides" and value:
+        try:
+            rules = json.loads(value)
+        except ValueError:
+            rules = None
+        if not isinstance(rules, dict) or not all(isinstance(rule, dict) for rule in rules.values()):
+            return f"{label} is not valid. Leave it empty if you do not need it."
+    return None
+
+
+#: What a settings choice is called on screen; ("", option) applies to every setting.
+SETTING_OPTION_LABELS: dict[tuple[str, str], str] = {
+    ("face_login", "on"): "Allowed", ("face_login", "live_only"): "Only when a live person is confirmed",
+    ("", "yes"): "Yes", ("", "no"): "No", ("", "1"): "On", ("", "0"): "Off", ("", "off"): "Off",
+    ("payroll_basis_days", "calendar"): "Calendar days in the month", ("payroll_basis_days", "26"): "Fixed 26 days",
+    ("intern_payslip_mode", "off"): "No payslip for interns",
+    ("intern_payslip_mode", "stipend_statement"): "Simple stipend statement",
+    ("intern_payslip_mode", "full_payslip"): "Full payslip",
+    ("pl_policy_mode", "accrual"): "Earned each month of service", ("pl_policy_mode", "fixed"): "Full quota at the start of the year",
+    ("leave_carry_forward", "no"): "No, unused leave lapses", ("leave_carry_forward", "yes"): "Yes, carry unused leave forward",
+    ("leave_carry_forward_cycle", "financial_year"): "Financial year (1 April to 31 March)",
+    ("leave_carry_forward_cycle", "calendar_year"): "Calendar year (1 January to 31 December)",
+    ("leave_carry_forward_cycle", "academic_year"): "Academic year (1 June to 31 May)",
+    ("support_access", "full"): "Can sign in and make changes", ("support_access", "read_only"): "Can look, not change",
+    ("support_access", "off"): "No support sign-in",
+    ("late_policy_mode", "none"): "Record only", ("late_policy_mode", "lop_count_only"): "Half-day pay cut after several late marks",
+    ("late_policy_mode", "tiered_fine_only"): "Fine by minutes late", ("late_policy_mode", "hybrid_both"): "Fine and pay cut",
+    ("missing_punch_policy", "absent"): "Absent until HR corrects it", ("missing_punch_policy", "half_day_lop"): "Half day",
+    ("missing_punch_policy", "none"): "Keep as present",
+    ("on_leave_punch_policy", "auto_reverse"): "Mark present and return the leave day",
+    ("on_leave_punch_policy", "block"): "Refuse the scan",
+    ("allow_employee_self_punch", "disabled"): "Gate scanner only",
+    ("allow_employee_self_punch", "geofence_only"): "At allowed locations", ("allow_employee_self_punch", "always_allowed"): "From anywhere",
+    ("kiosk_scan_mode", "tap"): "Tap to scan", ("kiosk_scan_mode", "continuous"): "Always scanning",
+    ("kiosk_confirmation", "full"): "Name, code and time", ("kiosk_confirmation", "anonymous"): "Time only",
+}
+
 SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
     ("org_name", BRAND["org_name"], "Organisation name", "text", "Shown in the header and on payslips."),
     ("shift_start", "09:30", "Shift start", "time",
@@ -364,8 +445,8 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "Most overtime paid in a month (the Factories Act allows about 50 hours a quarter). 0 = no cap."),
     ("flexi_window_minutes", "0", "Flexi-hours arrival window (minutes)", "number",
      "0 = strict shift start + grace · >0 = employees arriving within this many minutes of shift start are not marked late."),
-    ("department_late_overrides", "{}", "Department late policy overrides (JSON)", "text",
-     "Optional JSON map of department name -> {grace_minutes, policy_mode} for cadre-specific rules (e.g. Teaching vs Admin)."),
+    ("department_late_overrides", "{}", "Late rules for single departments", "text",
+     "Only for departments that do not follow the company rule, e.g. teaching staff."),
     ("leave_max_carry_forward", "0", "Max carry forward days (0 = unlimited)", "number",
      "Maximum number of unused leave days to carry forward. 0 = carry forward all unused days."),
     ("week_off_days", "6", "Weekly off days", "weekdays",
@@ -394,6 +475,13 @@ SETTING_DEFS: list[tuple[str, str, str, str, str]] = [
      "the check-in through a correction. 0 = every first scan is a check-in."),
     ("on_leave_punch_policy", "auto_reverse", "Punch-in on approved leave day", "select:auto_reverse|block",
      "auto_reverse = mark Present and automatically return the leave day to the employee's balance · block = refuse the scan until HR cancels the leave."),
+    ("face_login", "on", "Sign in with face on the login page", "select:on|live_only|off",
+     "on = allowed; a login code is still asked for when codes are required · live_only = only when the face service "
+     "confirms a live person, not a photo · off = password or passkey only."),
+    ("employee_code_prefix", "", "Employee code prefix", "text",
+     "Used for the next employee code, e.g. EMP gives EMP001. Leave empty to continue the pattern you already use."),
+    ("letter_ref_prefix", "", "Letter reference prefix", "text",
+     "Start of the reference number on new letters, e.g. ACME/HR. Leave empty for the default."),
     ("currency_symbol", "₹", "Currency symbol", "text", "Used on payroll screens and payslips."),
     ("annual_leave_types", "paid,sick,casual,unpaid", "Leave types", "text",
      "Comma-separated leave types offered when applying leave."),

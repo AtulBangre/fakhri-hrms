@@ -11,11 +11,13 @@ from fastapi.responses import PlainTextResponse
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from .. import notify
 from ..deps import get_settings_dep, get_storage, redirect, render, return_target
+from ..forms import Month, MonthOrBlank, MonthOrNone
 from ..pdf import filename_for, payslip_document, render_payslip
 from ..services import employees as employees_service
 from ..services import attendance as attendance_service
 from ..services import orgtime, payroll
 from .. import numfmt
+from ..rbac import check_employee_dept_scope, deny_if_dept_scoped, filter_by_dept_scope, user_dept_scope
 
 router = APIRouter(prefix="/payroll", tags=["payroll"])
 
@@ -36,6 +38,7 @@ def retention_dashboard(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
 ):
+    _deny_if_dept_scoped_payroll(storage, user)
     analytics = payroll.retention_fund_analytics(storage)
     return render(
         request,
@@ -52,22 +55,25 @@ def index(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
 ):
     period = period or orgtime.period_of(orgtime.today(settings))
     runs = payroll.list_runs(storage)
     run = payroll.get_run(storage, period)
     slips = payroll.slips_for_run(storage, run["id"]) if run else []
-    if slips and user.role == "staff":
-        from ..rbac import filter_by_dept_scope, get_user_rbac
-
-        scope = get_user_rbac(storage, user.id)["dept_scope"]
-        if scope:
-            slips = filter_by_dept_scope(slips, scope)
+    scope = user_dept_scope(storage, user) or None
+    if scope:
+        slips = filter_by_dept_scope(slips, scope)
+        # company totals of past months are not theirs to see
+        runs = [{**item, "total_net": None, "total_gross": None, "total_deductions": None, "slip_count": None}
+                for item in runs]
     unmarked = (
         attendance_service.unmarked_working_days(storage, settings, period)
         if not run or run["status"] == "draft" else []
     )
+    if scope and unmarked:
+        mine = {person["id"] for person in employees_service.list_employees(storage, department=scope, limit=5000)}
+        unmarked = [row for row in unmarked if row["id"] in mine]
     return render(
         request,
         "payroll.html",
@@ -83,7 +89,8 @@ def index(
         unmarked=unmarked,
         state=payroll.period_state(storage, settings, period),
         unmarked_days=sum(len(row["days"]) for row in unmarked),
-        employees_count=employees_service.count_employees(storage),
+        employees_count=employees_service.count_employees(storage, department=scope),
+        company_wide=not scope,
         previous_period=orgtime.period_of(
             (orgtime.month_bounds(period)[0].fromordinal(orgtime.month_bounds(period)[0].toordinal() - 1))
         ),
@@ -100,11 +107,12 @@ def generate(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
-    period: str = Form(...),
+    period: Month = Form(...),
     include_inactive: str = Form(""),
     reset_adjustments: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
+    _deny_if_dept_scoped_payroll(storage, user)
     try:
         run = payroll.generate_run(
             storage, settings, period, actor=user.username, include_inactive=bool(include_inactive),
@@ -116,6 +124,60 @@ def generate(
     if run.get("kept_adjustments"):
         message += f" {run['kept_adjustments']} payslip(s) kept their bonus/deduction adjustments."
     return redirect("/payroll", period=period, ok=message + " Review the payslips below.")
+
+
+def _is_released(storage, slip: dict) -> bool:
+    """Only final figures ever leave the office: a draft can still change, a held slip is private."""
+    if slip.get("status") in ("finalized", "paid"):
+        return True
+    run = payroll.get_run(storage, slip["period"])
+    return bool(run and run["status"] in ("finalized", "paid") and slip.get("status") != "on_hold")
+
+
+def _queue_payslip(storage, settings, slip: dict, employee: dict | None, *, email: bool = True,
+                   whatsapp: bool = True, only_missing: bool = False) -> dict[str, int]:
+    """Queue one released payslip on each channel the employee has.
+
+    ``only_missing`` skips a channel that already carried this exact payslip, so sending
+    again never messages anyone twice (checked per channel, NTF-02).
+    """
+    employee = employee or {}
+    result = {"email": 0, "whatsapp": 0, "already": 0}
+    name = (employee.get("name") or "").split(" ")[0] or "there"
+    months = orgtime.month_label(slip["period"])
+    meta = f'{{"template":"payslip","slip_id":{slip["id"]}}}'
+
+    def sent_before(channel: str) -> bool:
+        return only_missing and storage.query_one(
+            "SELECT id FROM notifications WHERE channel = ? AND status != 'failed' AND category = 'payslip' "
+            "AND (meta LIKE ? OR meta LIKE ?) LIMIT 1",
+            (channel, f'%"slip_id":{slip["id"]}}}%', f'%"slip_id":{slip["id"]},%'),
+        ) is not None
+
+    def queued(channel: str, row_id) -> None:
+        if row_id:
+            # the payslip id lets the sender regenerate the PDF as an attachment
+            storage.execute("UPDATE notifications SET meta=? WHERE id=?", (meta, row_id))
+            result[channel] += 1
+
+    if email and employee.get("email"):
+        if sent_before("email"):
+            result["already"] += 1
+        else:
+            queued("email", notify.queue_email(
+                storage, employee["email"], "payslip", settings=settings, category="payslip",
+                name=name, period=months,
+                gross=f"₹{numfmt.group(float(slip.get('monthly_gross') or 0), 2)}",
+                deductions=f"₹{numfmt.group(float(slip.get('total_deductions') or 0), 2)}",
+                net=f"₹{numfmt.group(float(slip.get('net_pay') or 0), 2)}",
+            ))
+    if whatsapp and employee.get("phone"):
+        if sent_before("whatsapp"):
+            result["already"] += 1
+        else:
+            queued("whatsapp", notify.queue_whatsapp(
+                storage, employee["phone"], "payslip", settings=settings, name=name, period=months))
+    return result
 
 
 def _notify_slips_ready(storage, settings, period: str, slips: list[dict]) -> None:
@@ -133,41 +195,9 @@ def _notify_slips_ready(storage, settings, period: str, slips: list[dict]) -> No
         notify.push_employee(storage, settings, slip["employee_id"], "Your payslip is ready",
                              f"Your payslip for {months_label} is available.", "/me/payslips",
                              category="payslip")
-        gross = float(slip.get("monthly_gross") or 0)
-        if emp and gross > 0:
-            phone = emp.get("phone")
-            email = emp.get("email")
-            first_name = (emp.get("name") or "").split(" ")[0] or "there"
-            if auto_whatsapp and phone:
-                wa_id = notify.queue_whatsapp(
-                    storage, phone, "payslip", settings=settings,
-                    name=first_name,
-                    period=months_label,
-                )
-                if wa_id:
-                    storage.execute(
-                        "UPDATE notifications SET meta=? WHERE id=?",
-                        (f'{{"template":"payslip","slip_id":{slip["id"]}}}', wa_id),
-                    )
-                    woke = True
-            if auto_email and email:
-                gross_fmt = f"₹{numfmt.group(float(slip.get('monthly_gross') or 0), 2)}"
-                ded_fmt = f"₹{numfmt.group(float(slip.get('total_deductions') or 0), 2)}"
-                net_fmt = f"₹{numfmt.group(float(slip.get('net_pay') or 0), 2)}"
-                row_id = notify.queue_email(
-                    storage, email, "payslip", settings=settings, category="payslip",
-                    name=first_name,
-                    period=months_label,
-                    gross=gross_fmt,
-                    deductions=ded_fmt,
-                    net=net_fmt,
-                )
-                if row_id:
-                    storage.execute(
-                        "UPDATE notifications SET meta=? WHERE id=?",
-                        (f'{{"template":"payslip","slip_id":{slip["id"]}}}', row_id),
-                    )
-                    woke = True
+        if emp and float(slip.get("monthly_gross") or 0) > 0:
+            sent = _queue_payslip(storage, settings, slip, emp, email=auto_email, whatsapp=auto_whatsapp)
+            woke = woke or bool(sent["email"] or sent["whatsapp"])
     if woke:
         notify.wake()
 
@@ -179,10 +209,11 @@ def set_status(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
-    period: str = Form(...),
+    period: Month = Form(...),
     status: str = Form(...),
 ):
     verify_form_csrf(user, csrf)
+    _deny_if_dept_scoped_payroll(storage, user)
     before = payroll.get_run(storage, period)
     try:
         if status == "draft":
@@ -202,9 +233,10 @@ def delete_run(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
-    period: str = Form(...),
+    period: Month = Form(...),
 ):
     verify_form_csrf(user, csrf)
+    _deny_if_dept_scoped_payroll(storage, user)
     try:
         payroll.delete_run(storage, period, actor=user.username)
     except employees_service.ValidationError as exc:
@@ -228,14 +260,13 @@ def update_slip(
     advance_note: str = Form(""),
     other_deduction_note: str = Form(""),
     tds_note: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
     return_to: str = Form(""),
 ):
     verify_form_csrf(user, csrf)
     back = return_target(return_to, (f"/payroll?period={period}" if period else "/payroll") + f"#slip-{slip_id}")
     slip_row = payroll.get_slip(storage, slip_id)
     if slip_row is not None:
-        from ..rbac import check_employee_dept_scope
         check_employee_dept_scope(storage, user, int(slip_row["employee_id"]))
     try:
         payroll.update_slip(
@@ -268,7 +299,6 @@ def payslip_pdf(
         return redirect("/payroll", err="Payslip not found.")
     if not payroll.intern_payslip_allowed(storage, slip.get("employment_type")):
         return redirect("/payroll", err="Payslips are disabled for Intern / Trainee in Settings.")
-    from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     data = render_payslip(
         slip, settings=settings,
@@ -297,7 +327,6 @@ def view_slip(
         return redirect("/payroll", err="Payslip not found.")
     if not payroll.intern_payslip_allowed(storage, slip.get("employment_type")):
         return redirect("/payroll", err="Payslips are disabled for Intern / Trainee in Settings.")
-    from ..rbac import check_employee_dept_scope
     check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     run = payroll.get_run(storage, slip["period"])
     label = orgtime.month_label(slip["period"])
@@ -312,11 +341,7 @@ def view_slip(
 
 
 def _deny_if_dept_scoped_payroll(storage, user: SessionUser) -> None:
-    if user.role == "staff":
-        from fastapi import HTTPException
-        from ..rbac import user_dept_scope
-        if user_dept_scope(storage, user):
-            raise HTTPException(status_code=403, detail="Department-scoped staff cannot export company-wide payroll registers.")
+    deny_if_dept_scoped(storage, user, "Company payroll")
 
 
 @router.get("/export.csv")
@@ -324,7 +349,7 @@ def export(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
 ):
     _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
@@ -340,7 +365,7 @@ def export_payout(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
 ):
     _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
@@ -369,8 +394,7 @@ def set_single_slip_status(
     if not slip:
         return redirect("/payroll", err="Payslip not found.")
     back = return_target(return_to, f"/payroll?period={slip['period']}#slip-{slip_id}")
-    if user.role == "staff":
-        from ..rbac import check_employee_dept_scope
+    if user.is_limited:
         check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     try:
         payroll.set_slip_status(storage, slip_id, status, actor=user.username, reason=reason)
@@ -398,8 +422,7 @@ def email_single_slip(
     if not slip:
         return redirect("/payroll", err="Payslip not found.")
     back = return_target(return_to, f"/payroll?period={slip['period']}#slip-{slip_id}")
-    if user.role == "staff":
-        from ..rbac import check_employee_dept_scope
+    if user.is_limited:
         check_employee_dept_scope(storage, user, int(slip["employee_id"]))
     emp = employees_service.get_employee(storage, slip["employee_id"])
     if not payroll.intern_payslip_allowed(storage, (emp or {}).get("employment_type")):
@@ -412,46 +435,21 @@ def email_single_slip(
             back,
             err=f"Cannot send payslip: {slip['name']} has neither an email address nor a phone number on file.",
         )
-    months = orgtime.month_label(slip["period"])
-    queued_channels = []
-    if email:
-        row_id = notify.queue_email(
-            storage, email, "payslip", settings=settings, category="payslip",
-            name=(emp.get("name") or "").split(" ")[0] or "there",
-            period=months,
-            gross=f"₹{numfmt.group(float(slip['monthly_gross']), 2)}",
-            deductions=f"₹{numfmt.group(float(slip['total_deductions']), 2)}",
-            net=f"₹{numfmt.group(float(slip['net_pay']), 2)}",
-        )
-        if row_id:
-            storage.execute(
-                "UPDATE notifications SET meta=? WHERE id=?",
-                (f'{{"template":"payslip","slip_id":{slip["id"]}}}', row_id),
-            )
-            queued_channels.append(f"Email ({email})")
-    if has_whatsapp:
-        wa_id = notify.queue_whatsapp(
-            storage, phone, "payslip", settings=settings,
-            name=(emp.get("name") or "").split(" ")[0] or "there",
-            period=months,
-        )
-        if wa_id:
-            storage.execute(
-                "UPDATE notifications SET meta=? WHERE id=?",
-                (f'{{"template":"payslip","slip_id":{slip["id"]}}}', wa_id),
-            )
-            queued_channels.append(f"WhatsApp ({phone})")
-
+    if not _is_released(storage, slip):
+        return redirect(back, err="Finalise this payslip before sending it. Draft figures can still change.")
+    sent = _queue_payslip(storage, settings, slip, emp, whatsapp=has_whatsapp)
+    channels = ([f"email ({email})"] if sent["email"] else []) + ([f"WhatsApp ({phone})"] if sent["whatsapp"] else [])
+    if not channels:
+        return redirect(back, err=f"The payslip for {slip['name']} could not be sent. Check the email address and phone number.")
     notify.wake()  # sent by the background worker within seconds; the page does not wait
-    channels_label = " & ".join(queued_channels) if queued_channels else "notification queue"
-    return redirect(back,
-                    ok=f"Payslip for {slip['name']} queued via {channels_label} — it goes out within a minute.")
+    return redirect(back, ok=f"Payslip for {slip['name']} is on its way by {' and '.join(channels)}. "
+                             "It usually arrives within a minute.")
 
 
 @router.post("/slips/bulk-email")
 def email_bulk_slips(
     request: Request,
-    period: str = Form(...),
+    period: Month = Form(...),
     slip_ids: list[int] = Form(...),
     csrf: str = Form("", alias="_csrf"),
     user: SessionUser = Depends(require_hr),
@@ -460,72 +458,56 @@ def email_bulk_slips(
 ):
     verify_form_csrf(user, csrf)
     months = orgtime.month_label(period)
-    queued_count = 0
-    missing_email = 0
-    smtp_host = storage.get_setting("smtp_host", "")
-
-    for sid in slip_ids:
+    chosen = []
+    for sid in slip_ids:  # check every slip before sending any
         slip = payroll.get_slip(storage, sid)
-        if not slip or slip.get("status") == "on_hold":
-            continue
-        if user.role == "staff":
-            from ..rbac import check_employee_dept_scope
+        if slip:
             check_employee_dept_scope(storage, user, int(slip["employee_id"]))
-        emp = employees_service.get_employee(storage, slip["employee_id"])
-        if not payroll.intern_payslip_allowed(storage, (emp or {}).get("employment_type")):
+            chosen.append(slip)
+    emails = whatsapps = no_contact = not_final = 0
+    for slip in chosen:
+        if not _is_released(storage, slip):
+            not_final += 1
             continue
-        email = (emp or {}).get("email")
-        phone = (emp or {}).get("phone")
-        has_wa = bool(getattr(settings, "notify_whatsapp_payslip", True) and phone)
-        if not email and not has_wa:
-            missing_email += 1
+        emp = employees_service.get_employee(storage, slip["employee_id"]) or {}
+        if not payroll.intern_payslip_allowed(storage, emp.get("employment_type")):
             continue
-        if email:
-            row_id = notify.queue_email(
-                storage, email, "payslip", settings=settings, category="payslip",
-                name=(emp.get("name") or "").split(" ")[0] or "there",
-                period=months,
-                gross=f"₹{numfmt.group(float(slip['monthly_gross']), 2)}",
-                deductions=f"₹{numfmt.group(float(slip['total_deductions']), 2)}",
-                net=f"₹{numfmt.group(float(slip['net_pay']), 2)}",
-            )
-            if row_id:
-                storage.execute(
-                    "UPDATE notifications SET meta=? WHERE id=?",
-                    (f'{{"template":"payslip","slip_id":{slip["id"]}}}', row_id),
-                )
-                queued_count += 1
-        if has_wa:
-            wa_id = notify.queue_whatsapp(
-                storage, phone, "payslip", settings=settings,
-                name=(emp.get("name") or "").split(" ")[0] or "there",
-                period=months,
-            )
-            if wa_id:
-                storage.execute(
-                    "UPDATE notifications SET meta=? WHERE id=?",
-                    (f'{{"template":"payslip","slip_id":{slip["id"]}}}', wa_id),
-                )
-                queued_count += 1
+        has_wa = bool(getattr(settings, "notify_whatsapp_payslip", True) and emp.get("phone"))
+        if not emp.get("email") and not has_wa:
+            no_contact += 1
+            continue
+        sent = _queue_payslip(storage, settings, slip, emp, whatsapp=has_wa)
+        emails += sent["email"]
+        whatsapps += sent["whatsapp"]
+    return redirect(f"/payroll?period={period}", **_send_summary(
+        settings, months, emails, whatsapps, no_contact=no_contact, not_final=not_final))
 
-    if queued_count > 0:
-        if smtp_host:
-            notify.wake()
-            msg = (f"Queued {queued_count} payslip email(s) for {months}. They are being sent in the background — "
-                   "see Notifications for delivery status.")
-        else:
-            msg = f"Queued {queued_count} payslip email(s). (Note: Configure SMTP in Settings → Email & Notifications to send live emails)."
+
+def _send_summary(settings, months: str, emails: int, whatsapps: int, *, no_contact: int = 0,
+                  not_final: int = 0, already: int = 0) -> dict[str, str]:
+    """``{"ok": …}`` or ``{"err": …}`` describing a bulk payslip send, in plain words."""
+    parts = []
+    if emails or whatsapps:
+        notify.wake()
+        sent = " and ".join(([f"{emails} by email"] if emails else []) + ([f"{whatsapps} by WhatsApp"] if whatsapps else []))
+        parts.append(f"Sending {months} payslips: {sent}. They usually arrive within a minute.")
+        if emails and not settings.smtp_host:
+            parts.append("Email is not set up on this server yet, so the emails were saved but not delivered.")
     else:
-        msg = "No payslips could be queued."
-    if missing_email:
-        msg += f" {missing_email} employee(s) skipped (no email on file)."
-    return redirect(f"/payroll?period={period}", ok=msg)
+        parts.append(f"No {months} payslips were sent.")
+    if already:
+        parts.append(f"{already} already sent.")
+    if not_final:
+        parts.append(f"{not_final} skipped because they are not finalised or are on hold.")
+    if no_contact:
+        parts.append(f"{no_contact} skipped: no email address or phone number.")
+    return {"ok" if emails or whatsapps or already else "err": " ".join(parts)}
 
 
 @router.post("/slips/bulk-status")
 def set_bulk_slips_status(
     request: Request,
-    period: str = Form(...),
+    period: Month = Form(...),
     status: str = Form(...),
     slip_ids: list[int] = Form(...),
     reason: str = Form(""),
@@ -535,8 +517,7 @@ def set_bulk_slips_status(
     settings=Depends(get_settings_dep),
 ):
     verify_form_csrf(user, csrf)
-    if user.role == "staff":
-        from ..rbac import check_employee_dept_scope
+    if user.is_limited:
         for sid in slip_ids:
             s_row = payroll.get_slip(storage, sid)
             if s_row:
@@ -557,7 +538,7 @@ def export_zip(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
 ):
     _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
@@ -574,7 +555,7 @@ def export_ecr(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
 ):
     _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
@@ -591,7 +572,7 @@ def export_esic(
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
-    period: str | None = None,
+    period: MonthOrNone = None,
 ):
     _deny_if_dept_scoped_payroll(storage, user)
     period = period or orgtime.period_of(orgtime.today(settings))
@@ -610,12 +591,13 @@ def email_payslips(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
-    period: str = Form(...),
+    period: Month = Form(...),
     only_missing: str = Form(""),
     send_now: str = Form(""),
 ):
     """Queue one payslip email per employee for a month, then optionally send."""
     verify_form_csrf(user, csrf)
+    _deny_if_dept_scoped_payroll(storage, user)
     run = payroll.get_run(storage, period)
     if run is None:
         return redirect("/payroll", err=f"No payroll run for {period} yet.", period=period)
@@ -625,66 +607,22 @@ def email_payslips(
             err="Finalise the run before emailing payslips — draft figures can still change.",
         )
 
-    slips = payroll.list_slips(storage, period)
-    queued, skipped, already = 0, 0, 0
     months = orgtime.month_label(period)
-
-    for slip in slips:
+    emails = whatsapps = already = no_contact = not_final = 0
+    for slip in payroll.list_slips(storage, period):
         if slip.get("status") == "on_hold":
-            skipped += 1
+            not_final += 1
             continue
-        employee = employees_service.get_employee(storage, slip["employee_id"])
-        address = (employee or {}).get("email")
-        phone = (employee or {}).get("phone")
-        has_wa = bool(getattr(settings, "notify_whatsapp_payslip", True) and phone)
-        if not address and not has_wa:
-            skipped += 1
+        employee = employees_service.get_employee(storage, slip["employee_id"]) or {}
+        if not payroll.intern_payslip_allowed(storage, employee.get("employment_type")):
             continue
-        if address and only_missing:
-            # match this exact payslip only — not any old email that mentions the month (NTF-02)
-            previous = storage.query_one(
-                "SELECT id FROM notifications WHERE category='payslip' AND recipient=? "
-                "AND (meta LIKE ? OR meta LIKE ?) LIMIT 1",
-                (address, f'%"slip_id":{slip["id"]}}}%', f'%"slip_id":{slip["id"]},%'),
-            )
-            if previous:
-                already += 1
-                continue
-        if address:
-            row_id = notify.queue_email(
-                storage, address, "payslip", settings=settings, category="payslip",
-                name=(employee.get("name") or "").split(" ")[0] or "there",
-                period=months,
-                gross=f"₹{numfmt.group(float(slip['monthly_gross']), 2)}",
-                deductions=f"₹{numfmt.group(float(slip['total_deductions']), 2)}",
-                net=f"₹{numfmt.group(float(slip['net_pay']), 2)}",
-            )
-            if row_id:
-                queued += 1
-                # keep the payslip id so the PDF can be regenerated as an attachment
-                storage.execute(
-                    "UPDATE notifications SET meta=? WHERE id=?",
-                    (f'{{"template":"payslip","slip_id":{slip["id"]}}}', row_id),
-                )
-        if has_wa:
-            wa_id = notify.queue_whatsapp(
-                storage, phone, "payslip", settings=settings,
-                name=(employee.get("name") or "").split(" ")[0] or "there",
-                period=months,
-            )
-            if wa_id:
-                storage.execute(
-                    "UPDATE notifications SET meta=? WHERE id=?",
-                    (f'{{"template":"payslip","slip_id":{slip["id"]}}}', wa_id),
-                )
-                queued += 1
-
-    message = f"Queued {queued} payslip email(s) for {months}"
-    if skipped:
-        message += f", {skipped} skipped (no email address)"
-    if already:
-        message += f", {already} already sent"
-    if queued and send_now:
-        notify.wake()
-        message += ". Sending now in the background"
-    return redirect("/payroll", ok=message + ".", period=period)
+        has_wa = bool(getattr(settings, "notify_whatsapp_payslip", True) and employee.get("phone"))
+        if not employee.get("email") and not has_wa:
+            no_contact += 1
+            continue
+        sent = _queue_payslip(storage, settings, slip, employee, whatsapp=has_wa, only_missing=bool(only_missing))
+        emails += sent["email"]
+        whatsapps += sent["whatsapp"]
+        already += sent["already"]
+    return redirect("/payroll", period=period, **_send_summary(
+        settings, months, emails, whatsapps, already=already, no_contact=no_contact, not_final=not_final))

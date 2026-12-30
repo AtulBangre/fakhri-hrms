@@ -1,7 +1,7 @@
 {# Old vs new regime side by side. Needs: comparison, profile. #}
 <div class="card mb-3">
   <div class="card-head"><h2>Old vs new regime</h2><span class="spacer"></span>
-    <span class="chip chip-ok">{{ comparison.better }} regime saves {{ comparison.saving | money }}</span></div>
+    <span class="chip chip-ok">{% if comparison.saving > 0 %}{{ comparison.better | title }} regime saves {{ comparison.saving | money }}{% elif comparison.new.total_tax == 0 %}No tax due{% else %}Both cost the same{% endif %}</span></div>
   <div class="card-body">
     <div class="grid grid-2">
       {% for key in ('new', 'old') %}

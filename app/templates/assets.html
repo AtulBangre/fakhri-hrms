@@ -20,7 +20,7 @@
           {{ form_errors(request, 'asset-new') }}
           <div class="form-row cols-2">
             <div class="field"><label for="tag">Asset tag</label>
-              <input id="tag" name="tag" type="text" required placeholder="FITS-LAP-001"></div>
+              <input id="tag" name="tag" type="text" required placeholder="LAP-001"></div>
             <div class="field"><label for="name">Name</label>
               <input id="name" name="name" type="text" required placeholder="Dell Latitude 5440"></div>
           </div>
@@ -85,7 +85,7 @@
                   <form method="post" action="/assets/{{ row.id }}/assign" class="inline-form">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                     {{ return_field(request) }}
-                    <select class="minw-sm" name="employee_id" required>
+                    <select aria-label="Employee" class="minw-sm" name="employee_id" required>
                       {% for person in employees %}<option value="{{ person.id }}">{{ person.name }}</option>{% endfor %}
                     </select>
                     <button class="btn btn-sm btn-primary" type="submit">Assign</button>

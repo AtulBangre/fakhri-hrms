@@ -33,7 +33,7 @@
       'late_policy_mode': 'late', 'late_slab_1_minutes': 'late', 'late_slab_1_penalty': 'late', 'late_slab_2_minutes': 'late', 'late_slab_2_penalty': 'late', 'auto_half_day_late_minutes': 'late', 'late_marks_per_half_lop': 'late',
       'pl_policy_mode': 'leaves', 'pl_accrual_per_month': 'leaves', 'pl_annual_quota': 'leaves', 'sl_annual_quota': 'leaves', 'cl_annual_quota': 'leaves', 'leave_carry_forward': 'leaves', 'leave_carry_forward_cycle': 'leaves', 'leave_max_carry_forward': 'leaves', 'annual_leave_types': 'leaves', 'pl_lop_threshold_days': 'leaves', 'on_leave_punch_policy': 'leaves',
       'payroll_basis_days': 'payroll', 'payroll_finalise_from_day': 'payroll', 'statutory_deductions_enabled': 'payroll', 'payroll_auto_send_whatsapp': 'payroll', 'payroll_auto_send_email': 'payroll',
-      'allow_employee_self_punch': 'kiosk', 'kiosk_scan_mode': 'kiosk', 'kiosk_confirmation': 'kiosk', 'geofence_radius_meters': 'kiosk', 'field_require_selfie': 'kiosk', 'field_max_accuracy_m': 'kiosk',
+      'allow_employee_self_punch': 'kiosk', 'kiosk_scan_mode': 'kiosk', 'kiosk_confirmation': 'kiosk', 'face_login': 'kiosk', 'geofence_radius_meters': 'kiosk', 'field_require_selfie': 'kiosk', 'field_max_accuracy_m': 'kiosk',
       'hr_whatsapp_phone': 'whatsapp', 'notify_whatsapp_attendance': 'whatsapp', 'notify_whatsapp_reminders': 'whatsapp',
       'supabase_sync_enabled': 'supabase', 'supabase_db_url': 'supabase', 'supabase_sync_interval': 'supabase'
     } %}
@@ -58,15 +58,7 @@
                 <select id="s-{{ key }}" name="{{ key }}">
                   {% for option in options %}
                     <option value="{{ option }}" {{ 'selected' if values.get(key) == option }}>
-                      {% if key == 'pl_policy_mode' %}
-                        {{ 'Monthly Accrual (Earned per month of service)' if option == 'accrual' else 'Fixed Annual Quota (Granted upfront each cycle)' }}
-                      {% elif key == 'leave_carry_forward' %}
-                        {{ 'No (Leaves reset every cycle)' if option == 'no' else 'Yes (Carry forward unused leaves)' }}
-                      {% elif key == 'leave_carry_forward_cycle' %}
-                        {{ 'Financial Year (1 April – 31 March)' if option == 'financial_year' else 'Calendar Year (1 January – 31 December)' }}
-                      {% else %}
-                        {{ option }}
-                      {% endif %}
+                      {{ option_label(key, option) }}
                     </option>
                   {% endfor %}
                 </select>
@@ -84,10 +76,13 @@
                 <input id="s-{{ key }}" name="{{ key }}" type="time" value="{{ values.get(key, default) }}">
               {% elif kind == 'number' %}
                 <input id="s-{{ key }}" name="{{ key }}" type="number" step="0.5" min="0" value="{{ values.get(key, default) }}">
+              {% elif key == 'department_late_overrides' %}
+                <input id="s-{{ key }}" name="{{ key }}" type="text" value="{{ values.get(key, default) }}" data-late-rules
+                       data-departments="{{ departments | tojson | forceescape }}">
               {% else %}
                 <input id="s-{{ key }}" name="{{ key }}" type="text" value="{{ values.get(key, default) }}">
               {% endif %}
-              <div class="hint">{{ help_text }}</div>
+              <div class="hint">{{ setting_hint(key, kind, help_text) }}</div>
             </div>
           {% endfor %}
         </div>
@@ -163,26 +158,26 @@
                   <div class="w-600 t-cap mb-sm ink">Edit Shift: {{ s.name }}</div>
                   <div class="field mb-1">
                     <label>Shift name</label>
-                    <input name="name" type="text" required value="{{ s.name }}">
+                    <input aria-label="Shift name" name="name" type="text" required value="{{ s.name }}">
                   </div>
                   <div class="form-row cols-2 mb-1">
                     <div class="field">
                       <label>Start time</label>
-                      <input name="start_time" type="time" required value="{{ s.start_time }}">
+                      <input aria-label="Start time" name="start_time" type="time" required value="{{ s.start_time }}">
                     </div>
                     <div class="field">
                       <label>End time</label>
-                      <input name="end_time" type="time" required value="{{ s.end_time }}">
+                      <input aria-label="End time" name="end_time" type="time" required value="{{ s.end_time }}">
                     </div>
                   </div>
                   <div class="form-row cols-2 mb-1">
                     <div class="field">
                       <label>Grace (mins)</label>
-                      <input name="grace_minutes" type="number" min="0" value="{{ s.grace_minutes }}">
+                      <input aria-label="Grace (mins)" name="grace_minutes" type="number" min="0" value="{{ s.grace_minutes }}">
                     </div>
                     <div class="field">
                       <label>Half-day (mins)</label>
-                      <input name="half_day_minutes" type="number" min="0" value="{{ s.half_day_minutes }}">
+                      <input aria-label="Half-day (mins)" name="half_day_minutes" type="number" min="0" value="{{ s.half_day_minutes }}">
                     </div>
                   </div>
                   <div class="d-flex gap-sm mt-sm">
@@ -546,7 +541,7 @@
               {{ return_field(request) }}
               <input type="hidden" name="key" value="hr_whatsapp_phone">
               <div class="d-flex gap-sm items-center wrap">
-                <input class="flex-1 minw-md" name="value" type="tel" placeholder="e.g. 916263638053" value="{{ values.get('hr_whatsapp_phone', '') }}">
+                <input aria-label="HR WhatsApp number" class="flex-1 minw-md" name="value" type="tel" placeholder="e.g. 916263638053" value="{{ values.get('hr_whatsapp_phone', '') }}">
                 <button class="btn btn-primary" type="submit">Save HR number</button>
               </div>
             </form>
@@ -559,8 +554,8 @@
             <form method="post" action="/settings/whatsapp/test">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
               <div class="d-flex gap-sm items-center wrap">
-                <input class="flex-1 minw-md" id="wa-test-phone" name="phone" type="tel" placeholder="Mobile Number (e.g. 9876543210)" required>
-                <input class="flex-1 minw-md" name="message" type="text" placeholder="Optional custom message…">
+                <input aria-label="Mobile number" class="flex-1 minw-md" id="wa-test-phone" name="phone" type="tel" placeholder="Mobile Number (e.g. 9876543210)" required>
+                <input aria-label="Message (optional)" class="flex-1 minw-md" name="message" type="text" placeholder="Optional custom message…">
                 <button class="btn btn-primary" type="submit">Send test message</button>
               </div>
             </form>
@@ -804,10 +799,10 @@
           <div class="w-600 ink mb-xs">Automated Data Retention &amp; Housekeeping</div>
           <div class="d-grid gap-sm mb-md grid-fit-sm">
             <div>&bull; <strong>Notifications:</strong> Auto-deleted after 30 days</div>
-            <div>&bull; <strong>Audit Logs:</strong> Auto-deleted after 120 days</div>
+            <div>&bull; <strong>Audit log:</strong> Kept for 8 years</div>
             <div>&bull; <strong>Reset Tokens &amp; OTPs:</strong> Auto-purged upon expiry</div>
           </div>
-          <form method="post" action="/settings/housekeeping/run" data-confirm="Run housekeeping now? This will permanently remove notifications older than 30 days, audit logs older than 120 days, and expired tokens.">
+          <form method="post" action="/settings/housekeeping/run" data-confirm="Run housekeeping now? This will permanently remove notifications older than 30 days, gate photos older than 180 days and expired tokens.">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button class="btn btn-sm btn-ghost c-primary bordered" type="submit">
               Run housekeeping cleanup now

@@ -90,8 +90,9 @@ def test_save_bar_clears_the_bottom_tabs():
 def test_payroll_totals_keep_their_labels_when_stacked(hr_client):
     page = (TEMPLATES / "payroll.html").read_text()
     foot = page[page.index("<tfoot>"):page.index("</tfoot>")]
-    for label in ("Gross", "Present", "LOP", "TDS", "Net pay"):
+    for label in ("Gross", "Present", "LOP", "Deductions", "Net pay"):
         assert f'data-label="{label}"' in foot
+    assert "TDS {{ totals.tds | money }}" in foot  # shown inside Deductions
     assert "table.stack td:empty { display: none; }" in CSS
 
 

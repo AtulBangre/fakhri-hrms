@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test-and-verify:
     runs-on: ubuntu-latest
@@ -17,14 +20,22 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
-      - name: Run SaaS & Core Regression Suites
+          pip install -r requirements-dev.txt pyflakes pip-audit
+      - name: Check for undefined names
+        run: |
+          # unused imports are allowed; a name that does not exist is a crash waiting to happen
+          ! python -m pyflakes app | grep -E "undefined name|referenced before assignment"
+      - name: Known vulnerabilities in dependencies (report only)
+        continue-on-error: true
+        run: pip-audit -r requirements.txt
+      - name: Run every test
         env:
           HRMS_SECRET_KEY: "ci-ephemeral-secret-key-32-chars-minimum"
         run: |
-          pytest -q tests/test_phase1_master_and_pool.py tests/test_platform_portal.py tests/test_saas_isolation.py tests/test_whatsapp_and_settings_lock.py tests/test_entitlements_and_rbac.py tests/test_saas_scale_and_dr.py tests/test_access_control.py tests/test_quick_search_and_db_concurrency.py tests/test_payslip_templates_and_verify.py tests/test_bugfixes_complete.py tests/test_saas_hardening.py tests/test_wave3_bugfixes.py
+          pytest -q
 
   build-and-push:
+    needs: test-and-verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

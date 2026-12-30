@@ -70,7 +70,7 @@
       <table class="data stack">
         <thead>
           <tr>
-            <th class="center w-44"><input type="checkbox" id="selectAllHeader"></th>
+            <th class="center w-44"><input aria-label="Select all employees" type="checkbox" id="selectAllHeader"></th>
             <th>Employee</th>
             <th>Current department</th>
             <th>Designation</th>
@@ -80,7 +80,7 @@
           {% for emp in employees %}
             <tr>
               <td class="center">
-                <input type="checkbox" name="employee_ids" value="{{ emp.id }}" class="emp-checkbox">
+                <input aria-label="Select this employee" type="checkbox" name="employee_ids" value="{{ emp.id }}" class="emp-checkbox">
               </td>
               <td data-label="Employee">
                 <a href="/employees/{{ emp.id }}"><strong>{{ emp.name }}</strong></a>

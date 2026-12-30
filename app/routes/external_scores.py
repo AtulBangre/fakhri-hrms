@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..forms import MonthOrBlank, MonthOrNone
 from ..services import external_scores as ext_svc
 from ..services import orgtime, recognition
 
@@ -22,7 +23,7 @@ def _require_primary(request: Request, settings) -> None:
 @router.get("")
 def external_scores_page(
     request: Request,
-    period: str | None = None,
+    period: MonthOrNone = None,
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
@@ -213,7 +214,7 @@ def test_connections(
 @router.post("/sync")
 def sync_now(
     request: Request,
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
     csrf: str = Form("", alias="_csrf"),
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),
@@ -242,7 +243,7 @@ def manual_link(
     source: str = Form(...),
     external_id: str = Form(...),
     external_email: str = Form(""),
-    period: str = Form(""),
+    period: MonthOrBlank = Form(""),
     csrf: str = Form("", alias="_csrf"),
     user: SessionUser = Depends(require_hr),
     storage=Depends(get_storage),

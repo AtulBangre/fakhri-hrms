@@ -4,10 +4,9 @@
 <div class="page-head">
   <div>
     <h1>Live Login OTPs</h1>
-    <p class="muted">Active sign-in verification codes for {{ org_name }} (Employees, HR, Admin &amp; Kiosks). Expired or used codes are removed automatically.</p>
+    <p class="muted">Codes waiting to be used, so you can help someone whose email is delayed. Codes for admin and HR logins are never shown. Each view is recorded in the audit log.</p>
   </div>
   <div class="d-flex items-center gap-sm">
-    <span class="badge">Auto-refresh 15s</span>
     <button type="button" class="btn btn-sm" id="tenantOtpRefreshBtn">Refresh</button>
   </div>
 </div>
@@ -18,7 +17,7 @@
       <h2 style="margin:0;">Active OTPs</h2>
       <span class="badge" id="tenantOtpCount">{{ otps|length }}</span>
     </div>
-    <input id="tenantOtpSearch" type="search" placeholder="Search username, name, role or email…" style="max-width:280px;">
+    <input aria-label="Search username, name, role or email" id="tenantOtpSearch" type="search" placeholder="Search username, name, role or email…" style="max-width:280px;">
   </div>
   {% if otps %}
   <div class="table-wrap">
@@ -42,10 +41,10 @@
           <td><span class="badge">{{ o.role|upper }}</span></td>
           <td class="small muted">{{ o.target_email or 'Dashboard fallback' }}</td>
           <td>
-            <div class="d-flex items-center gap-sm">
+            {% if o.code %}<div class="d-flex items-center gap-sm">
               <code style="font-size:1.05rem;font-weight:500;letter-spacing:3px;padding:4px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);">{{ o.code }}</code>
               <button type="button" class="btn btn-sm btn-ghost" data-copy-otp="{{ o.code }}">Copy</button>
-            </div>
+            </div>{% else %}<span class="muted">Sent by email only</span>{% endif %}
           </td>
           <td><span class="badge otp-countdown" data-exp="{{ o.expires_at }}">--</span></td>
         </tr>
@@ -105,7 +104,6 @@
   });
   tick();
   setInterval(tick, 1000);
-  setTimeout(function () { location.reload(); }, 15000);
 })();
 </script>
 {% endblock %}

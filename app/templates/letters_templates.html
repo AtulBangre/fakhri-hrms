@@ -155,7 +155,7 @@
 
         <!-- Meta Line -->
         <div class="d-flex justify-between w-700 ink mb-xl lp-small">
-          <span>Ref: FITS/HR/{{ selected_template.slug|upper }}/2026/EMP-101</span>
+          <span>Ref: {{ letter_ref_prefix }}/{{ selected_template.slug|upper }}/{{ today.year }}/EMP-101</span>
           <span id="prev-date">Date: {{ today.strftime("%d %b %Y") if today else "" }}</span>
         </div>
 
@@ -211,7 +211,7 @@
         <div class="field mb-3">
           <label for="payslip_brand_color">Brand accent colour (header banner and sections)</label>
           <div class="d-flex items-center gap-md">
-            <input class="bordered r-sm p-2xs pointer h-36" id="payslip_brand_color_picker" type="color" value="{{ payslip_settings.brand_color }}" 
+            <input aria-label="Payslip brand color picker" class="bordered r-sm p-2xs pointer h-36" id="payslip_brand_color_picker" type="color" value="{{ payslip_settings.brand_color }}" 
                   
                    data-oninput="syncColorInput" data-args='["$value"]' class="w-color">
             <input class="mono maxw-2xs" id="payslip_brand_color" name="payslip_brand_color" type="text" 

@@ -40,7 +40,7 @@ def queue(
         for row in storage.query("SELECT status, COUNT(*) AS n FROM attendance_regularizations GROUP BY status")
     }
     rows = regularization.list_requests(storage, status=status, limit=300)
-    if user.role == "staff":
+    if user.is_limited:
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:

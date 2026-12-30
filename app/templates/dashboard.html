@@ -22,6 +22,15 @@
 
 {% include "_announcements.html" %}
 
+{% if first_steps %}
+<div class="setup-list mb-3" aria-label="First steps">
+  <span class="setup-title">Set up your workspace:</span>
+  {% for step in first_steps %}
+    {% if step.done %}<span class="is-done">{{ icon('check') }} {{ step.label }}</span>
+    {% else %}<a href="{{ step.href }}">{{ icon('chevron-right') }} {{ step.label }}</a>{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
 <section class="waiting-line" aria-labelledby="waitingTitle">
   <h2 id="waitingTitle">Waiting for you</h2>
   {% if waiting %}

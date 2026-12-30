@@ -537,6 +537,8 @@ def reject_leave(
         raise employees_service.ValidationError(
             "This leave is already approved — cancel it instead, which also restores the attendance days."
         )
+    if leave["status"] not in ("pending", "pending_manager"):
+        raise employees_service.ValidationError(f"This leave is already {leave['status']}, so it cannot be rejected.")
     storage.execute(
         "UPDATE leave_requests SET status = 'rejected', decided_at = ?, decision_note = ? "
         "WHERE id = ?",
@@ -792,9 +794,10 @@ def list_leave(
     period: str | None = None,
     leave_type: str | None = None,
     limit: int = 300,
+    departments: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    clauses: list[str] = []
-    params: list[Any] = []
+    dept_sql, params = employees_service.department_clause(departments)
+    clauses: list[str] = [dept_sql] if dept_sql else []
     if employee_id:
         clauses.append("l.employee_id = ?")
         params.append(employee_id)
@@ -866,13 +869,17 @@ def list_leave(
     return rows
 
 
-def pending_requests(storage: Storage, *, limit: int = 50) -> list[dict[str, Any]]:
-    return list_leave(storage, statuses=PENDING_STATUSES, limit=limit)
+def pending_requests(storage: Storage, *, limit: int = 50,
+                     departments: list[str] | None = None) -> list[dict[str, Any]]:
+    return list_leave(storage, statuses=PENDING_STATUSES, limit=limit, departments=departments)
 
 
-def count_pending(storage: Storage) -> int:
+def count_pending(storage: Storage, departments: list[str] | None = None) -> int:
+    dept_sql, params = employees_service.department_clause(departments)
     return int(
-        storage.scalar("SELECT COUNT(*) AS n FROM leave_requests WHERE status IN ('pending', 'pending_manager')", (), 0)
+        storage.scalar(
+            "SELECT COUNT(*) AS n FROM leave_requests l JOIN employees e ON e.id = l.employee_id "
+            f"WHERE l.status IN ('pending', 'pending_manager'){' AND ' + dept_sql if dept_sql else ''}", params, 0)
     )
 
 
@@ -1315,13 +1322,7 @@ def summary_for_period(storage: Storage, period: str) -> list[dict[str, Any]]:
         ov_end = min(end, t_d)
         if ov_end < ov_start:
             continue
-        if f_d >= start and t_d <= end:
-            eff_days = float(r["days"] or 0.0)
-        else:
-            eff_days = float(sum(
-                1 for off in range((ov_end - ov_start).days + 1)
-                if orgtime.day_kind(storage, ov_start + timedelta(days=off)) == "working"
-            ))
+        eff_days = _days_in_window(storage, r, start, end)
         lt = (r["leave_type"] or "unpaid").lower()
         if lt in ("paid", "sick", "casual", "unpaid"):
             by_emp[eid][lt] += eff_days

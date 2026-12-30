@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from .. import uploads
 from ..auth import SessionUser, current_user, get_session, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
+from ..forms import MonthOrBlank
 from ..pdf import payslip_branding, payslip_document, render_document_pdf
 from ..services import payslip_templates as tpl_svc
 
@@ -97,7 +98,7 @@ def _preview_doc(request: Request, storage: Any, settings: Any, template_id: int
 
 
 from ..entitlements import require_module
-from ..rbac import require_staff_permission
+from ..rbac import check_employee_dept_scope, get_user_rbac, holds, require_staff_permission
 
 
 @router.get("/payslips", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
@@ -108,7 +109,7 @@ def payslips_hub(
     settings=Depends(get_settings_dep),
     tab: str = "list",
     q: str = "",
-    period: str = "",
+    period: MonthOrBlank = "",
     department: str = "",
     status: str = "",
     template_id: str = "",
@@ -134,7 +135,7 @@ def payslips_hub(
         page=page,
         per_page=per_page,
     )
-    if user.role == "staff" and hub.get("rows"):
+    if user.is_limited and hub.get("rows"):
         from ..rbac import filter_by_dept_scope, get_user_dept_scope
         scope = get_user_dept_scope(storage, user.id)
         if scope:
@@ -252,7 +253,7 @@ def create_payslip_template(
 
 
 @router.post("/payslips/templates/{template_id}/update", dependencies=[Depends(require_module("payroll")), Depends(require_staff_permission("payslips.release"))])
-async def update_payslip_template(
+def update_payslip_template(
     request: Request,
     template_id: int,
     user: SessionUser = Depends(require_hr),
@@ -403,6 +404,7 @@ def verify_payslip_page(
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     number: str = "",
+    code: str = "",
 ):
     from ..rate_limit import _LIMITER
     from ..deps import get_client_ip
@@ -411,12 +413,21 @@ def verify_payslip_page(
     if number.strip():
         ip = get_client_ip(request) or "unknown"
         _LIMITER.check(f"verify-payslip:{ip}", limit=30, window_seconds=60)
-    result = tpl_svc.verify_payslip(storage, number) if number.strip() else None
+    # Payroll staff look slips up by number; anyone else also needs the code printed on the slip.
+    may_open = bool(user and user.is_hr and holds(get_user_rbac(storage, user.id)["permissions"], "payslips.release"))
+    result = None
+    if number.strip():
+        result = (tpl_svc.verify_payslip(storage, number) if may_open
+                  else tpl_svc.verify_payslip_public(storage, settings, number, code))
+        if may_open and result.get("found"):
+            check_employee_dept_scope(storage, user, int(result["employee_id"]))
     return render(
         request,
         "verify_payslip.html",
         active="payslips" if user else "",
         user=user,
         query_number=number.strip(),
+        query_code=code.strip(),
+        may_open=may_open,
         result=result,
     )

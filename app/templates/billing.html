@@ -178,7 +178,7 @@
               vdata = { error: 'Payment received. We could not confirm it just now; it will be applied automatically.' };
             }
             if (vdata.ok) {
-              location.href = '/billing?ok=' + encodeURIComponent('Thank you! Payment received. Invoice ' + (vdata.invoice_number || '') + ' issued.');
+              location.href = '/billing?notice=paid';
             } else {
               say(vdata.error || 'Payment received; it will be applied shortly.');
               document.querySelectorAll('[data-pay]').forEach(function (b) { b.disabled = false; });

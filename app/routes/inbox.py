@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from .. import notify, push
 from ..auth import SessionUser, get_session
 from ..deps import get_settings_dep, get_storage
+from ..forms import json_body
 
 router = APIRouter(prefix="/api", tags=["inbox"])
 
@@ -80,11 +81,8 @@ def clear_all_inbox(user: SessionUser = Depends(_member_with_csrf), storage=Depe
 
 
 @router.post("/push/subscribe")
-async def subscribe(request: Request, user: SessionUser = Depends(_member_with_csrf), storage=Depends(get_storage)):
-    try:
-        subscription = await request.json()
-    except ValueError:
-        subscription = None
+def subscribe(request: Request, user: SessionUser = Depends(_member_with_csrf), storage=Depends(get_storage), body=Depends(json_body)):
+    subscription = body
     if not push.valid_subscription(subscription):
         raise HTTPException(status_code=422, detail="This device address is not accepted.")
     push.subscribe(storage, user.id, subscription)

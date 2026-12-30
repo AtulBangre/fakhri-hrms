@@ -46,7 +46,7 @@
                     {% endfor %}</span>
                   {% else %}<strong>{{ goal.manager_score if goal.manager_score is not none else '—' }}</strong>{% endif %}
                 </td>
-                <td data-label="HR note">{% if editable %}<input type="text" name="note_{{ goal.id }}" value="{{ goal.manager_note or '' }}" placeholder="optional">{% else %}<span class="small">{{ goal.manager_note or '—' }}</span>{% endif %}</td>
+                <td data-label="HR note">{% if editable %}<input aria-label="Note" type="text" name="note_{{ goal.id }}" value="{{ goal.manager_note or '' }}" placeholder="optional">{% else %}<span class="small">{{ goal.manager_note or '—' }}</span>{% endif %}</td>
                 {% if editable %}<td class="actions-cell"><button class="btn btn-sm btn-ghost" type="submit" form="del-{{ goal.id }}" title="Remove goal" aria-label="Remove goal">{{ icon('x') }}</button></td>{% endif %}
               </tr>
             {% else %}
@@ -62,13 +62,13 @@
         <div class="card-body">
           {% if row.self_comment %}<div class="alert alert-info">{{ icon('user') }}<div><strong>Employee's summary:</strong> {{ row.self_comment }}</div></div>{% endif %}
           <div class="field"><label>HR / manager feedback</label>
-            <textarea name="comment" rows="3" {{ 'readonly' if not editable }}>{{ row.manager_comment or '' }}</textarea></div>
+            <textarea aria-label="HR / manager feedback" name="comment" rows="3" {{ 'readonly' if not editable }}>{{ row.manager_comment or '' }}</textarea></div>
           <div class="form-row cols-2">
             <div class="field"><label>Final rating (1–5)</label>
-              <input name="final_rating" type="number" min="1" max="5" step="0.1" value="{{ row.final_rating if row.final_rating is not none else '' }}" {{ 'readonly' if not editable }}>
+              <input aria-label="Final rating (1–5)" name="final_rating" type="number" min="1" max="5" step="0.1" value="{{ row.final_rating if row.final_rating is not none else '' }}" {{ 'readonly' if not editable }}>
               <div class="hint">Leave empty to use the weighted HR score{% if row.manager_score is not none %} ({{ row.manager_score }}){% endif %}.</div></div>
             <div class="field"><label>Recommended increment (%)</label>
-              <input name="increment_pct" type="number" step="0.5" value="{{ row.increment_pct if row.increment_pct is not none else '' }}" {{ 'readonly' if not editable }}></div>
+              <input aria-label="Recommended increment (%)" name="increment_pct" type="number" step="0.5" value="{{ row.increment_pct if row.increment_pct is not none else '' }}" {{ 'readonly' if not editable }}></div>
           </div>
           {% if editable %}
           <div class="form-actions">
@@ -105,10 +105,10 @@
       <div class="card-body">
         <form method="post" action="/appraisals/{{ row.id }}/goals">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <div class="field"><label>Goal</label><input name="title" type="text" required></div>
+          <div class="field"><label>Goal</label><input aria-label="Goal" name="title" type="text" required></div>
           <div class="form-row cols-2">
-            <div class="field"><label>Weight</label><input name="weight" type="number" min="0" step="1" value="10"></div>
-            <div class="field"><label>Target</label><input name="target" type="text" placeholder="optional"></div>
+            <div class="field"><label>Weight</label><input aria-label="Weight" name="weight" type="number" min="0" step="1" value="10"></div>
+            <div class="field"><label>Target</label><input aria-label="Target" name="target" type="text" placeholder="optional"></div>
           </div>
           <button class="btn btn-block" type="submit">{{ icon('plus') }} Add goal</button>
         </form>

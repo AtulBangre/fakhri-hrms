@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
+import re
 import secrets
 import sqlite3
 import tarfile
@@ -23,6 +25,8 @@ from typing import Any
 
 from ..config import Settings
 from .master_db import MasterStorage
+
+logger = logging.getLogger("hrms.platform.backup")
 
 
 _CHUNK_SIZE = 65536
@@ -365,3 +369,64 @@ def run_tenant_backups(data_dir: Path, secret_key: str, *, keep: int = 7) -> dic
 def restore_tenant_snapshot(enc_file: Path, target_dir: Path, secret_key: str) -> None:
     """Restore one tenant archive into ``target_dir`` (``hrms.db`` + ``uploads/``)."""
     restore_encrypted_snapshot(enc_file, target_dir, secret_key)
+
+
+def verify_tenant_snapshot(enc_file: Path, secret_key: str) -> None:
+    """Restore one archive into a scratch folder and check its database: proof that the backup works."""
+    with tempfile.TemporaryDirectory() as tmp:
+        restore_tenant_snapshot(enc_file, Path(tmp), secret_key)
+        database = Path(tmp) / "hrms.db"
+        if not database.is_file():
+            raise RuntimeError(f"{enc_file.name} holds no database")
+        conn = sqlite3.connect(str(database))
+        try:
+            if conn.execute("PRAGMA integrity_check;").fetchone()[0] != "ok":
+                raise RuntimeError(f"{enc_file.name} is damaged")
+            conn.execute("SELECT COUNT(*) FROM employees").fetchone()
+        finally:
+            conn.close()
+
+
+def _folder_bytes(path: Path) -> int:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) if path.is_dir() else 0
+
+
+def run_daily_backup(master: MasterStorage, settings: Any) -> dict[str, Any]:
+    """Back up everything, copy it off this disk, and test-restore one workspace (a different one each day).
+
+    Refuses to start when the disk is short of space: a full disk would stop the live databases.
+    """
+    import shutil
+    from datetime import datetime, timezone
+
+    data_dir = Path(settings.data_dir)
+    secret = settings.secret_key or settings.load_or_create_secret()
+    try:
+        live = _folder_bytes(data_dir / "tenants") + _folder_bytes(data_dir / "uploads")
+        free = shutil.disk_usage(data_dir).free
+        if free < 2 * live + 500 * 1024 * 1024:
+            raise RuntimeError(f"not enough disk space ({free // 1048576} MB free)")
+        result = run_tenant_backups(data_dir, secret)
+        run_dir = Path(result["path"])
+        archives = sorted((run_dir / "tenants").glob("*.fkhr"))
+        if archives:
+            pick = archives[datetime.now(timezone.utc).toordinal() % len(archives)]
+            verify_tenant_snapshot(pick, secret)
+            result["restore_tested"] = pick.stem
+        if settings.backup_copy_dir:
+            target = Path(settings.backup_copy_dir)
+            if not target.is_dir():
+                raise RuntimeError("HRMS_BACKUP_COPY_DIR is not available")
+            shutil.copytree(run_dir, target / run_dir.name, dirs_exist_ok=True)
+            copies = sorted(p for p in target.iterdir() if p.is_dir() and re.fullmatch(r"\d{8}-\d{4}", p.name))
+            for old in copies[:-30]:
+                shutil.rmtree(old, ignore_errors=True)
+            result["copied"] = True
+        if result["failed"]:
+            raise RuntimeError("not backed up: " + ", ".join(result["failed"]))
+    except Exception as exc:
+        logger.exception("daily backup failed")
+        master.log_audit("system", "DAILY_BACKUP_FAILED", details={"error": str(exc)[:300]})
+        return {"ok": False, "error": str(exc)}
+    master.log_audit("system", "DAILY_BACKUP", details={k: v for k, v in result.items() if k != "path"})
+    return {"ok": True, **result}

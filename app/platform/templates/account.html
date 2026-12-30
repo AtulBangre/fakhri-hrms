@@ -22,7 +22,11 @@
     {% if totp_enabled %}
     <form method="post" action="/account/totp/disable" data-confirm="Disable 2FA TOTP for your Super Admin account?">
       <input type="hidden" name="_csrf" value="{{ admin.csrf }}" />
-      <button type="submit" class="btn btn-danger btn-sm">Disable 2FA TOTP</button>
+      <label for="totp-off-pw">Current password</label>
+      <input id="totp-off-pw" type="password" name="current_password" autocomplete="current-password" required />
+      <label for="totp-off-code">6-digit code</label>
+      <input id="totp-off-code" type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
+      <button type="submit" class="btn btn-danger btn-sm" style="margin-top:10px;">Disable 2FA TOTP</button>
     </form>
     {% elif pending_totp_secret %}
     <div style="background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px;">
