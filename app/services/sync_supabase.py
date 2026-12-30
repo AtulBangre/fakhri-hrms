@@ -195,7 +195,14 @@ def sync_database(
         pg_conn = get_pg_connection(target_url)
         pg_cur = pg_conn.cursor()
         if schema != "public":
-            pg_cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}";')
+            pg_cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,))
+            if pg_cur.fetchone() is None:
+                pg_cur.execute("SAVEPOINT sp_schema")
+                try:
+                    pg_cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}";')
+                    pg_cur.execute("RELEASE SAVEPOINT sp_schema")
+                except Exception:
+                    pg_cur.execute("ROLLBACK TO SAVEPOINT sp_schema")
             pg_cur.execute(f'SET search_path TO "{schema}";')
 
         # Direct read connection to SQLite in WAL mode (readers never block the app)
