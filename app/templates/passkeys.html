@@ -25,6 +25,14 @@
       <div class="empty-state">Phones and laptops that can sign you in with a fingerprint or face appear here. Use <strong>Add this device</strong> to add the one you are on.</div>
     {% endfor %}
   </div>
+  {% if passkeys | length > 1 %}
+  <div class="card-body bt">
+    <form method="post" action="/account/passkeys/remove-all" data-confirm="Remove every device from your account?">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-sm btn-danger" type="submit">Remove all devices</button>
+    </form>
+  </div>
+  {% endif %}
 </div>
 
 <div class="card maxw-md">
@@ -34,6 +42,10 @@
       <div class="field">
         <label for="passkeyName">Device name</label>
         <input id="passkeyName" type="text" maxlength="40" placeholder="e.g. My phone">
+      </div>
+      <div class="field">
+        <label for="passkeyPassword">Your password</label>
+        <input id="passkeyPassword" type="password" autocomplete="current-password" required>
       </div>
       <button class="btn btn-primary" type="button" id="passkeyAdd">Add this device</button>
       <div class="small muted mt-1" id="passkeyStatus" role="status"></div>

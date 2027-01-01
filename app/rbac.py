@@ -90,6 +90,33 @@ def user_has_permission(storage: Storage, user: SessionUser, perm_key: str) -> b
     return holds(get_user_rbac(storage, user.id)["permissions"], perm_key)
 
 
+def has_full_access(storage: Storage, user: SessionUser | None) -> bool:
+    """An admin, or an HR login with every permission and every department (never platform support).
+
+    Needed for what hands over the whole database at once: the full export and the cloud mirror.
+    """
+    if user is None or user.support_mode:
+        return False
+    if user.role == "admin":
+        return True
+    if user.role != "hr":
+        return False
+    rbac = get_user_rbac(storage, user.id)
+    return "*" in rbac["permissions"] and not any(str(d).strip() for d in rbac["dept_scope"])
+
+
+def require_full_access(
+    user: SessionUser = Depends(current_user),
+    storage: Storage = Depends(get_storage),
+) -> SessionUser:
+    if not has_full_access(storage, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a company admin, or an HR login with full access, can do this.",
+        )
+    return user
+
+
 def why_cannot_manage_login(storage: Storage, actor: SessionUser, target_id: int) -> str | None:
     """Why ``actor`` may not reset, change, sign out or delete this login (``None`` = allowed).
 

@@ -9,10 +9,12 @@ Provides continuous, non-blocking background replication of SQLite data to Supab
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -70,11 +72,28 @@ def get_effective_config(storage: Storage, settings: Settings) -> dict[str, Any]
     }
 
 
+_WARNED = threading.Event()
+
+
+def ca_file() -> str:
+    """Certificate used to prove the server is really the one in the URL (``HRMS_SUPABASE_CA_FILE``)."""
+    return os.environ.get("HRMS_SUPABASE_CA_FILE", "").strip()
+
+
 def get_pg_connection(db_url: str):
-    """Open an SSL-encrypted PostgreSQL connection to Supabase pooler."""
+    """Open an encrypted PostgreSQL connection; with a CA file the server's identity is checked too."""
     if not HAS_PSYCOPG2:
         raise RuntimeError("psycopg2 is required for Supabase sync.")
-    return psycopg2.connect(db_url, sslmode="require", gssencmode="disable", connect_timeout=15)
+    options = {"sslmode": "require", "gssencmode": "disable", "connect_timeout": 15}
+    ca = ca_file()
+    if ca:
+        if not Path(ca).is_file():  # never fall back to an unchecked connection
+            raise RuntimeError(f"HRMS_SUPABASE_CA_FILE points to a file that does not exist: {ca}")
+        options.update(sslmode="verify-full", sslrootcert=ca)
+    elif not _WARNED.is_set():
+        _WARNED.set()
+        logger.warning("Supabase mirror: the server's certificate is not checked. Set HRMS_SUPABASE_CA_FILE.")
+    return psycopg2.connect(db_url, **options)
 
 
 def test_connection(db_url: str) -> tuple[bool, str]:
@@ -94,7 +113,7 @@ def test_connection(db_url: str) -> tuple[bool, str]:
             ver_text = str(row[0])[:60] if row else "PostgreSQL"
         return True, f"Connection successful! Handshake verified with {ver_text}"
     except Exception as exc:
-        return False, f"Connection failed: {exc}"
+        return False, f"Connection failed: {mask_url(str(exc))}"
     finally:
         if pg_conn:
             try:
@@ -103,22 +122,40 @@ def test_connection(db_url: str) -> tuple[bool, str]:
                 pass
 
 
-def _source_has_data(storage: Storage) -> bool:
-    """Guard: an empty source would otherwise truncate the whole cloud mirror."""
+def _source_has_data(db_path: Path | str, tables: tuple[str, ...] = ("employees", "users")) -> bool:
+    """Guard: an empty or damaged source would otherwise empty its whole cloud mirror."""
     try:
-        with sqlite3.connect(f"file:{storage.db_path}?mode=ro", uri=True, timeout=5) as conn:
-            return all(
-                conn.execute(f'SELECT EXISTS(SELECT 1 FROM "{table}")').fetchone()[0]
-                for table in ("employees", "users")
-            )
+        with closing(_open_read_only(db_path)) as conn:
+            return all(conn.execute(f'SELECT EXISTS(SELECT 1 FROM "{table}")').fetchone()[0] for table in tables)
     except sqlite3.Error as exc:
         logger.warning("Supabase sync aborted: cannot read the local database (%s)", exc)
         return False
 
 
+def _open_read_only(db_path: Path | str) -> sqlite3.Connection:
+    """Read-only, so a missing file is an error instead of a new, empty database."""
+    return sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+
+
 #: Never mirrored: the outbox holds whole email bodies (big, and personal), and these
 #: tables hold sign-in secrets or short-lived security state.
-EXCLUDED_TABLES = {"notifications", "login_attempts", "otp_codes", "password_tokens", "platform_live_otps"}
+EXCLUDED_TABLES = {
+    "notifications", "login_attempts", "otp_codes", "password_tokens", "platform_live_otps",
+    "mobile_devices", "login_directory",
+}
+#: Columns that must never leave the server, in any table, including tables added later.
+SECRET_COLUMN = re.compile(
+    r"password|passkey|secret|token|totp|credential|(^|_)salt$|_hash$|_enc$|encrypted|api_key|private_key", re.I)
+#: ``app_settings`` / ``platform_settings`` rows that hold keys, passwords or sign-in devices.
+SECRET_SETTING = re.compile(r"password|passkey|secret|token|credential|api_?key|_key$|_url$|salt|private|smtp_user|^push", re.I)
+SETTING_TABLES = {"app_settings", "platform_settings"}
+#: Never emptied remotely because the local copy is empty: that would be a fault, not a change.
+KEEP_WHEN_EMPTY = {"employees", "users", "tenants", "platform_admins", "payslips", "payroll_runs", "attendance"}
+
+EMPTY_SOURCE = "Local database is empty or unreadable"
+
+#: Where a single company's mirror goes. Never ``public``: Supabase serves that schema over its web API.
+PRIVATE_SCHEMA = "hrms_private"
 
 _SCHEMA_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 #: Rows are only ever added, never changed: sync just the new ones.
@@ -142,6 +179,23 @@ def _table_signature(cur: sqlite3.Cursor, table: str, has_updated: bool) -> tupl
     return tuple(row)
 
 
+def _close_leftovers(pg_cur, schema: str, protected: set[str]) -> None:
+    """Tables an older version copied and this one does not: close them and clear their secrets. Rows stay."""
+    pg_cur.execute(
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = %s", (schema,))
+    for table, column in pg_cur.fetchall():
+        if table not in protected:
+            pg_cur.execute(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY')
+            protected.add(table)
+        if table in EXCLUDED_TABLES and SECRET_COLUMN.search(column):
+            pg_cur.execute("SAVEPOINT sp_left")
+            try:
+                pg_cur.execute(f'UPDATE "{table}" SET "{column}" = NULL WHERE "{column}" IS NOT NULL')
+                pg_cur.execute("RELEASE SAVEPOINT sp_left")
+            except Exception:  # part of the primary key: it cannot be blank, and it is closed above
+                pg_cur.execute("ROLLBACK TO SAVEPOINT sp_left")
+
+
 def sync_database(
     storage: Storage | None,
     settings: Settings,
@@ -150,8 +204,8 @@ def sync_database(
     state: dict[str, Any] | None = None,
     *,
     db_path_override: Path | str | None = None,
-    schema: str = "public",
-    skip_empty_check: bool = False,
+    schema: str = PRIVATE_SCHEMA,
+    must_have: tuple[str, ...] = ("employees", "users"),
 ) -> tuple[bool, str, dict[str, int]]:
     """Mirror the SQLite tables to Supabase PostgreSQL.
 
@@ -161,6 +215,9 @@ def sync_database(
     * With ``state`` (the background worker), unchanged tables are skipped and tables
       with ``updated_at`` (or append-only logs) send only rows changed since last time.
       Without it (the "Sync now" button), everything is reconciled in full.
+    * Secret columns and settings are left out, and cleared from a mirror that already has them.
+      Every table gets row-level security with no policy, so only the database owner can read it.
+    * Nothing is sent or removed when a ``must_have`` table is empty, missing or unreadable.
     """
     if not _SCHEMA_RE.fullmatch(schema or ""):
         return False, f"Invalid target schema: {schema!r}", {}
@@ -180,9 +237,9 @@ def sync_database(
         return False, "Supabase Cloud Sync is currently disabled in settings.", {}
 
     source_db = Path(db_path_override) if db_path_override is not None else Path(storage.db_path)
-    if not skip_empty_check and storage is not None and not _source_has_data(storage):
-        logger.warning("Supabase sync aborted: the local employees or users table is empty.")
-        return False, "Local database is empty (employees or users table has no records).", {}
+    if not _source_has_data(source_db, must_have):
+        logger.warning("Supabase sync aborted: %s in the local database is empty or unreadable.", " or ".join(must_have))
+        return False, f"{EMPTY_SOURCE} ({' or '.join(must_have)} has no records).", {}
 
     started = time.perf_counter()
     results: dict[str, int] = {}
@@ -196,7 +253,7 @@ def sync_database(
         pg_cur = pg_conn.cursor()
         if schema != "public":
             pg_cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,))
-            if pg_cur.fetchone() is None:
+            if not pg_cur.fetchall():
                 pg_cur.execute("SAVEPOINT sp_schema")
                 try:
                     pg_cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}";')
@@ -205,8 +262,13 @@ def sync_database(
                     pg_cur.execute("ROLLBACK TO SAVEPOINT sp_schema")
             pg_cur.execute(f'SET search_path TO "{schema}";')
 
+        pg_cur.execute(
+            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relkind = 'r' AND c.relrowsecurity", (schema,))
+        protected = {r[0] for r in pg_cur.fetchall()}
+
         # Direct read connection to SQLite in WAL mode (readers never block the app)
-        with sqlite3.connect(source_db, timeout=5) as s_conn:
+        with closing(_open_read_only(source_db)) as s_conn:
             s_conn.row_factory = sqlite3.Row
             s_cur = s_conn.cursor()
 
@@ -222,6 +284,10 @@ def sync_database(
                 cols_info = s_cur.execute(f'PRAGMA table_info("{tbl}")').fetchall()
                 if not cols_info:
                     continue
+                if any(c["pk"] and SECRET_COLUMN.search(c["name"]) for c in cols_info):
+                    continue
+                secret_cols = [c["name"] for c in cols_info if SECRET_COLUMN.search(c["name"])]
+                cols_info = [c for c in cols_info if c["name"] not in secret_cols]
                 col_names = [c["name"] for c in cols_info]
                 pks = [f'"{c["name"]}"' for c in cols_info if c["pk"]]
                 has_updated = "updated_at" in col_names
@@ -239,6 +305,12 @@ def sync_database(
                     (tbl,),
                 )
                 existing_pg_cols = {r[0] for r in pg_cur.fetchall()}
+                if tbl not in protected:
+                    pg_cur.execute(f'ALTER TABLE "{tbl}" ENABLE ROW LEVEL SECURITY')
+                    protected.add(tbl)
+                for name in secret_cols:
+                    if name in existing_pg_cols:  # copied by an older version
+                        pg_cur.execute(f'UPDATE "{tbl}" SET "{name}" = NULL WHERE "{name}" IS NOT NULL')
                 for c in cols_info:
                     if c["name"] not in existing_pg_cols:
                         pg_cur.execute("SAVEPOINT sp_sync")
@@ -251,6 +323,10 @@ def sync_database(
                             pg_cur.execute("ROLLBACK TO SAVEPOINT sp_sync")
 
                 count = int(signature[0] or 0)
+                if count == 0 and tbl in KEEP_WHEN_EMPTY:
+                    results[tbl] = 0
+                    new_marks[tbl] = {"sig": signature}
+                    continue
                 if count == 0:
                     pg_cur.execute("SAVEPOINT sp_sync")
                     try:
@@ -274,7 +350,8 @@ def sync_database(
                 # rows deleted locally: remove them remotely (ids only, never whole rows)
                 if len(pks) == 1:
                     pk_raw = pks[0].strip('"')
-                    local_ids = tuple(r[0] for r in s_cur.execute(f'SELECT "{pk_raw}" FROM "{tbl}"'))
+                    local_ids = tuple(r[0] for r in s_cur.execute(f'SELECT "{pk_raw}" FROM "{tbl}"')
+                                      if not (tbl in SETTING_TABLES and SECRET_SETTING.search(str(r[0]))))
                     if local_ids:
                         pg_cur.execute("SAVEPOINT sp_sync")
                         try:
@@ -301,11 +378,16 @@ def sync_database(
                     chunk = reader.fetchmany(BATCH_ROWS)
                     if not chunk:
                         break
-                    execute_batch(pg_cur, upsert_sql, [tuple(row) for row in chunk], page_size=100)
+                    if tbl in SETTING_TABLES:
+                        chunk = [row for row in chunk if not SECRET_SETTING.search(str(row["key"]))]
+                    if chunk:
+                        execute_batch(pg_cur, upsert_sql, [tuple(row) for row in chunk], page_size=100)
                     sent += len(chunk)
                 results[tbl] = sent
                 new_marks[tbl] = {"sig": signature}
 
+        if not incremental:
+            _close_leftovers(pg_cur, schema, protected)
         pg_conn.commit()
         if state is not None:
             state["tables"] = new_marks
@@ -325,7 +407,7 @@ def sync_database(
                 pg_conn.rollback()
             except Exception:
                 pass
-        err_msg = f"Supabase sync failed: {exc}"
+        err_msg = f"Supabase sync failed: {mask_url(str(exc))}"
         logger.warning(err_msg)
         return False, err_msg, {}
     finally:
@@ -375,7 +457,7 @@ def get_sync_status(
         "has_psycopg2": HAS_PSYCOPG2,
         "enabled": cfg["enabled"],
         "db_url_configured": bool(cfg["db_url"]),
-        "db_url_raw": cfg["db_url"],
+        "certificate_checked": bool(ca_file()),
         "masked_db_url": mask_url(cfg["db_url"]),
         "interval": cfg["interval"],
         "is_running": (worker._thread is not None and worker._thread.is_alive()) if worker else False,
@@ -395,19 +477,21 @@ def sync_all_saas(
     states: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[bool, str, dict[str, int]]:
     """Mirror master.db and every tenant database into isolated Supabase schemas."""
-    targets: list[tuple[str, Path, bool]] = [
-        ("platform_master", Path(master_db.db_path), True),
+    targets: list[tuple[str, Path, tuple[str, ...]]] = [
+        ("platform_master", Path(master_db.db_path), ("platform_admins",)),
     ]
     tenants = master_db.query("SELECT slug, db_path, status FROM tenants WHERE status != 'purged' ORDER BY id ASC")
     for t in tenants:
         slug = re.sub(r"[^a-z0-9_]", "_", str(t["slug"]).lower())
         db_p = Path(t["db_path"])
         if db_p.exists():
-            targets.append((f"tenant_{slug}", db_p, True))
+            # a new workspace has no employees yet, but it always has a login
+            targets.append((f"tenant_{slug}", db_p, ("users",)))
 
     all_stats: dict[str, int] = {}
     errors: list[str] = []
-    for schema_name, db_path, skip_empty in targets:
+    skipped: list[str] = []
+    for schema_name, db_path, must_have in targets:
         st = states.setdefault(schema_name, {}) if states is not None else None
         ok, msg, stats = sync_database(
             None,
@@ -416,16 +500,20 @@ def sync_all_saas(
             state=st,
             db_path_override=db_path,
             schema=schema_name,
-            skip_empty_check=skip_empty,
+            must_have=must_have,
         )
         if ok:
             all_stats[schema_name] = sum(stats.values())
+        elif msg.startswith(EMPTY_SOURCE):
+            skipped.append(schema_name)  # left as it is; one such workspace must not slow down the others
         else:
             errors.append(f"{schema_name}: {msg}")
 
     if errors and not all_stats:
         return False, "; ".join(errors), all_stats
-    summary = f"Synced {len(targets) - len(errors)}/{len(targets)} schemas ({sum(all_stats.values())} rows)"
+    summary = f"Synced {len(all_stats)}/{len(targets)} schemas ({sum(all_stats.values())} rows)"
+    if skipped:
+        summary += f"; left unchanged, local database empty or unreadable: {', '.join(skipped)}"
     if errors:
         summary += f" with errors: {'; '.join(errors)}"
     return (len(errors) == 0), summary, all_stats

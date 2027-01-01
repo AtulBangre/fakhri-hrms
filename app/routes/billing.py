@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import logging
 import re
+from html import escape
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from .. import auth, notify
 from ..auth import SessionUser, require_hr, verify_form_csrf
-from ..deps import get_storage, redirect, render
+from ..deps import get_client_ip, get_storage, redirect, render
 from ..entitlements import plan_usage
-from ..rbac import user_has_permission
+from ..rbac import has_full_access, require_full_access, user_has_permission
 
 logger = logging.getLogger("hrms.billing")
 
@@ -88,6 +90,7 @@ def billing_page(request: Request, user: SessionUser = Depends(require_billing_a
         tenant=fresh,
         plans=plans,
         usage=plan_usage(storage, fresh),
+        may_export=has_full_access(storage, user),
         invoices=invoices,
         ends_on=end.date().isoformat() if end else None,
         status=effective_status(fresh),
@@ -258,7 +261,7 @@ EXPORT_HIDDEN_COLUMNS: dict[str, tuple[str, ...]] = {
     "kiosk_devices": ("device_token_hash",),
     "anonymous_feedback": ("sender_hash",),
 }
-_SECRET_SETTING = re.compile(r"password|secret|token|api_key|_key$|db_url|credential", re.I)
+_SECRET_SETTING = re.compile(r"password|passkey|secret|token|api_key|_key$|db_url|credential|^push", re.I)
 
 
 def export_tables(storage) -> list[str]:
@@ -302,16 +305,41 @@ def build_data_export(storage, uploads_dir) -> Path:
 
 
 @router.get("/billing/export.zip")
-def data_export(request: Request, user: SessionUser = Depends(require_billing_admin), storage=Depends(get_storage)):
+def data_export_link(user: SessionUser = Depends(require_billing_admin)):
+    """Old links and bookmarks: the download now asks for the password on the Billing page."""
+    return redirect("/billing#your-data")
+
+
+@router.post("/billing/export.zip")
+def data_export(
+    request: Request,
+    user: SessionUser = Depends(require_billing_admin),
+    _full: SessionUser = Depends(require_full_access),
+    storage=Depends(get_storage),
+    csrf: str = Form("", alias="_csrf"),
+    password: str = Form(""),
+):
     """Everything the organisation stored, for portability (DPDP Act) or before leaving."""
     from fastapi.responses import FileResponse
     from starlette.background import BackgroundTask
 
+    verify_form_csrf(user, csrf)
+    refused = auth.confirm_password(storage, user, password, get_client_ip(request))
+    if refused:
+        return redirect("/billing#your-data", err=refused)
     master, _settings, tenant = _context(request)
     t_settings = getattr(request.state, "tenant_settings", None)
     uploads = (t_settings.data_dir / "uploads") if t_settings is not None else None
     path = build_data_export(storage, uploads)
     storage.audit(actor=user.username, action="DATA_EXPORT", entity="organisation", detail="full data export downloaded")
+    for address in notify.hr_emails(storage, t_settings):
+        notify.queue(
+            storage, channel="email", recipient=address, category="security", settings=t_settings,
+            subject="Your company's full HR data was downloaded",
+            body=f"The login {escape(user.username)} downloaded a full export of your HR data, including salaries and bank "
+                 "details. If you did not expect this, change that login's password and sign it out everywhere "
+                 "from Settings, Logins.",
+        )
     master.log_audit(f"tenant:{user.username}", "TENANT_DATA_EXPORT", target_tenant_slug=tenant["slug"])
     return FileResponse(
         path, media_type="application/zip", filename=f"{tenant['slug']}-hrms-export.zip",

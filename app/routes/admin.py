@@ -22,7 +22,7 @@ from ..config import SETTING_DEFS, setting_problem
 from ..db import utcnow_iso
 from ..deps import get_client_ip, get_face, get_settings_dep, get_storage, redirect, render, return_target
 from ..forms import form_body
-from ..rbac import in_dept_scope, require_manageable_login, why_cannot_manage_login
+from ..rbac import has_full_access, in_dept_scope, require_full_access, require_manageable_login, why_cannot_manage_login
 from ..entitlements import require_module
 from ..face import FaceServiceUnavailable
 from ..services import employees as employees_service
@@ -56,7 +56,7 @@ ANCHOR_SECTIONS = {
 }
 
 
-def _visible_sections(storage, settings, request: Request) -> list[tuple]:
+def _visible_sections(storage, settings, request: Request, user: SessionUser) -> list[tuple]:
     from ..entitlements import ALL_MODULES, effective_modules
 
     tenant = getattr(request.state, "tenant", None)
@@ -65,8 +65,8 @@ def _visible_sections(storage, settings, request: Request) -> list[tuple]:
     hidden = set()
     if "biometric_kiosk" not in mods:
         hidden.add("kiosk")
-    if getattr(settings, "saas_mode", False):
-        hidden.add("integrations")  # the cloud mirror is managed by the platform
+    if getattr(settings, "saas_mode", False) or not has_full_access(storage, user):
+        hidden.add("integrations")  # managed by the platform, or a copy of every salary: full access only
     return [s for s in SETTINGS_SECTIONS if s[0] not in hidden]
 
 
@@ -148,7 +148,7 @@ def settings_section(
     settings=Depends(get_settings_dep),
     face=Depends(get_face),
 ):
-    sections = _visible_sections(storage, settings, request)
+    sections = _visible_sections(storage, settings, request, user)
     if section not in {s[0] for s in sections}:
         raise HTTPException(status_code=404, detail="No such settings section.")
     return _settings_section(request, user, storage, settings, face, section, explicit=True)
@@ -175,9 +175,10 @@ def _settings_section(request, user, storage, settings, face, section: str, *, e
     is_saas = bool(getattr(settings, "saas_mode", False))
     visible_defs = [
         d for d in SETTING_DEFS
-        if not (is_saas and (d[0].startswith("supabase_") or d[0] in LOCKED_SAAS_SETTING_KEYS))
+        if d[0] not in MIRROR_SETTING_KEYS  # they have their own form, which never shows the saved password
+        and not (is_saas and d[0] in LOCKED_SAAS_SETTING_KEYS)
     ]
-    sections = _visible_sections(storage, settings, request)
+    sections = _visible_sections(storage, settings, request, user)
     current = next(s for s in sections if s[0] == section) if section in {s[0] for s in sections} else sections[0]
     return render(
         request,
@@ -195,7 +196,7 @@ def _settings_section(request, user, storage, settings, face, section: str, *, e
         permission_defs=PERMISSION_DEFS,
         users_rbac=users_rbac,
         departments=[r["department"] for r in storage.query("SELECT DISTINCT department FROM employees WHERE department IS NOT NULL AND department != '' ORDER BY department")],
-        values=storage.all_settings(),
+        values={k: v for k, v in storage.all_settings().items() if k != "supabase_db_url"},
         weekday_names=orgtime.WEEKDAY_NAMES,
         week_off_label=orgtime.week_off_label(storage),
         shifts=storage.query("SELECT * FROM shifts ORDER BY is_default DESC, name ASC"),
@@ -226,6 +227,10 @@ LOCKED_SAAS_SETTING_KEYS = frozenset(
         "firebase_credentials",
     }
 )
+
+
+#: Where the mirror goes, and whether it runs: changing these can copy the database to someone else.
+MIRROR_SETTING_KEYS = frozenset({"supabase_db_url", "supabase_sync_enabled", "supabase_sync_interval"})
 
 
 def _refuse_admin_grant(storage, user: SessionUser, role: str) -> None:
@@ -339,6 +344,10 @@ def save_value(
     key = key.strip()
     if getattr(settings, "saas_mode", False) and key in LOCKED_SAAS_SETTING_KEYS:
         raise HTTPException(status_code=403, detail="Platform-level infrastructure keys cannot be modified by tenants.")
+    if key == "support_access" and user.support_mode:
+        raise HTTPException(status_code=403, detail="Support cannot change its own access.")
+    if key in MIRROR_SETTING_KEYS and not has_full_access(storage, user):
+        raise HTTPException(status_code=403, detail="Only a company admin, or an HR login with full access, can change this.")
     kinds = {definition[0]: definition[3] for definition in SETTING_DEFS}
     if key not in kinds:
         return redirect(back, err=f"Unknown setting '{key}'.")
@@ -354,7 +363,7 @@ def save_value(
             return redirect(back, err=problem)
     storage.set_setting(key, value.strip())
     storage.audit(actor=user.username, action="update_setting", entity="settings", entity_id=key,
-                  detail=value.strip()[:120])
+                  detail="(hidden)" if key == "supabase_db_url" else value.strip()[:120])
     return redirect(back, ok=f"Setting saved: {key}.")
 
 
@@ -371,9 +380,14 @@ def save_values(
     back = return_target(str(form.get("return_to") or ""), "/settings")
     current = storage.all_settings()
     pending: list[tuple[str, str]] = []
+    may_mirror = has_full_access(storage, user)
     for key, default, _label, kind, _help in SETTING_DEFS:
         if getattr(settings, "saas_mode", False) and key in LOCKED_SAAS_SETTING_KEYS:
             continue
+        if key == "support_access" and user.support_mode:
+            continue
+        if key in MIRROR_SETTING_KEYS and (not may_mirror or not str(form.get(key) or "").strip()):
+            continue  # the page never shows the saved address, so an empty box means "unchanged"
         if kind == "weekdays":
             if not form.get(f"{key}__present"):
                 continue
@@ -764,7 +778,7 @@ def whatsapp_test(
 @router.post("/supabase/config")
 def save_supabase_config(
     request: Request,
-    user: SessionUser = Depends(require_hr),
+    user: SessionUser = Depends(require_full_access),
     storage=Depends(get_storage),
     csrf: str = Form("", alias="_csrf"),
     enabled: str = Form("0"),
@@ -798,7 +812,7 @@ def save_supabase_config(
 
 @router.post("/supabase/test")
 def test_supabase_endpoint(
-    user: SessionUser = Depends(require_hr),
+    user: SessionUser = Depends(require_full_access),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),
@@ -822,7 +836,7 @@ def test_supabase_endpoint(
 @router.post("/supabase/sync")
 def manual_supabase_sync(
     request: Request,
-    user: SessionUser = Depends(require_hr),
+    user: SessionUser = Depends(require_full_access),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
     csrf: str = Form("", alias="_csrf"),

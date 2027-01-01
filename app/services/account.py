@@ -25,6 +25,7 @@ from typing import Any
 from .. import notify
 from ..config import Settings
 from ..db import Storage, utcnow_iso
+from ..shared_state import store
 from ..uploads import UploadError, delete_file, path_for, save_upload, sniff
 from . import employees as employees_service
 
@@ -88,6 +89,14 @@ def issue_otp(storage: Storage, settings: Settings, user: dict[str, Any]) -> str
     return code
 
 
+#: One reply for every refusal: a wrong, used-up or expired code and an unknown account look the same.
+RESET_REFUSED = "That code is wrong or has expired. Check the latest email, or request a new code."
+RESET_SENT = ("If that account exists, a reset code has been sent. "
+              "Asked less than a minute ago? Use the code you already have.")
+#: Codes one account can be sent per hour, whoever asks.
+RESET_CODES_PER_HOUR = 5
+
+
 def verify_otp(storage: Storage, settings: Settings, user_id: int, code: str) -> tuple[bool, str]:
     """Check a code. Returns ``(ok, reason)``."""
     row = storage.query_one(
@@ -95,24 +104,26 @@ def verify_otp(storage: Storage, settings: Settings, user_id: int, code: str) ->
         (user_id,),
     )
     if row is None:
-        return False, "Incorrect code or account."  # same answer as an unknown account
-    if int(row["attempts"]) >= settings.otp_max_attempts:
-        return False, "Too many attempts. Request a new code."
+        _hash(code.strip(), salt="0" * 16)  # same work as a real check, so timing tells nothing
+        return False, RESET_REFUSED
+    # Take the attempt before the slow check: guesses sent together must each use one up.
+    claimed = storage.execute(
+        "UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ? AND used_at IS NULL AND attempts < ?",
+        (row["id"], settings.otp_max_attempts),
+    )
+    if (claimed.rowcount or 0) != 1:
+        _hash(code.strip(), salt="0" * 16)
+        return False, RESET_REFUSED
     try:
         expires = datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00"))
     except ValueError:  # pragma: no cover - defensive
         expires = _now()
-    if expires < _now():
-        return False, "That code has expired. Request a new one."
-
     salt, _, digest = row["code_hash"].partition("$")
-    if not hmac.compare_digest(_hash(code.strip(), salt=salt), digest):
-        storage.execute("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?", (row["id"],))
-        remaining = settings.otp_max_attempts - int(row["attempts"]) - 1
-        return False, f"Incorrect code. {max(0, remaining)} attempt(s) left."
+    if not hmac.compare_digest(_hash(code.strip(), salt=salt), digest) or expires < _now():
+        return False, RESET_REFUSED
 
-    storage.execute("UPDATE otp_codes SET used_at = ? WHERE id = ?", (utcnow_iso(), row["id"]))
-    return True, "ok"
+    used = storage.execute("UPDATE otp_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", (utcnow_iso(), row["id"]))
+    return (True, "ok") if (used.rowcount or 0) == 1 else (False, RESET_REFUSED)
 
 
 def request_reset(
@@ -126,20 +137,21 @@ def request_reset(
     from .. import auth
 
     user = auth.get_user_by_username(storage, username)
-    generic_msg = "If that account exists, a reset code has been sent."
+    generic_msg = RESET_SENT
     if user is None or not user["active"]:
         return None, generic_msg
 
-    email = _email_for(storage, user)
+    email = email_for(storage, user)
     if not email:
         storage.audit(actor=user["username"], action="otp_failed_no_email", entity="user", entity_id=user["id"])
         return None, generic_msg
 
+    if not store().allow(f"reset-code:{storage.db_path}:{user['id']}", limit=RESET_CODES_PER_HOUR, window_seconds=3600):
+        return None, generic_msg
     try:
         code = issue_otp(storage, settings, user)
-    except ValueError as exc:
-        # cooldown: tell the person, but never confirm whether the account exists
-        return None, str(exc)
+    except ValueError:  # cooldown: saying so would confirm that the account exists
+        return None, generic_msg
     notify.queue_email(
         storage,
         email,
@@ -154,7 +166,7 @@ def request_reset(
     return user["username"], generic_msg
 
 
-def _email_for(storage: Storage, user: dict[str, Any]) -> str | None:
+def email_for(storage: Storage, user: dict[str, Any]) -> str | None:
     """Best email for a user: their own, else their employee record's."""
     if user.get("email"):
         return str(user["email"]).strip()
@@ -171,10 +183,11 @@ def complete_reset(
     from .. import auth
 
     user = auth.get_user_by_username(storage, username)
-    if user is None or not user["active"]:
-        return False, "Incorrect code or account."
     if len(new_password) < 8:
         return False, "Password must be at least 8 characters."
+    if user is None or not user["active"]:
+        _hash(code.strip(), salt="0" * 16)
+        return False, RESET_REFUSED
 
     ok, reason = verify_otp(storage, settings, user["id"], code)
     if not ok:

@@ -16,6 +16,7 @@ import hmac
 import json
 import secrets
 import time
+from html import escape
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -35,11 +36,12 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from .. import auth
+from .. import auth, notify
 from ..auth import SessionUser, _sign
 from ..config import Settings
 from ..deps import get_client_ip, get_session, get_settings_dep, get_storage, redirect, render
 from ..forms import json_body
+from ..services import account as account_service
 from ..services import alerts, orgtime
 from .auth_routes import _home_for, is_safe_redirect
 
@@ -87,21 +89,25 @@ def _required_party(request: Request, settings: Settings) -> tuple[str, str]:
 
 
 # ------------------------------------------------------------------ one-time challenge
-def _challenge_cookie(response: Response, challenge: bytes, settings: Settings) -> None:
-    """Keep the challenge in a signed, short-lived cookie, so a stranger writes nothing here."""
+def _challenge_cookie(response: Response, challenge: bytes, settings: Settings, purpose: str = "login") -> None:
+    """Keep the challenge in a signed, short-lived cookie, so a stranger writes nothing here.
+
+    ``purpose`` is part of the signature: a sign-in challenge, which anyone can get, must not
+    add a device, because that step has to come after the password check.
+    """
     payload = f"{bytes_to_base64url(challenge)}.{int(time.time()) + CHALLENGE_SECONDS}"
-    signed = f"{payload}.{_sign(payload.encode().hex(), settings.load_or_create_secret())}"
+    signed = f"{payload}.{_sign(f"{purpose}|{payload}".encode().hex(), settings.load_or_create_secret())}"
     response.set_cookie(COOKIE, signed, max_age=CHALLENGE_SECONDS, httponly=True, samesite="strict",
                         secure=settings.secure_cookies, path="/api/passkey")
 
 
-def _read_challenge(request: Request, storage, settings: Settings) -> bytes:
+def _read_challenge(request: Request, storage, settings: Settings, purpose: str = "login") -> bytes:
     raw = request.cookies.get(COOKIE) or ""
     parts = raw.split(".")
     if len(parts) != 3:
         raise HTTPException(status_code=400, detail="The fingerprint request expired. Tap the fingerprint button again.")
     payload = f"{parts[0]}.{parts[1]}"
-    expected = _sign(payload.encode().hex(), settings.load_or_create_secret())
+    expected = _sign(f"{purpose}|{payload}".encode().hex(), settings.load_or_create_secret())
     if not hmac.compare_digest(expected, parts[2]) or int(parts[1]) < time.time():
         raise HTTPException(status_code=400, detail="That took too long. Tap the fingerprint button again.")
     # Each challenge works once, even if an answer to it is captured and replayed.
@@ -112,12 +118,8 @@ def _read_challenge(request: Request, storage, settings: Settings) -> bytes:
 
 
 # ------------------------------------------------------------------ stored passkeys
-def _list_key(user_id: int) -> str:
-    return f"passkeys:{int(user_id)}"
-
-
-def _index_key(credential_id: str) -> str:
-    return f"passkey_owner:{credential_id}"
+_list_key = auth.passkeys_key
+_index_key = auth.passkey_owner_key
 
 
 def _load(storage, user_id: int) -> list[dict]:
@@ -161,6 +163,18 @@ def passkeys_page(request: Request, storage=Depends(get_storage), settings=Depen
     )
 
 
+@router.post("/account/passkeys/remove-all")
+def remove_all_passkeys(
+    user: SessionUser = Depends(_member),
+    storage=Depends(get_storage),
+    csrf: str = Form("", alias="_csrf"),
+):
+    auth.verify_form_csrf(user, csrf)
+    if auth.remove_passkeys(storage, user.id):
+        storage.audit(actor=user.username, action="passkeys_removed_all", entity="user", entity_id=user.id)
+    return redirect("/account/passkeys", ok="No device can sign in with a fingerprint or face now.")
+
+
 @router.post("/account/passkeys/remove")
 def remove_passkey(
     user: SessionUser = Depends(_member),
@@ -185,8 +199,13 @@ def register_options(
     user: SessionUser = Depends(_member_with_csrf),
     storage=Depends(get_storage),
     settings=Depends(get_settings_dep),
+    body=Depends(json_body),
 ):
     rp_id, _origin = _required_party(request, settings)
+    password = str(body.get("password") or "") if isinstance(body, dict) else ""
+    refused = auth.confirm_password(storage, user, password, get_client_ip(request))
+    if refused:
+        raise HTTPException(status_code=403, detail=refused)
     rows = _load(storage, user.id)
     if len(rows) >= MAX_PASSKEYS:
         raise HTTPException(status_code=409, detail=f"An account can have {MAX_PASSKEYS} devices. Remove one first.")
@@ -200,7 +219,7 @@ def register_options(
         exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(row["id"])) for row in rows],
     )
     response = Response(options_to_json(options), media_type="application/json")
-    _challenge_cookie(response, options.challenge, settings)
+    _challenge_cookie(response, options.challenge, settings, purpose=f"add:{user.id}")
     return response
 
 
@@ -215,7 +234,7 @@ def register_verify(
     rp_id, origin = _required_party(request, settings)
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="This device could not be verified.")
-    challenge = _read_challenge(request, storage, settings)
+    challenge = _read_challenge(request, storage, settings, purpose=f"add:{user.id}")
     try:
         verified = verify_registration_response(
             credential=body.get("credential"), expected_challenge=challenge, expected_rp_id=rp_id,
@@ -237,6 +256,14 @@ def register_verify(
     _save(storage, user.id, rows)
     storage.set_setting(_index_key(credential_id), str(user.id))
     storage.audit(actor=user.username, action="passkey_added", entity="user", entity_id=user.id)
+    address = account_service.email_for(storage, auth.get_user(storage, user.id) or {})
+    if address:
+        notify.queue(
+            storage, channel="email", recipient=address, category="security", settings=settings,
+            subject="A device can now sign in to your HR account",
+            body=f"The device \"{escape(rows[-1]['name'])}\" was added to your account for fingerprint or face "
+                 "sign-in. If this was not you, change your password and remove the device under Fingerprint sign-in.",
+        )
     return {"ok": True}
 
 

@@ -274,7 +274,8 @@ def test_data_export_and_closure_request(tmp_path):
     app = create_app(settings)
     with TestClient(app, base_url="http://exp.localhost") as c:
         c.post("/login", data={"username": "hr@exp.test", "password": "ExpHrPassword1!"})
-        z = c.get("/billing/export.zip")
+        csrf = re.search(r'name="_csrf" value="([^"]+)"', c.get("/billing").text).group(1)
+        z = c.post("/billing/export.zip", data={"_csrf": csrf, "password": "ExpHrPassword1!"})
         assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
         names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
         assert "employees.csv" in names and "users.csv" in names

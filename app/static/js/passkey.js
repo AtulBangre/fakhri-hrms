@@ -82,9 +82,15 @@
       status.textContent = "This browser cannot use fingerprint or face sign-in.";
     }
     addBtn.addEventListener("click", function () {
+      var password = document.getElementById("passkeyPassword");
+      if (!password.value) {
+        status.textContent = "Enter your password first.";
+        password.focus();
+        return;
+      }
       status.textContent = "";
       addBtn.disabled = true;
-      post("/api/passkey/register/options", {}, csrf).then(function (options) {
+      post("/api/passkey/register/options", { password: password.value }, csrf).then(function (options) {
         options.challenge = toBytes(options.challenge);
         options.user.id = toBytes(options.user.id);
         (options.excludeCredentials || []).forEach(function (item) { item.id = toBytes(item.id); });

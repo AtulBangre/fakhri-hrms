@@ -18,6 +18,7 @@ from urllib.parse import quote
 from ..auth import SessionUser
 from ..config import Settings
 from ..db import Storage
+from ..rbac import user_has_permission
 from .. import numfmt
 from . import announcements as announcement_service
 from . import attendance as attendance_service
@@ -250,6 +251,10 @@ def _answer_employee(storage: Storage, settings: Settings, user: SessionUser, to
 
 
 # ----------------------------------------------------------------------- HR only
+class NotPermitted(Exception):
+    """The answer needs a permission this login does not have (the message is the permission key)."""
+
+
 def _hr_today(storage: Storage, settings: Settings, tokens: set[str]) -> dict[str, Any]:
     today = orgtime.today(settings)
     board = attendance_service.dashboard(storage, settings)
@@ -271,7 +276,7 @@ def _hr_today(storage: Storage, settings: Settings, tokens: set[str]) -> dict[st
                   ("Open daily board", "/attendance"), ("Monthly register", "/attendance/register"))
 
 
-def _hr_pending(storage: Storage) -> dict[str, Any]:
+def _hr_pending(storage: Storage, user: SessionUser) -> dict[str, Any]:
     row = storage.query_one(
         """
         SELECT
@@ -283,13 +288,16 @@ def _hr_pending(storage: Storage) -> dict[str, Any]:
         """
     ) or {}
     items = [
-        ("leave", "Leave requests", "/leave"),
-        ("regularizations", "Attendance corrections", "/attendance/regularizations"),
-        ("profile", "Profile changes", "/profile-requests"),
-        ("expenses", "Expense claims", "/expenses"),
-        ("exits", "Resignations", "/exits"),
+        ("leave", "Leave requests", "/leave", "leave.manage"),
+        ("regularizations", "Attendance corrections", "/attendance/regularizations", "attendance.manage"),
+        ("profile", "Profile changes", "/profile-requests", "employees.manage"),
+        ("expenses", "Expense claims", "/expenses", "loans_expenses.manage"),
+        ("exits", "Resignations", "/exits", "tax_exits.manage"),
     ]
-    waiting = [(label, int(row.get(key) or 0), href) for key, label, href in items if row.get(key)]
+    mine = [item for item in items if user_has_permission(storage, user, item[3])]
+    if not mine:
+        raise NotPermitted("leave.manage")
+    waiting = [(label, int(row.get(key) or 0), href) for key, label, href, _perm in mine if row.get(key)]
     if not waiting:
         return _reply("Nothing is waiting for approval.", ["Today's attendance", "Payroll status"])
     lines = "\n".join(f"• {label}: {count}" for label, count, _ in waiting)
@@ -343,17 +351,19 @@ def _find_people(storage: Storage, tokens: set[str], dept_scope: list[str] | Non
     return [p for score, p in scored if score == best] if best else []
 
 
-def _hr_person(storage: Storage, settings: Settings, person: dict) -> dict[str, Any]:
+def _hr_person(storage: Storage, settings: Settings, user: SessionUser, person: dict) -> dict[str, Any]:
     today = orgtime.today(settings)
     row = next((r for r in attendance_service.daily_rows(storage, settings, today)
-                if r["employee_id"] == person["id"]), None)
-    bal = leave_service.balance(storage, settings, person["id"])
+                if r["employee_id"] == person["id"]), None) if user_has_permission(storage, user, "attendance.view") else None
     text = f"{person['name']} ({person['code']})"
     if row:
         text += (f"\nToday: {row['status_label']}, in {row['check_in_label']}, out {row['check_out_label']}"
                  + (f", {row['late_minutes']} minutes late." if row["late_minutes"] else "."))
-    text += f"\nLeave available: {_number(bal['total_available'])} days (PL: {_number(bal['pl_available'])}, SL: {_number(bal['sl_available'])}, CL: {_number(bal['cl_available'])})."
-    return _reply(text, ["Today's attendance", "Pending approvals"], ("Open employee", f"/employees/{person['id']}"))
+    if user_has_permission(storage, user, "leave.manage"):
+        bal = leave_service.balance(storage, settings, person["id"])
+        text += f"\nLeave available: {_number(bal['total_available'])} days (PL: {_number(bal['pl_available'])}, SL: {_number(bal['sl_available'])}, CL: {_number(bal['cl_available'])})."
+    links = [("Open employee", f"/employees/{person['id']}")] if user_has_permission(storage, user, "employees.view") else []
+    return _reply(text, ["Today's attendance", "Pending approvals"], *links)
 
 
 def _answer_hr(
@@ -364,9 +374,15 @@ def _answer_hr(
     dept_scope: list[str] | None = None,
 ) -> dict[str, Any]:
     suggestions = HR_SUGGESTIONS
-    people = _find_people(storage, tokens, dept_scope=dept_scope)
+    # Each answer checks its own permission: guessing the topic from the words let some through.
+    def need(permission: str) -> None:
+        if not user_has_permission(storage, user, permission):
+            raise NotPermitted(permission)
+
+    sees_people = any(user_has_permission(storage, user, p) for p in ("employees.view", "attendance.view", "leave.manage"))
+    people = _find_people(storage, tokens, dept_scope=dept_scope) if sees_people else []
     if len(people) == 1:
-        return _hr_person(storage, settings, people[0])
+        return _hr_person(storage, settings, user, people[0])
     if people:
         return _reply(f"Which person do you mean? {_names(people)}.", suggestions,
                       *[(p["name"], f"/employees/{p['id']}") for p in people[:4]])
@@ -374,6 +390,8 @@ def _answer_hr(
         return _notices(storage, "hr", suggestions)
     if tokens & HOLIDAY or (tokens & LEAVE_WORDS and tokens & WHEN):
         return _holidays(storage, settings, suggestions)
+    if tokens & PAY and not tokens & (PENDING | CORRECTION):
+        need("payroll.manage")
     if dept_scope and (tokens & (PENDING | CORRECTION | PAY | PEOPLE | PUNCH | ATTENDANCE | LEAVE_WORDS)):
         scope_label = ", ".join(dept_scope)
         return _reply(
@@ -383,14 +401,16 @@ def _answer_hr(
             ("Leave queue", "/leave"),
         )
     if tokens & PENDING or tokens & CORRECTION:
-        return _hr_pending(storage)
+        return _hr_pending(storage, user)
     if tokens & PAY:
         return _hr_payroll(storage, settings)
     if tokens & POLICY:
         return _policy(storage, settings, None, suggestions)
     if tokens & PEOPLE:
+        need("employees.view")
         return _hr_headcount(storage, tokens)
     if tokens & (PUNCH | ATTENDANCE | LEAVE_WORDS):
+        need("attendance.view")
         return _hr_today(storage, settings, tokens)
     if tokens & GREETING:
         name = (user.display_name or "there").split(" ")[0]

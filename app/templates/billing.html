@@ -113,11 +113,21 @@
   </div>
 </div>
 
-<div class="card mb-3">
+<div class="card mb-3" id="your-data">
   <div class="card-head"><h2>Your data</h2></div>
   <div class="card-body">
     <p>Download everything your organisation has stored: employees, attendance, leave, payroll, documents and uploaded files.</p>
-    <a class="btn" href="/billing/export.zip">{{ icon('download') }} Download data export (ZIP)</a>
+    {% if may_export %}
+    <form method="post" action="/billing/export.zip" class="maxw-md">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field"><label for="export_password">Your password</label>
+        <input id="export_password" name="password" type="password" autocomplete="current-password" required>
+        <div class="small muted">The file holds salaries, bank accounts and PAN. Every admin is emailed when it is downloaded.</div></div>
+      <button class="btn" type="submit">{{ icon('download') }} Download data export (ZIP)</button>
+    </form>
+    {% else %}
+    <p class="small muted">Only a company admin, or an HR login with full access, can download it.</p>
+    {% endif %}
     {% if user.role in ('admin', 'hr') %}
     <hr class="my-xl mx-0">
     {% if tenant.deletion_requested_at %}

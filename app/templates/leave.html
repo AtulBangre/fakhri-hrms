@@ -899,8 +899,8 @@ function switchLeaveTab(tabName) {
       .then(function(resp) {
         clearInterval(timer);
         if (!resp.ok) {
-          return resp.text().then(function(txt) {
-            throw new Error('Import failed (HTTP ' + resp.status + '): ' + txt.slice(0, 140));
+          return resp.json().catch(function() { return {}; }).then(function(data) {
+            throw new Error(data.error || data.detail || 'The file was not imported (HTTP ' + resp.status + '). Try again.');
           });
         }
         progressBar.style.width = '100%';

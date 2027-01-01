@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import os
 import re
 import secrets
@@ -14,16 +13,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, UnidentifiedImageError
-
 from ..auth import generate_password, hash_password
 from ..config import Settings
 from ..db import Storage, utcnow_iso
+from ..logo import MAX_LOGO_BYTES, clean_logo  # noqa: F401 - the limit is used by the upload routes
 from .master_db import MasterStorage
 from .onboarding_excel import OnboardingPayload
-
-MAX_LOGO_BYTES = 2 * 1024 * 1024
-_ALLOWED_LOGO_FORMATS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$")
 RESERVED_SLUGS = frozenset({
@@ -31,6 +26,7 @@ RESERVED_SLUGS = frozenset({
     "smtp", "imap", "pop", "ns1", "ns2", "dns", "status", "docs", "help", "support", "billing", "pay",
     "payments", "cdn", "assets", "media", "files", "face", "faceapi", "login", "auth", "sso", "account",
     "accounts", "dashboard", "blog", "dev", "test", "staging", "internal", "system", "hrms", "fakhri-support",
+    "default",  # the app's own WhatsApp session name
 })
 
 
@@ -39,28 +35,6 @@ def validate_slug(slug: str) -> str:
     if clean in RESERVED_SLUGS or not SLUG_RE.match(clean):
         raise ValueError("Slug must be 3-32 lowercase alphanumeric/hyphen characters and not reserved.")
     return clean
-
-
-def validate_and_reencode_logo(raw_bytes: bytes) -> tuple[bytes, str]:
-    """Verify logo image via Pillow, cap at 2 MB, and re-encode cleanly to strip unsafe metadata."""
-    if not raw_bytes:
-        raise ValueError("Uploaded logo file is empty.")
-    if len(raw_bytes) > MAX_LOGO_BYTES:
-        raise ValueError("Organization logo must be 2 MB or smaller.")
-    try:
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            fmt = (img.format or "").upper()
-            if fmt not in _ALLOWED_LOGO_FORMATS:
-                raise ValueError("Logo must be PNG, JPEG, or WebP.")
-            img.load()
-            if max(img.size) > 1024:
-                img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-            out = io.BytesIO()
-            save_img = img.convert("RGB") if fmt == "JPEG" and img.mode not in ("RGB", "L") else img
-            save_img.save(out, format=fmt)
-            return out.getvalue(), _ALLOWED_LOGO_FORMATS[fmt]
-    except (UnidentifiedImageError, OSError) as exc:
-        raise ValueError("Invalid image file for Organization Logo.") from exc
 
 
 def _apply_onboarding_to_storage(
@@ -362,7 +336,7 @@ def provision_tenant(
     if plan is None:
         raise ValueError("Selected plan does not exist.")
 
-    logo_data = validate_and_reencode_logo(logo_bytes) if logo_bytes else None
+    logo_data = clean_logo(logo_bytes) if logo_bytes else None
 
     from .presets import get_industry_preset
 
@@ -580,7 +554,7 @@ def onboard_excel_into_tenant(
         raise ValueError(f"Tenant '{slug}' not found.")
     plan = master.query_one("SELECT * FROM plans WHERE id = ?", (tenant["plan_id"],))
     max_emp = int(plan["max_employees"] or 0) if plan else 0
-    logo_data = validate_and_reencode_logo(logo_bytes) if logo_bytes else None
+    logo_data = clean_logo(logo_bytes) if logo_bytes else None
 
     db_path = Path(tenant["db_path"])
     uploads_dir = Path(tenant["uploads_dir"])
