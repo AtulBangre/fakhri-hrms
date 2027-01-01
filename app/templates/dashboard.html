@@ -15,6 +15,46 @@
   </div>
 </div>
 
+{% if last_month_winners and last_month_winners.winners %}
+<section class="top3-hero-banner mb-3" aria-label="{{ last_month_winners.period_label }} Top 3 Performers">
+  <div class="top3-hero-head">
+    <div class="top3-hero-title-wrap">
+      <span class="top3-hero-pill">{{ icon('star') }} {{ last_month_winners.period_label }} Champions</span>
+      <h2 class="top3-hero-title">Congratulations to our Top 3 Stars!</h2>
+      <p class="top3-hero-sub">Celebrating outstanding attendance, punctuality &amp; consistency across {{ last_month_winners.total_candidates }} team members.</p>
+    </div>
+  </div>
+  <div class="top3-podium-grid">
+    {% for cand in last_month_winners.winners %}
+      {% set emp = cand.employee %}
+      <a class="top3-winner-card rank-{{ cand.rank }}" href="/employees/{{ emp.id }}">
+        <div class="top3-winner-top">
+          <span class="top3-rank-badge rank-{{ cand.rank }}">#{{ cand.rank }}</span>
+          <span class="top3-congrats-tag">{{ cand.congrats_title }}</span>
+        </div>
+        <div class="top3-winner-profile">
+          <div class="top3-avatar-wrap rank-{{ cand.rank }}">
+            {% if emp.photo_filename %}
+              <img class="top3-avatar-img" src="/employees/{{ emp.id }}/avatar" alt="{{ emp.name }}">
+            {% else %}
+              <span class="top3-avatar-initials">{{ emp.name | initials }}</span>
+            {% endif %}
+          </div>
+          <div class="top3-winner-meta">
+            <div class="top3-winner-name">{{ emp.name }}</div>
+            <div class="top3-winner-role">{{ emp.designation or 'Team Member' }}{% if emp.department %} · {{ emp.department }}{% endif %}</div>
+          </div>
+        </div>
+        <div class="top3-winner-foot">
+          <span class="top3-score-val">{{ cand.score }}<span class="top3-score-max">/100</span></span>
+          <span class="top3-cheer-msg">Well done!</span>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 {% if hr_email_missing %}
   <div class="alert alert-warn">{{ icon('mail') }}<div>No HR login has an email address, so leave, correction, profile and
     resignation alerts are not being sent. Add one under <a href="/settings/logins">Settings › Logins</a>.</div></div>

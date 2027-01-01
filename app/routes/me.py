@@ -162,6 +162,9 @@ def dashboard(
     recognition = recognition_service.get_employee_performance(
         storage, settings, employee["id"], period
     )
+    score_history = recognition_service.get_employee_score_history(
+        storage, settings, employee["id"], months=3
+    )
 
     return render(
         request,
@@ -194,6 +197,7 @@ def dashboard(
         company_notice_footer=storage.get_setting("company_notice_footer", ""),
         is_manager=_is_manager(storage, employee["id"]),
         recognition=recognition,
+        score_history=score_history,
         show_leaderboard=storage.get_setting("recognition_show_leaderboard", "yes") != "no",
     )
 

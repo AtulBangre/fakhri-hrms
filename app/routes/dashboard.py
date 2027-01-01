@@ -135,6 +135,7 @@ def dashboard(
         celebrations=alerts.upcoming(storage, orgtime.today(settings)),
         face_ok=bool(face.health().get("ok")),
         recognition=recognition_service.get_monthly_recognition(storage, settings, period=current_period),
+        last_month_winners=recognition_service.get_last_month_winners(storage, settings),
     )
 
 

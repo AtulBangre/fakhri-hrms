@@ -138,3 +138,67 @@ def test_get_employee_performance(storage, settings, staff):
     assert perf2["candidate"]["score"] < perf1["candidate"]["score"]
     assert perf2["punctuality_potential"] > 0
 
+
+def test_last_month_winners_banner_on_dashboard(hr_client, storage, settings, staff):
+    from datetime import timedelta
+
+    today = orgtime.today(settings)
+    prev_period = orgtime.period_of(today.replace(day=1) - timedelta(days=1))
+    emp = staff[0]
+
+    storage.execute(
+        """
+        INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
+        VALUES (?, ?, 'present', 0, 510, 'face', '2026-12-01 10:00:00', '2026-12-01 18:30:00')
+        """,
+        (emp["id"], f"{prev_period}-02"),
+    )
+    recognition_service.clear_cache()
+
+    winners = recognition_service.get_last_month_winners(storage, settings, use_cache=False)
+    assert winners is not None and winners["period"] == prev_period
+    assert winners["winners"][0]["employee"]["id"] == emp["id"]
+
+    dash = hr_client.get("/dashboard")
+    assert dash.status_code == 200
+    assert "Congratulations to our Top 3 Stars!" in dash.text
+    assert emp["name"] in dash.text
+
+
+def test_employee_3month_score_history_and_top3_milestone(ess_client, storage, settings, ess_credentials):
+    from datetime import timedelta
+
+    today = orgtime.today(settings)
+    curr_period = orgtime.period_of(today)
+    prev_period = orgtime.period_of(today.replace(day=1) - timedelta(days=1))
+    emp = ess_credentials["employee"]
+
+    storage.execute(
+        """
+        INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
+        VALUES (?, ?, 'present', 0, 510, 'face', '2026-12-01 10:00:00', '2026-12-01 18:30:00')
+        """,
+        (emp["id"], f"{prev_period}-02"),
+    )
+    storage.execute(
+        """
+        INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
+        VALUES (?, ?, 'present', 0, 510, 'face', '2027-01-01 10:00:00', '2027-01-01 18:30:00')
+        """,
+        (emp["id"], today.isoformat()),
+    )
+    recognition_service.clear_cache()
+
+    history = recognition_service.get_employee_score_history(storage, settings, emp["id"], months=3, use_cache=False)
+    assert history is not None
+    assert len(history["cards"]) == 3
+    assert history["cards"][0]["period"] == curr_period
+    assert history["best_top3"] is not None
+    assert history["best_top3"]["period"] == prev_period
+    assert history["best_top3"]["rank"] <= 3
+
+    me_res = ess_client.get("/me")
+    assert me_res.status_code == 200
+    assert "me-score-history-grid" in me_res.text
+    assert "Top-3 Milestone" in me_res.text
+

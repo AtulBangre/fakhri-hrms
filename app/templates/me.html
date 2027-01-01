@@ -222,6 +222,71 @@
     </div>
   </div>
 
+  {% if score_history and score_history.cards %}
+  <div class="me-score-history-wrap">
+    <div class="me-score-history-grid">
+      {% for m in score_history.cards %}
+      <div class="me-month-score-card {{ 'is-live' if m.is_live }} {{ 'is-top3' if m.is_top3 }}">
+        <div class="me-month-card-head">
+          <span class="me-month-label">{{ m.period_label }}</span>
+          <span class="chip {{ 'chip-info' if m.is_live else ('chip-ok' if m.is_top3 else 'chip-muted') }}">
+            {{ 'LIVE' if m.is_live else ('TOP 3' if m.is_top3 else 'FINAL') }}
+          </span>
+        </div>
+        {% if m.score is not none %}
+          <div class="me-month-card-val">
+            <span class="val">{{ m.score }}</span><span class="max">/100</span>
+            {% if m.delta_vs_prev is not none and m.delta_vs_prev != 0 %}
+              <span class="me-delta-pill {{ 'up' if m.delta_vs_prev > 0 else 'down' }}">
+                {{ '+' if m.delta_vs_prev > 0 else '' }}{{ m.delta_vs_prev }}
+              </span>
+            {% endif %}
+          </div>
+          <div class="me-month-card-rank">Rank <strong>#{{ m.rank }}</strong> of {{ m.total_candidates }}</div>
+        {% else %}
+          <div class="me-month-card-empty">No score recorded</div>
+        {% endif %}
+      </div>
+      {% endfor %}
+
+      {% if score_history.best_top3 %}
+      <div class="me-month-score-card is-top3-hall">
+        <div class="me-month-card-head">
+          <span class="me-month-label">{{ icon('star') }} Top-3 Milestone</span>
+          {% if score_history.top3_count > 1 %}
+            <span class="chip chip-ok">{{ score_history.top3_count }}× Winner</span>
+          {% else %}
+            <span class="chip chip-ok">Rank #{{ score_history.best_top3.rank }}</span>
+          {% endif %}
+        </div>
+        <div class="me-month-card-val">
+          <span class="val">{{ score_history.best_top3.score }}</span><span class="max">/100</span>
+        </div>
+        <div class="me-month-card-rank">
+          <strong>{{ score_history.best_top3.period_label }}</strong> · Rank #{{ score_history.best_top3.rank }}
+          {% if score_history.latest_top3 and score_history.latest_top3.period != score_history.best_top3.period %}
+            (Latest: {{ score_history.latest_top3.period_label }})
+          {% endif %}
+        </div>
+      </div>
+      {% elif score_history.personal_best %}
+      <div class="me-month-score-card is-best-hall">
+        <div class="me-month-card-head">
+          <span class="me-month-label">{{ icon('star') }} Personal Best</span>
+          <span class="chip chip-primary">Rank #{{ score_history.personal_best.rank }}</span>
+        </div>
+        <div class="me-month-card-val">
+          <span class="val">{{ score_history.personal_best.score }}</span><span class="max">/100</span>
+        </div>
+        <div class="me-month-card-rank">
+          <strong>{{ score_history.personal_best.period_label }}</strong> · Aim for Top 3!
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Scorecard Modal Dialog (Same like HR Dashboard) -->
   <div class="items-center justify-center p-xl overlay-backdrop" id="meScorecardModalOverlay" style="display: none">
     <div class="bg-paper r-lg w-full ov-hidden bordered d-flex col maxw-md maxh-screen">

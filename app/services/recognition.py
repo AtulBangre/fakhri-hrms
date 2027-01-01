@@ -451,3 +451,134 @@ def get_employee_performance(
         "punctuality_potential": punctuality_potential,
         "hours_potential": hours_potential,
     }
+
+
+def _prev_month_period(d: date) -> str:
+    return orgtime.period_of(d.replace(day=1) - timedelta(days=1))
+
+
+def get_last_month_winners(
+    storage: Storage,
+    settings: Settings,
+    *,
+    use_cache: bool = True,
+) -> dict[str, Any] | None:
+    """Return last month's Top 3 performers for the Admin/HR congratulations banner."""
+    today = orgtime.today(settings)
+    prev_period = _prev_month_period(today)
+    data = get_monthly_recognition(storage, settings, period=prev_period, use_cache=use_cache)
+    top3 = data.get("top3") or []
+    if not top3:
+        return None
+
+    titles = {
+        1: "Champion of the Month",
+        2: "Excellence Runner-Up",
+        3: "Top-3 Star Performer",
+    }
+    winners = []
+    for item in top3[:3]:
+        winners.append({
+            **item,
+            "congrats_title": titles.get(int(item.get("rank") or 0), "Top Performer"),
+        })
+    return {
+        "period": data["period"],
+        "period_label": data["label"],
+        "winners": winners,
+        "total_candidates": data["candidates_count"],
+    }
+
+
+def get_employee_score_history(
+    storage: Storage,
+    settings: Settings,
+    employee_id: int,
+    *,
+    months: int = 3,
+    use_cache: bool = True,
+) -> dict[str, Any] | None:
+    """Return the employee's last ``months`` monthly scores plus their Top-3 winning month(s)."""
+    today = orgtime.today(settings)
+    cursor = today.replace(day=1)
+    recent_periods: list[str] = []
+    for _ in range(max(1, months)):
+        recent_periods.append(orgtime.period_of(cursor))
+        cursor = (cursor - timedelta(days=1)).replace(day=1)
+
+    cards: list[dict[str, Any]] = []
+    available_periods: list[str] = []
+    for idx, p in enumerate(recent_periods):
+        data = get_monthly_recognition(storage, settings, period=p, use_cache=use_cache)
+        if idx == 0:
+            available_periods = [ap["period"] for ap in (data.get("available_periods") or [])]
+        cand = (data.get("_candidates_by_id") or {}).get(employee_id)
+        if cand:
+            cards.append({
+                "period": data["period"],
+                "period_label": data["label"],
+                "is_live": data["is_live"],
+                "score": cand["score"],
+                "rank": cand["rank"],
+                "total_candidates": data["candidates_count"],
+                "is_top3": cand["rank"] <= 3,
+            })
+        else:
+            cards.append({
+                "period": data["period"],
+                "period_label": data["label"],
+                "is_live": data["is_live"],
+                "score": None,
+                "rank": None,
+                "total_candidates": data["candidates_count"],
+                "is_top3": False,
+            })
+
+    for i in range(len(cards) - 1):
+        curr_score = cards[i]["score"]
+        prev_score = cards[i + 1]["score"]
+        cards[i]["delta_vs_prev"] = (
+            round(curr_score - prev_score, 1)
+            if curr_score is not None and prev_score is not None
+            else None
+        )
+    if cards:
+        cards[-1]["delta_vs_prev"] = None
+
+    current_period = recent_periods[0]
+    top3_wins: list[dict[str, Any]] = []
+    personal_best: dict[str, Any] | None = None
+    for p in available_periods:
+        if p == current_period:
+            continue
+        data = get_monthly_recognition(storage, settings, period=p, use_cache=use_cache)
+        cand = (data.get("_candidates_by_id") or {}).get(employee_id)
+        if not cand:
+            continue
+        entry = {
+            "period": data["period"],
+            "period_label": data["label"],
+            "rank": cand["rank"],
+            "score": cand["score"],
+            "total_candidates": data["candidates_count"],
+        }
+        if cand["rank"] <= 3:
+            top3_wins.append(entry)
+        if personal_best is None or (cand["rank"], -cand["score"]) < (personal_best["rank"], -personal_best["score"]):
+            personal_best = entry
+
+    best_top3 = (
+        min(top3_wins, key=lambda w: (w["rank"], -w["score"]))
+        if top3_wins
+        else None
+    )
+    if not any(c["score"] is not None for c in cards) and not top3_wins and personal_best is None:
+        return None
+
+    return {
+        "cards": cards,
+        "top3_count": len(top3_wins),
+        "latest_top3": top3_wins[0] if top3_wins else None,
+        "best_top3": best_top3,
+        "personal_best": personal_best,
+    }
