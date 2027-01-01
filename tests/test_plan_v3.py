@@ -375,6 +375,42 @@ def test_pay11_employees_only_see_final_payslips(ess_client: TestClient, storage
     assert ess_client.get(f"/me/payslips/{slip['id']}.pdf").status_code == 200
 
 
+def test_intern_accrues_one_paid_leave_per_month_in_fixed_mode(storage: Storage, settings):
+    from datetime import date
+    from app.services import employees as emp_service, leave as leave_service
+
+    storage.set_setting("pl_policy_mode", "fixed")
+    storage.set_setting("leave_carry_forward_cycle", "calendar_year")
+    storage.set_setting("pl_annual_quota", "6")
+    storage.set_setting("sl_annual_quota", "6")
+    storage.set_setting("cl_annual_quota", "6")
+
+    intern_id = emp_service.create_employee(
+        storage,
+        {
+            "code": "INT001",
+            "name": "Test Intern",
+            "joined_on": "2026-12-08",
+            "employment_type": "intern",
+            "monthly_gross": 10000,
+        },
+    )
+    b_jan = leave_service.balance(storage, settings, intern_id, as_of=date(2027, 1, 1))
+    q_jan = {q["code"]: q for q in b_jan["quotas"]}
+    assert q_jan["PL"]["available"] == 1.0
+    assert q_jan["SL"]["available"] == 0.0
+    assert q_jan["CL"]["available"] == 0.0
+
+    b_mar = leave_service.balance(storage, settings, intern_id, as_of=date(2027, 3, 15))
+    q_mar = {q["code"]: q for q in b_mar["quotas"]}
+    assert q_mar["PL"]["available"] == 3.0
+
+    # Next calendar year resets cleanly back to 1.0 in January.
+    b_next = leave_service.balance(storage, settings, intern_id, as_of=date(2028, 1, 1))
+    q_next = {q["code"]: q for q in b_next["quotas"]}
+    assert q_next["PL"]["available"] == 1.0
+
+
 def test_pay14_approved_expenses_are_reimbursed_through_payroll(storage: Storage, settings, aarav):
     claim = records.submit_claim(storage, settings, employee_id=aarav["id"], amount=1250,
                                  expense_date="2026-08-10", category="travel")
@@ -492,9 +528,14 @@ def test_emp04_hr_email_receives_requests(hr_client: TestClient, storage: Storag
     token = csrf_of(hr_client, "/settings")
     hr_client.post(f"/settings/users/{hr_user['id']}/email", data={"_csrf": token, "email": "hr@example.com"})
     assert auth.get_user(storage, hr_user["id"])["email"] == "hr@example.com"
+    from datetime import timedelta
     from app.services import regularization
-    day = next(d for d in reversed(_working_days(storage, orgtime.period_of(orgtime.today(settings))))
-               if d < orgtime.today(settings))
+    today = orgtime.today(settings)
+    candidates = [d for d in reversed(_working_days(storage, orgtime.period_of(today))) if d < today]
+    if not candidates:
+        prev_period = orgtime.period_of(today.replace(day=1) - timedelta(days=1))
+        candidates = [d for d in reversed(_working_days(storage, prev_period)) if d < today]
+    day = candidates[0]
     regularization.submit(storage, settings, employee_id=staff[0]["id"], work_date=day.isoformat(),
                           check_in="09:30", check_out="18:30", reason="scanner missed me")
     assert storage.query_one("SELECT recipient FROM notifications WHERE recipient = 'hr@example.com'")

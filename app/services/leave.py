@@ -1021,8 +1021,21 @@ def _compute_balance_from_rows(
         if as_of.day >= effective_join_day:
             months += 1  # the current month counts once its joining day has passed
 
+    is_intern = employee.get("employment_type") == "intern"
     carried_forward = 0.0
-    if pl_policy_mode == "fixed":
+    if is_intern:
+        accrual = float(custom_pl) if custom_pl is not None and str(custom_pl).strip() != "" else 1.0
+        eff_start = max(joined, cycle_start)
+        eff_end = min(as_of, cycle_end)
+        intern_months = (
+            0 if eff_end < eff_start
+            else (eff_end.year - eff_start.year) * 12 + (eff_end.month - eff_start.month) + 1
+        )
+        accrued = round(intern_months * accrual, 2)
+        annual_pl = round(accrual * 12.0, 1)
+        used_pl = _bucket_days_from_rows(storage, leave_rows, "paid", ("approved",), cycle_start, cycle_end)
+        pending_pl = _bucket_days_from_rows(storage, leave_rows, "paid", PENDING_STATUSES, cycle_start, cycle_end)
+    elif pl_policy_mode == "fixed":
         annual_pl = float(custom_pl) if custom_pl is not None and str(custom_pl).strip() != "" else policy_cfg["pl_annual_quota"]
         if carry_forward_enabled and joined < cycle_start:
             prev_end = cycle_start - timedelta(days=1)
@@ -1084,11 +1097,13 @@ def _compute_balance_from_rows(
         sum(float(r["days"] or 0) for r in leave_rows if r["status"] in PENDING_STATUSES),
         2,
     )
+    default_sl = 0.0 if is_intern else policy_cfg["sl_annual_quota"]
+    default_cl = 0.0 if is_intern else policy_cfg["cl_annual_quota"]
     custom_sl = employee.get("custom_sl_quota")
-    annual_sl = float(custom_sl) if custom_sl is not None and str(custom_sl).strip() != "" else policy_cfg["sl_annual_quota"]
+    annual_sl = float(custom_sl) if custom_sl is not None and str(custom_sl).strip() != "" else default_sl
 
     custom_cl = employee.get("custom_cl_quota")
-    annual_cl = float(custom_cl) if custom_cl is not None and str(custom_cl).strip() != "" else policy_cfg["cl_annual_quota"]
+    annual_cl = float(custom_cl) if custom_cl is not None and str(custom_cl).strip() != "" else default_cl
 
     used_comp_off = _bucket_days_from_rows(storage, leave_rows, "comp_off", ("approved",), cycle_start, cycle_end)
     pending_comp_off = _bucket_days_from_rows(storage, leave_rows, "comp_off", PENDING_STATUSES, cycle_start, cycle_end)
