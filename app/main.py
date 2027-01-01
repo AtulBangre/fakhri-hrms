@@ -335,6 +335,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             session = read_session_token(_Req(scope).cookies.get(entry.settings.session_cookie), entry.settings)
             return (session.support_admin or "support") if session is not None and session.support_mode else None
 
+        #: What would let platform support back in after the 15-minute session ends, whatever the tenant allows.
+        SUPPORT_NEVER = re.compile(
+            r"^/(settings/users(/|$)|account/passkeys|api/passkey/|employees/\d+/portal(/|$)|api/kiosk/devices|"
+            r"api/push/|mobile/register-device|me/password)")
+
         def _support_read_only_refusal(scope, entry):
             """Support sessions cannot change anything when the tenant chose read-only support."""
             from starlette.requests import Request as _Req
@@ -344,6 +349,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             session = read_session_token(_Req(scope).cookies.get(entry.settings.session_cookie), entry.settings)
             if session is None or not session.support_mode:
                 return None
+            if SUPPORT_NEVER.match(scope.get("path", "")):
+                return _blocked_response(scope.get("path", ""), 403,
+                                         "Support sessions cannot change logins, passwords or devices. "
+                                         "The company's own admin has to do this.", "blocked")
             if entry.storage.get_setting("support_access", "full") == "full":
                 return None
             return _blocked_response(scope.get("path", ""), 403,

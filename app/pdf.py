@@ -25,6 +25,7 @@ from fpdf import FPDF
 
 from . import numfmt
 from .config import Settings
+from .logo import MAX_STORED_LOGO_PIXELS
 
 #: the brand maroon (#870808), as an RGB tuple
 MAROON = (0x87, 0x08, 0x08)
@@ -636,6 +637,8 @@ class PayslipPDF(UnicodeFontsMixin, FPDF):
 
                 with Image.open(self.logo_path) as im:
                     img_w, img_h = im.size
+                if img_w * img_h > MAX_STORED_LOGO_PIXELS:
+                    raise ValueError("logo too large to draw")
                 if img_w > 0 and img_h > 0:
                     scale = min(44.0 / img_w, 13.0 / img_h)
                     draw_w = img_w * scale

@@ -424,7 +424,7 @@ def test_wrong_otp_is_rejected(storage, settings, staff, ess_credentials):
         new_password="whatever-1",
     )
     assert ok is False
-    assert "incorrect" in message.lower()
+    assert message == account_service.RESET_REFUSED
 
 
 def test_unknown_account_does_not_reveal_itself(client: TestClient, storage, settings):
@@ -471,7 +471,7 @@ def test_otp_has_a_cooldown(storage, settings, staff, ess_credentials):
         storage, settings, ess_credentials["username"]
     )
     assert second_username is None
-    assert "wait a minute" in second_message.lower()
+    assert second_message == first  # saying "wait" would confirm that the account exists
     # still only one code was ever issued
     assert storage.scalar("SELECT COUNT(*) AS n FROM otp_codes") == 1
 

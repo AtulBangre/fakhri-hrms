@@ -12,22 +12,18 @@ from __future__ import annotations
 
 import io
 import re
-import xml.etree.ElementTree as ET
 import xml.sax.saxutils as saxutils
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
-MAX_XLSX_BYTES = 5 * 1024 * 1024
-MAX_ZIP_ENTRIES = 30
-MAX_UNCOMPRESSED_XML = 20 * 1024 * 1024
+from ..xlsx import MAX_XLSX_BYTES, read_sheet  # noqa: F401 - the limit is used by the upload routes
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _DATE_YMD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DATE_DMY_RE = re.compile(r"^(\d{2})[/-](\d{2})[/-](\d{4})$")
-_CELL_REF_RE = re.compile(r"^([A-Z]+)(\d+)$")
 _EXCEL_EPOCH = date(1899, 12, 30)
 
 # Human-friendly dropdown values -> exact DB app_settings week_off_days codes (Mon=0 .. Sun=6)
@@ -250,13 +246,6 @@ def _col_letter(idx_1based: int) -> str:
     return "".join(reversed(res))
 
 
-def _col_index(letters: str) -> int:
-    total = 0
-    for ch in letters:
-        total = total * 26 + (ord(ch) - 64)
-    return total
-
-
 def _xml_esc(val: Any) -> str:
     return saxutils.escape(str(val if val is not None else ""))
 
@@ -453,89 +442,6 @@ def build_onboarding_template_xlsx() -> bytes:
     return buf.getvalue()
 
 
-def _safe_xml_from_bytes(raw: bytes) -> ET.Element:
-    if len(raw) > MAX_UNCOMPRESSED_XML:
-        raise ValueError("Excel XML entry exceeds maximum allowed uncompressed size.")
-    if b"<!DOCTYPE" in raw[:4096].upper() or b"<!ENTITY" in raw[:4096].upper():
-        raise ValueError("Unsafe XML declarations are not allowed in Excel upload.")
-    return ET.fromstring(raw)
-
-
-def _extract_sheet_rows(raw_bytes: bytes) -> dict[int, dict[int, str]]:
-    if not raw_bytes:
-        raise ValueError("Uploaded Excel file is empty.")
-    if len(raw_bytes) > MAX_XLSX_BYTES:
-        raise ValueError("Excel file exceeds 5 MB limit.")
-
-    try:
-        zf_ctx = zipfile.ZipFile(io.BytesIO(raw_bytes), "r")
-    except zipfile.BadZipFile as exc:
-        raise ValueError("Invalid .xlsx file. Please upload the downloaded Excel (.xlsx) template.") from exc
-
-    with zf_ctx as zf:
-        infos = zf.infolist()
-        if len(infos) > MAX_ZIP_ENTRIES:
-            raise ValueError("Excel archive contains too many entries.")
-        if sum(info.file_size for info in infos) > MAX_UNCOMPRESSED_XML:
-            raise ValueError("Excel archive uncompressed size exceeds safety limit.")
-
-        shared_strings: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            sst_root = _safe_xml_from_bytes(zf.read("xl/sharedStrings.xml"))
-            ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-            for si in sst_root.findall(f"{ns}si"):
-                shared_strings.append("".join(t.text or "" for t in si.iter(f"{ns}t")))
-
-        sheet_name = "xl/worksheets/sheet1.xml"
-        if sheet_name not in zf.namelist():
-            sheets = sorted(n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
-            if not sheets:
-                raise ValueError("No worksheet found inside uploaded Excel file.")
-            sheet_name = sheets[0]
-
-        sheet_root = _safe_xml_from_bytes(zf.read(sheet_name))
-        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-        rows_out: dict[int, dict[int, str]] = {}
-
-        for row_el in sheet_root.iter(f"{ns}row"):
-            row_idx_attr = row_el.attrib.get("r")
-            fallback_col = 0
-            for c_el in row_el.findall(f"{ns}c"):
-                fallback_col += 1
-                ref = c_el.attrib.get("r", "")
-                m = _CELL_REF_RE.match(ref)
-                if m:
-                    col_idx = _col_index(m.group(1))
-                    row_idx = int(m.group(2))
-                else:
-                    col_idx = fallback_col
-                    row_idx = int(row_idx_attr) if row_idx_attr and row_idx_attr.isdigit() else 0
-                if row_idx <= 0:
-                    continue
-
-                ctype = c_el.attrib.get("t", "")
-                val_str = ""
-                if ctype == "inlineStr":
-                    is_el = c_el.find(f"{ns}is")
-                    if is_el is not None:
-                        val_str = "".join(t.text or "" for t in is_el.iter(f"{ns}t"))
-                elif ctype == "s":
-                    v_el = c_el.find(f"{ns}v")
-                    if v_el is not None and v_el.text and v_el.text.isdigit():
-                        idx = int(v_el.text)
-                        if 0 <= idx < len(shared_strings):
-                            val_str = shared_strings[idx]
-                elif ctype == "b":
-                    v_el = c_el.find(f"{ns}v")
-                    val_str = "yes" if (v_el is not None and v_el.text == "1") else "no"
-                else:
-                    v_el = c_el.find(f"{ns}v")
-                    val_str = v_el.text or "" if v_el is not None else ""
-
-                rows_out.setdefault(row_idx, {})[col_idx] = val_str.strip()
-        return rows_out
-
-
 def _normalize_date(raw: str, field_label: str, row_num: int) -> str:
     val = raw.strip()
     if not val:
@@ -591,7 +497,7 @@ def analyze_onboarding_xlsx(
     skip_samples: bool = True,
 ) -> OnboardingAnalysis:
     """Parse entire sheet, collecting all valid rows, row-level errors, and warnings."""
-    rows = _extract_sheet_rows(raw_bytes)
+    rows = read_sheet(raw_bytes)
     payload = OnboardingPayload()
     analysis = OnboardingAnalysis(payload=payload)
 

@@ -13,13 +13,13 @@ from .. import uploads
 from ..auth import SessionUser, current_user, get_session, require_hr, verify_form_csrf
 from ..deps import get_settings_dep, get_storage, redirect, render
 from ..forms import MonthOrBlank
+from ..logo import MAX_LOGO_BYTES, clean_logo
 from ..pdf import payslip_branding, payslip_document, render_document_pdf
 from ..services import payslip_templates as tpl_svc
 
 router = APIRouter(tags=["payslips"])
 
 ALLOWED_LOGO_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
-MAX_LOGO_BYTES = 2 * 1024 * 1024  # 2 MB
 
 SAMPLE_SLIP: dict[str, Any] = {
     "id": 508,
@@ -287,16 +287,16 @@ def update_payslip_template(
         except uploads.UploadError as exc:
             return redirect("/payslips", tab="settings", edit_template=template_id, err=str(exc))
         if content:
-            sniffed = uploads.sniff(content)
-            if sniffed is None or sniffed[0] not in ("image/png", "image/jpeg", "image/webp"):
-                return redirect("/payslips", tab="settings", edit_template=template_id,
-                                err="Logo must be a valid PNG, JPG, or WEBP image.")
+            try:
+                content, extension = clean_logo(content)
+            except ValueError as exc:
+                return redirect("/payslips", tab="settings", edit_template=template_id, err=str(exc))
             try:
                 uploads.enforce_storage_quota(settings, getattr(request.state, "tenant", None), len(content))
             except uploads.UploadError as exc:
                 return redirect("/payslips", tab="settings", edit_template=template_id, err=str(exc))
             branding_dir = uploads.upload_dir(settings, "branding")
-            logo_filename = f"tpl-{template_id}-{secrets.token_hex(6)}{sniffed[1]}"
+            logo_filename = f"tpl-{template_id}-{secrets.token_hex(6)}{extension}"
             (branding_dir / logo_filename).write_bytes(content)
 
     flags = {

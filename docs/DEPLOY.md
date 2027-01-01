@@ -83,7 +83,8 @@ HRMS_NOTIFY_WHATSAPP_REMINDERS=true
 HRMS_NOTIFY_WHATSAPP_CELEBRATIONS=true
 
 # Optional and OFF by default: Supabase mirror. Enabling it REWRITES the Postgres
-# mirror (truncates, deletes, upserts) and copies every table, including salaries.
+# mirror (truncates, deletes, upserts) and copies almost every table, including salaries.
+# Passwords, keys, sign-in devices and codes are never copied. See "Supabase mirror" below.
 # HRMS_SUPABASE_DB_URL=
 # HRMS_SUPABASE_SYNC_ENABLED=true
 # HRMS_SUPABASE_SYNC_INTERVAL=60
@@ -96,6 +97,29 @@ docker compose up -d --build
 docker compose logs -f api        # first run prints the created logins
 curl -s localhost:8100/healthz
 ```
+
+### Supabase mirror
+
+Leave it off unless you use it for reports; the encrypted backup is the safer second copy.
+
+* **Certificate.** Download it from Supabase (Database settings, SSL), put it in the data
+  volume and set `HRMS_SUPABASE_CA_FILE=/app/data/supabase-ca.crt`. Without it the connection
+  is encrypted, but the app cannot tell a fake server from the real one.
+* **Where it goes.** One company: the `hrms_private` schema. SaaS: `platform_master` and one
+  `tenant_<code>` schema per company. Every table has row-level security with no policy, so
+  only the database owner can read it. Do not add these schemas to "Exposed schemas".
+* **Old single-company copies in `public`.** Older versions mirrored into `public`, which
+  Supabase serves over its web API. The app does not touch those tables, because `public` may
+  also hold another app's data. After the first sync has filled `hrms_private`, check which
+  tables in `public` came from the HRMS, then close them yourself, for example:
+
+```sql
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;      -- repeat for each HRMS table
+UPDATE public.users SET password_hash = NULL, salt = NULL;
+```
+
+* **Zero rows.** If the local database is missing, unreadable or has no logins, nothing is
+  sent and nothing is removed from the mirror.
 
 ### HTTPS — required for the gate camera
 

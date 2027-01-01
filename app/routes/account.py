@@ -7,15 +7,20 @@ from fastapi.responses import FileResponse
 
 from .. import auth
 from ..auth import SessionUser, current_user, require_employee, require_hr, verify_form_csrf
-from ..deps import get_face, get_settings_dep, get_storage, redirect, render, return_target
+from ..deps import get_client_ip, get_face, get_settings_dep, get_storage, redirect, render, return_target
 from ..forms import failed, keep_form
 from ..face import FaceServiceError, FaceServiceUnavailable
 from ..services import account as account_service
 from ..services import employees as employees_service
 from ..services import records
+from ..shared_state import store
 from ..uploads import UploadError, human_size, path_for, read_capped
 
 router = APIRouter(tags=["account"])
+
+#: Password-reset requests, and separately code attempts, from one address per hour.
+RESET_REQUESTS_PER_HOUR = 20
+RESET_BUSY = "Too many reset attempts from this network. Try again in an hour, or ask HR for a new password."
 
 
 # ------------------------------------------------------------- forgot password
@@ -32,6 +37,9 @@ def forgot_password_submit(
     settings=Depends(get_settings_dep),
 ):
     """Always answers the same way, whether or not the account exists."""
+    if not store().allow(f"forgot:{storage.db_path}:{get_client_ip(request)}", limit=RESET_REQUESTS_PER_HOUR,
+                         window_seconds=3600):
+        return redirect("/forgot-password", err=RESET_BUSY)
     clean_user = username.strip().lower()
     _account, message = account_service.request_reset(storage, settings, clean_user)
     return redirect("/reset-password", ok=message, u=clean_user)
@@ -58,6 +66,12 @@ def reset_password_submit(
         return render(
             request, "reset_password.html", active="login", user=None,
             username_value=username, error="Both passwords must match.",
+        )
+    if not store().allow(f"reset:{storage.db_path}:{get_client_ip(request)}", limit=RESET_REQUESTS_PER_HOUR,
+                         window_seconds=3600):
+        return render(
+            request, "reset_password.html", active="login", user=None,
+            username_value=username, error=RESET_BUSY, status_code=429,
         )
     ok, message = account_service.complete_reset(
         storage, settings, username=username.strip().lower(), code=code, new_password=password
@@ -125,13 +139,16 @@ def my_password_submit(
         return redirect("/me/password", err="Both new passwords must match.")
     if password == current:
         return redirect("/me/password", err="Choose a password different from the current one.")
-    auth.change_password(storage, user.id, password)  # ends every other session
+    auth.change_password(storage, user.id, password, keep_passkeys=True)  # ends every other session
     storage.audit(actor=user.username, action="password_changed", entity="user", entity_id=user.id)
     # keep *this* browser signed in with a fresh cookie for the new session version
     fresh = auth.get_user(storage, user.id)
     lifetime = auth.session_lifetime_seconds(settings, fresh.get("role"))
     token, _ = auth.create_session_token(fresh, settings, lifetime_seconds=lifetime)
-    response = redirect("/me/profile", ok="Password changed. Other devices have been signed out.")
+    note = "Password changed. Other devices have been signed out."
+    if storage.get_setting(auth.passkeys_key(user.id), "[]") not in ("", "[]"):
+        note += " Fingerprint sign-in still works on your saved devices; remove any you do not recognise."
+    response = redirect("/me/profile", ok=note)
     auth.set_session_cookie(response, token, settings, max_age=lifetime)
     return response
 

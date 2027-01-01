@@ -870,7 +870,10 @@
 
           <div class="field mb-3">
             <label for="sb_db_url">Supabase PostgreSQL connection URI</label>
-            <input id="sb_db_url" name="db_url" type="password" value="{{ supabase_status.db_url_raw }}" placeholder="postgresql://postgres:[YOUR-PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres" autocomplete="new-password">
+            <input id="sb_db_url" name="db_url" type="password" value="" placeholder="{{ 'Saved. Leave empty to keep it.' if supabase_status.db_url_configured else 'postgresql://postgres:[YOUR-PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres' }}" autocomplete="new-password">
+            {% if supabase_status.db_url_configured and not supabase_status.certificate_checked %}
+            <div class="small muted">The connection is encrypted, but the server's certificate is not checked. To check it, download the certificate from Supabase (Database settings, SSL) and set <code>HRMS_SUPABASE_CA_FILE</code> on the server.</div>
+            {% endif %}
             <div class="small muted">Found under Supabase Dashboard &rarr; Project Settings &rarr; Database &rarr; Connection string (URI - Session mode).</div>
           </div>
 

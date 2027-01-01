@@ -457,7 +457,33 @@ def revoke_sessions(storage: Storage, user_id: int) -> None:
     )
 
 
-def change_password(storage: Storage, user_id: int, new_password: str) -> None:
+def passkeys_key(user_id: int) -> str:
+    return f"passkeys:{int(user_id)}"
+
+
+def passkey_owner_key(credential_id: str) -> str:
+    return f"passkey_owner:{credential_id}"
+
+
+def remove_passkeys(storage: Storage, user_id: int) -> int:
+    """Forget every fingerprint or face sign-in of one login. Returns how many there were."""
+    try:
+        rows = json.loads(storage.get_setting(passkeys_key(user_id), "[]") or "[]")
+    except ValueError:
+        rows = []
+    storage.execute("DELETE FROM app_settings WHERE key = ? OR (key LIKE 'passkey_owner:%' AND value = ?)",
+                    (passkeys_key(user_id), str(int(user_id))))
+    return len(rows) if isinstance(rows, list) else 0
+
+
+def change_password(storage: Storage, user_id: int, new_password: str, *, keep_passkeys: bool = False) -> None:
+    """Set a password and end every session.
+
+    Fingerprint sign-ins go too, because a reset usually means someone else may have had access.
+    ``keep_passkeys`` is for the owner changing it themselves, having typed the current one.
+    """
+    if not keep_passkeys:
+        remove_passkeys(storage, user_id)
     password_hash, salt = hash_password(new_password)
     storage.execute(
         "UPDATE users SET password_hash = ?, salt = ?, session_version = session_version + 1, "
@@ -472,6 +498,7 @@ def set_user_active(storage: Storage, user_id: int, active: bool) -> None:
         (1 if active else 0, user_id),
     )
     if not active:
+        remove_passkeys(storage, user_id)
         # a reset code issued before the account was disabled must not work afterwards
         storage.execute(
             "UPDATE otp_codes SET used_at = ? WHERE user_id = ? AND used_at IS NULL", (utcnow_iso(), user_id)
@@ -486,6 +513,7 @@ def delete_user(storage: Storage, user_id: int) -> None:
             "UPDATE profile_change_requests SET requested_by = NULL WHERE requested_by = ?", (user_id,)
         )
         storage.execute_tx("DELETE FROM users WHERE id = ?", (user_id,))
+    remove_passkeys(storage, user_id)
 
 
 # ---------------------------------------------------------- brute-force guard
@@ -527,6 +555,19 @@ def record_login_failure(storage: Storage, username: str, ip: str | None) -> Non
 
 def clear_login_failures(storage: Storage, username: str) -> None:
     storage.execute("DELETE FROM login_attempts WHERE username = ?", (username.strip().lower(),))
+
+
+def confirm_password(storage: Storage, user: SessionUser, password: str, ip: str | None) -> str | None:
+    """Ask for the password again before a sensitive step. Returns why it was refused (``None`` = correct)."""
+    name = f"confirm:{user.id}"  # its own counter, so this can never lock the normal sign-in
+    if login_locked(storage, name, ip):
+        return "Too many wrong passwords. Wait 10 minutes and try again."
+    row = get_user(storage, user.id)
+    if row is None or not verify_password(password or "", row["password_hash"], row["salt"]):
+        record_login_failure(storage, name, ip)
+        return "That password is not correct."
+    clear_login_failures(storage, name)
+    return None
 
 
 CREDENTIALS_FILE = "initial_credentials.txt"

@@ -7,7 +7,7 @@ from ..config import DEFAULT_PL_ACCRUAL_PER_MONTH
 import json
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ..auth import SessionUser, require_hr, verify_form_csrf
 from ..config import Settings
@@ -100,13 +100,18 @@ def import_balances(
     from ..uploads import read_capped
     raw = read_capped(file.file)
     filename = file.filename or "import.xlsx"
-    rows = leave_service.parse_spreadsheet_rows(raw, filename)
+    accept = request.headers.get("accept", "")
+    wants_json = "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest"
+    try:
+        rows = leave_service.parse_spreadsheet_rows(raw, filename)
+    except ValueError as exc:
+        if wants_json:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return redirect("/leave", err=str(exc))
     res = leave_service.import_balances_data(storage, rows, actor=user.username)
 
     # If called via AJAX fetch, return pure JSON response
-    accept = request.headers.get("accept", "")
-    if "application/json" in accept or request.headers.get("x-requested-with") == "XMLHttpRequest":
-        from fastapi.responses import JSONResponse
+    if wants_json:
         return JSONResponse({"ok": True, "summary": res})
 
     return list_page(request, user=user, storage=storage, settings=settings, import_summary=res)

@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 
 from ..auth import SessionUser, require_hr, require_hr_or_kiosk
 from ..deps import get_face, get_settings_dep, get_storage, render
+from ..rbac import check_employee_dept_scope, user_dept_scope, user_has_permission
 from ..uploads import UploadError, read_capped
 from ..face import FaceServiceBusy, FaceServiceError, FaceServiceUnavailable
 from .. import notify
@@ -525,6 +526,9 @@ def kiosk_offline_sync(
         # themselves, at any time they like.
         return JSONResponse({"status": "done", "action": "not_allowed",
                              "message": "Offline scans are only accepted from the gate kiosk."})
+    if not user.is_kiosk and not user_has_permission(storage, user, "attendance.manage"):
+        # 403, not "done": the device keeps its copy until the gate login sends it.
+        raise HTTPException(status_code=403, detail="Offline scans need the gate login, or permission to manage attendance.")
     if not settings.kiosk_offline:
         return JSONResponse({"status": "later", "action": "disabled"}, status_code=503)
     if not SCAN_ID.match(scan_id):
@@ -567,6 +571,8 @@ def kiosk_offline_sync(
         _offline_alert(storage, settings, device, moment, "the face could not be confirmed")
         return {"status": "done", "action": action}
 
+    check_employee_dept_scope(storage, user, employee["id"])
+
     # One atomic insert, so a retry after a dropped reply cannot mark the same scan twice.
     claimed = storage.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, '1')", (claim_key,))
     if (claimed.rowcount or 0) != 1:
@@ -601,7 +607,7 @@ def kiosk_status(
     The kiosk role gets **only** the service state and the clock — no counters and
     no list of who has scanned, because that screen is shared and a queue of
     colleagues must not be able to see each other's attendance. HR (which may open
-    the scanner for testing) still gets the full summary for monitoring.
+    the scanner for testing) gets the summary for the departments its login may see.
     """
     health = face.health()
     if user.is_kiosk:
@@ -620,8 +626,9 @@ def kiosk_status(
         "show_name": _confirmation(storage, settings) == "full",
     }
 
-    if user.is_hr:
-        board = attendance_service.dashboard(storage, settings)
+    if user.is_hr and user_has_permission(storage, user, "attendance.view"):
+        departments = user_dept_scope(storage, user) or None
+        board = attendance_service.dashboard(storage, settings, departments=departments)
         payload["counts"] = {
             "present": board["counts"]["present"],
             "half_day": board["counts"]["half_day"],
@@ -629,13 +636,7 @@ def kiosk_status(
             "on_leave": board["counts"]["leave"],
             "absent": board["counts"]["absent"],
             "not_marked": board["counts"]["not_marked"],
-            "inside_now": int(
-                storage.scalar(
-                    "SELECT COUNT(*) AS n FROM attendance WHERE work_date = ? "
-                    "AND check_in IS NOT NULL AND check_out IS NULL",
-                    (orgtime.today_str(settings),),
-                )
-            ),
+            "inside_now": sum(1 for row in board["rows"] if row.get("check_in") and not row.get("check_out")),
             "headcount": board["counts"]["total"],
         }
         payload["recent"] = [
@@ -646,7 +647,7 @@ def kiosk_status(
                 "check_out": row["check_out_label"],
                 "status": row["status"],
             }
-            for row in attendance_service.recent_scans(storage, limit=6)
+            for row in attendance_service.recent_scans(storage, limit=6, departments=departments)
         ]
 
     return JSONResponse(payload)

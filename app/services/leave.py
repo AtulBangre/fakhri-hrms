@@ -26,12 +26,12 @@ import io
 import json
 import math
 import re
-import xml.etree.ElementTree as ET
 import xml.sax.saxutils
 import zipfile
 import zoneinfo
 from typing import Any
 
+from .. import xlsx
 from ..config import Settings
 from ..db import Storage, utcnow_iso
 from . import attendance as attendance_service
@@ -1567,68 +1567,31 @@ def get_balances_template_csv(storage: Storage) -> str:
 
 
 def parse_spreadsheet_rows(file_bytes: bytes, filename: str = "") -> list[list[str]]:
-    """Parse raw bytes of an Excel (.xlsx) or CSV file into a list of string rows."""
-    if file_bytes.startswith(b"PK\x03\x04") or filename.lower().endswith(".xlsx"):
-        try:
-            with zipfile.ZipFile(io.BytesIO(file_bytes), "r") as zf:
-                # 1. Parse sharedStrings table if present
-                sst: list[str] = []
-                if "xl/sharedStrings.xml" in zf.namelist():
-                    root_sst = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-                    for si in root_sst.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}si"):
-                        sst.append("".join(si.itertext()))
+    """Rows of an Excel (.xlsx) or CSV file. Raises ``ValueError`` with the reason a file is refused."""
+    if file_bytes.startswith(b"PK\x03\x04"):
+        sheet = xlsx.read_sheet(file_bytes)
+        return [[cells.get(i, "") for i in range(1, max(cells) + 1)] for _row, cells in sorted(sheet.items())]
+    if len(file_bytes) > xlsx.MAX_XLSX_BYTES:
+        raise ValueError("The file is larger than 5 MB.")
+    if file_bytes.startswith(b"\xd0\xcf\x11\xe0"):
+        raise ValueError("This is an old .xls or password-protected file. Save it as .xlsx or CSV and retry.")
 
-                # 2. Parse sheet1.xml
-                sheet_name = "xl/worksheets/sheet1.xml"
-                if sheet_name not in zf.namelist():
-                    # fallback to first worksheet
-                    sheets = [n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")]
-                    if sheets:
-                        sheet_name = sheets[0]
-                    else:
-                        raise ValueError("No worksheets found in Excel file.")
-
-                sheet_root = ET.fromstring(zf.read(sheet_name))
-                parsed_rows: list[list[str]] = []
-                for row_el in sheet_root.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}row"):
-                    row_vals: dict[int, str] = {}
-                    for c in row_el.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}c"):
-                        r_ref = c.attrib.get("r", "")
-                        col_letters = "".join([ch for ch in r_ref if ch.isalpha()])
-                        col_idx = 0
-                        for ch in col_letters:
-                            col_idx = col_idx * 26 + (ord(ch) - ord("A") + 1)
-                        col_idx -= 1
-
-                        t_attr = c.attrib.get("t", "")
-                        v_el = c.find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}v")
-                        val = v_el.text.strip() if v_el is not None and v_el.text is not None else ""
-                        if t_attr == "s" and val.isdigit():
-                            idx = int(val)
-                            val = sst[idx] if idx < len(sst) else val
-                        elif t_attr in ("inlineStr", "str") or not val:
-                            is_t = c.find(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")
-                            if is_t is not None and is_t.text is not None:
-                                val = is_t.text.strip()
-                        row_vals[col_idx] = val
-
-                    if row_vals:
-                        max_c = max(row_vals.keys())
-                        row_list = [row_vals.get(i, "") for i in range(max_c + 1)]
-                        parsed_rows.append(row_list)
-                return parsed_rows
-        except Exception as exc:
-            # Fallback to CSV if reading as zip failed
-            pass
-
-    # CSV parsing fallback
     try:
         text = file_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = file_bytes.decode("latin-1", errors="replace")
 
     reader = csv.reader(io.StringIO(text.strip()))
-    return [row for row in reader if row and any(c.strip() for c in row)]
+    rows: list[list[str]] = []
+    try:
+        for row in reader:
+            if row and any(c.strip() for c in row):
+                if len(rows) >= xlsx.MAX_ROWS:
+                    raise ValueError(f"This file has more than {xlsx.MAX_ROWS:,} rows. Split it into smaller files.")
+                rows.append(row)
+    except csv.Error as exc:
+        raise ValueError("This file could not be read. Save it as .xlsx or CSV and retry.") from exc
+    return rows
 
 
 def _balance_column(header: str) -> str | None:
