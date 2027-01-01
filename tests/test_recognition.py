@@ -14,13 +14,14 @@ def test_recognition_service_calculation(storage, settings, staff):
     emp1 = staff[0]
     emp2 = staff[1]
 
+    today_iso = today.isoformat()
     # Create attendance for emp1: perfect attendance, on-time
     storage.execute(
         """
         INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
         VALUES (?, ?, 'present', 0, 510, 'face', '2026-11-01 10:00:00', '2026-11-01 18:00:00')
         """,
-        (emp1["id"], f"{period}-02"),
+        (emp1["id"], today_iso),
     )
 
     # Create attendance for emp2: late punch
@@ -29,7 +30,7 @@ def test_recognition_service_calculation(storage, settings, staff):
         INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
         VALUES (?, ?, 'present', 45, 450, 'manual', '2026-11-01 10:45:00', '2026-11-01 18:00:00')
         """,
-        (emp2["id"], f"{period}-02"),
+        (emp2["id"], today_iso),
     )
 
     recognition_service.clear_cache()
@@ -79,7 +80,7 @@ def test_employee_portal_recognition_view(ess_client, storage, settings, ess_cre
         INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
         VALUES (?, ?, 'present', 0, 500, 'face', '2026-11-01 10:00:00', '2026-11-01 18:00:00')
         """,
-        (emp["id"], f"{period}-02"),
+        (emp["id"], today.isoformat()),
     )
 
     recognition_service.clear_cache()
@@ -108,19 +109,20 @@ def test_get_employee_performance(storage, settings, staff):
     emp1 = staff[0]
     emp2 = staff[1]
 
+    today_iso = today.isoformat()
     storage.execute(
         """
         INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
         VALUES (?, ?, 'present', 0, 510, 'face', '2026-11-01 10:00:00', '2026-11-01 18:00:00')
         """,
-        (emp1["id"], f"{period}-02"),
+        (emp1["id"], today_iso),
     )
     storage.execute(
         """
         INSERT INTO attendance (employee_id, work_date, status, late_minutes, worked_minutes, source, created_at, updated_at)
         VALUES (?, ?, 'present', 30, 450, 'manual', '2026-11-01 10:30:00', '2026-11-01 18:00:00')
         """,
-        (emp2["id"], f"{period}-02"),
+        (emp2["id"], today_iso),
     )
 
     recognition_service.clear_cache()

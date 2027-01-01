@@ -340,12 +340,14 @@ def test_portal_email_has_a_link_and_never_the_password(hr_client: TestClient, s
 
 
 def test_exit_decisions_reach_the_employee(hr_client: TestClient, storage, settings, staff, ess_credentials):
-    from app.services import exits
+    from datetime import timedelta
+    from app.services import exits, orgtime
 
     exit_id = exits.resign(storage, settings, employee_id=staff[0]["id"], reason="Moving city")["id"]
     page = f"/exits/{exit_id}"
+    lwd = (orgtime.today(settings) + timedelta(days=30)).isoformat()
     response = hr_client.post(f"{page}/approve", data={
-        "_csrf": csrf_of(hr_client, page), "last_working_day": "2026-12-31", "notice_days": "30",
+        "_csrf": csrf_of(hr_client, page), "last_working_day": lwd, "notice_days": "30",
     }, follow_redirects=False)
     assert response.status_code == 303 and "err" not in flash_of(response)
     rows = storage.query("SELECT subject, recipient FROM notifications WHERE category = 'exit'")
